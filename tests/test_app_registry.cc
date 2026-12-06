@@ -43,7 +43,9 @@ static passport_app_t app(passport_app_id_t id){
  if(id==APP_ID_XIAOZHI){a.heap_largest_kb=16;a.heap_free_kb=64;}
  if(id==APP_ID_RADIO||id==APP_ID_NETEASE||id==APP_ID_PODCAST||id==APP_ID_AUDIOBOOK){a.heap_largest_kb=24;a.heap_free_kb=48;}
  if(id==APP_ID_MUSE){a.heap_largest_kb=20;a.heap_free_kb=44;}
- if(id==APP_ID_NETEASE)a.on_back=music_back;return a;}
+ if(id==APP_ID_NETEASE)a.on_back=music_back;
+ return a;
+}
 const passport_app_t g_radio_app=app(APP_ID_RADIO),g_voice_app=app(APP_ID_VOICE),g_xiaozhi_app=app(APP_ID_XIAOZHI),
  g_wifi_app=app(APP_ID_WIFI),g_settings_app=app(APP_ID_SETTINGS),g_home_app=app(APP_ID_HOME),g_game_app=app(APP_ID_GAME),
  g_tetris_app=app(APP_ID_TETRIS),g_stopwatch_app=app(APP_ID_STOPWATCH),g_sound_jump_app=app(APP_ID_SOUND_JUMP),g_muse_app=app(APP_ID_MUSE),g_pomodoro_app=app(APP_ID_POMODORO),
