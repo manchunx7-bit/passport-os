@@ -190,9 +190,12 @@ with tempfile.TemporaryDirectory(prefix='radio-source-') as temp:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(source)
     (tmp / 'test.cc').write_text(TEST)
+    cjson = tmp / 'cjson.o'
+    subprocess.run(['cc', '-std=c11', '-Wno-deprecated-declarations',
+                    '-c', str(ROOT/'tests/vendor/cjson/cJSON.c'), '-o', str(cjson)], check=True)
     subprocess.run(['c++', '-std=c++17', '-Wall', '-Wextra', '-Werror',
                     '-Wno-missing-field-initializers', '-fsanitize=address,undefined',
                     '-I'+str(tmp), '-I'+str(ROOT/'main'), '-I'+str(ROOT/'tests/vendor/cjson'), str(tmp/'test.cc'),
                     str(ROOT/'main/apps/radio/radio_source.cc'), str(ROOT/'main/apps/podcast/podcast_catalog.cc'),
-                    str(ROOT/'tests/vendor/cjson/cJSON.c'), '-o', str(tmp/'test')], check=True)
+                    str(cjson), '-o', str(tmp/'test')], check=True)
     subprocess.run([str(tmp/'test')], check=True)

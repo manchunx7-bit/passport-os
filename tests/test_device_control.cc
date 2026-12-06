@@ -11,6 +11,38 @@ static passport_app_id_t foreground=APP_ID_XIAOZHI;
 static bool navigation_pending=false, mock_alarm=false;
 static unsigned switches=0, ui_volume=0, theme_refreshes=0;
 static bool display_locked=false, display_available=true, screen_on=false;
+static bool mock_enabled[APP_ID_COUNT];
+static const char *mock_key(passport_app_id_t id){
+    switch(id){
+        case APP_ID_XIAOZHI:return "xiaozhi";case APP_ID_RADIO:return "radio";case APP_ID_NETEASE:return "music";
+        case APP_ID_VOICE:return "voice";case APP_ID_MUSE:return "muse";case APP_ID_POMODORO:return "pomodoro";
+        case APP_ID_STOPWATCH:return "stopwatch";case APP_ID_REMINDERS:return "reminders";case APP_ID_LISTS:return "lists";
+        case APP_ID_TETRIS:return "tetris";case APP_ID_GAME:return "game";case APP_ID_SOUND_JUMP:return "sound_jump";
+        case APP_ID_SETTINGS:return "settings";case APP_ID_HOME:return "home";case APP_ID_WIFI:return "wifi";
+        case APP_ID_PODCAST:return "podcast";case APP_ID_AUDIOBOOK:return "audiobook";case APP_ID_LAUNCHER:return "launcher";
+        default:return "unknown";
+    }
+}
+extern "C" bool app_registry_enabled(passport_app_id_t id){
+    return id==APP_ID_LAUNCHER || id==APP_ID_SETTINGS || (id>APP_ID_LAUNCHER && id<APP_ID_COUNT && mock_enabled[id]);
+}
+extern "C" size_t app_registry_openable_count(){
+    size_t n=0;for(int id=0;id<APP_ID_COUNT;++id)
+        if(id!=APP_ID_WIFI&&id!=APP_ID_LAUNCHER&&app_registry_enabled(static_cast<passport_app_id_t>(id)))++n;
+    return n;
+}
+extern "C" const passport_app_t *app_registry_get_openable(size_t index){
+    static passport_app_t apps[APP_ID_COUNT]{};
+    for(int id=0;id<APP_ID_COUNT;++id){
+        apps[id].id=static_cast<passport_app_id_t>(id);apps[id].key=mock_key(static_cast<passport_app_id_t>(id));
+    }
+    for(int id=0;id<APP_ID_COUNT;++id){
+        if(id==APP_ID_WIFI||id==APP_ID_LAUNCHER||!app_registry_enabled(static_cast<passport_app_id_t>(id)))continue;
+        if(index--==0)return &apps[id];
+    }
+    return nullptr;
+}
+extern "C" const char *app_registry_key(passport_app_id_t id){return mock_key(id);}
 bool bsp_lvgl_lock(int){if(!display_available)return false;display_locked=true;return true;}
 void bsp_lvgl_unlock(){assert(display_locked);display_locked=false;}
 extern "C" bool app_registry_wake_for_notice(){assert(display_locked);screen_on=true;return true;}
@@ -102,6 +134,7 @@ static std::string invoke(const char *name,const char *args,uint64_t token=1){
 }
 int main(){
     using namespace device_control;
+    for(auto &enabled:mock_enabled)enabled=true;
     mock_delay_hook=poll;
     auto answer=invoke("self.audio.set_volume",R"({"percent":55})");
     assert(answer.find("saved\\\":true")!=std::string::npos);
@@ -244,6 +277,27 @@ int main(){
         assert(out.size()<1800); // each tool page fits the real receive limit
         assert(bool(cJSON_GetObjectItem(json,"nextCursor"))==(page<24));cJSON_Delete(json);
     }
+    // Disabling an app removes only its MCP tools, without leaving a null page.
+    mock_enabled[APP_ID_NETEASE]=false;
+    assert(device_control::tool_count()==11);
+    bool open_seen=false;
+    for(unsigned page=0;page<23;++page){
+        auto out=reminders::mcp_result("tools/list",("{\"cursor\":\""+std::to_string(page)+"\"}").c_str(),&rpc_error);
+        auto *json=cJSON_Parse(out.c_str());assert(!rpc_error&&json);
+        auto *tools=cJSON_GetObjectItem(json,"tools");assert(cJSON_GetArraySize(tools)==1);
+        auto *schema=cJSON_GetArrayItem(tools,0);assert(schema);
+        if(!strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(schema,"name")),"self.application.open")){
+            open_seen=true;
+            const std::string text=out;
+            assert(text.find("\"music\"")==std::string::npos&&text.find("\"radio\"")!=std::string::npos);
+        }
+        cJSON_Delete(json);
+    }
+    assert(open_seen);
+    answer=invoke("self.music.play",R"({"source":"daily"})",70);
+    assert(answer.find("设置中关闭")!=std::string::npos&&switches==6);
+    mock_enabled[APP_ID_NETEASE]=true;
+    assert(device_control::tool_count()==13);
     answer=invoke("self.pomodoro.control",R"({"action":"start"})");
     assert(answer.find("running")!=std::string::npos&&answer.find("1500")!=std::string::npos&&foreground==APP_ID_XIAOZHI);
     const auto deadline=voice_timer.deadline_us;

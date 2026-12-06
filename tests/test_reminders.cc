@@ -2,6 +2,8 @@
 #include "../main/apps/reminders/reminder_service.cc"
 #include "../main/apps/reminders/reminder_core.cc"
 #include "../main/apps/reminders/reminder_mcp.cc"
+static bool reminders_enabled=true;
+extern "C" bool app_registry_enabled(passport_app_id_t id){return id!=APP_ID_REMINDERS||reminders_enabled;}
 namespace aihot {size_t tool_count(){return 0;}const char *tool_schema(size_t){return nullptr;}std::string call(const char*,const cJSON*){return {};}}
 namespace lists {size_t tool_count(){return 0;}const char *tool_schema(size_t){return nullptr;}std::string call(const char*,const cJSON*){return {};}}
 namespace device_control {size_t tool_count(){return 0;} const char *tool_schema(size_t){return nullptr;} std::string call(const char*,const cJSON*,uint64_t){return {};} }
@@ -118,5 +120,15 @@ int main(){
         fail_write=false;monotonic_us+=1100000;poll();assert(get(42,&r));
         assert(repeats?(r.status==Status::Pending&&r.due>time(nullptr)):r.status==Status::Missed);
     }
+    // Disabled in Settings: no reminder tools, no calls, and no alarm surfacing.
+    finish_alert();memset(records,0,sizeof(records));
+    reminders_enabled=false;
+    auto empty=mcp_result("tools/list","{}",&rpc_error);
+    assert(!rpc_error&&empty=="{\"tools\":[]}");
+    auto closed=mcp_result("tools/call",R"({"name":"self.reminder.create","arguments":{"title":"关闭","delay_seconds":60}})", &rpc_error);
+    assert(closed.find("设置中关闭")!=std::string::npos);
+    {Guard g;Record r{};r.id=43;r.status=Status::Pending;r.due=time(nullptr)-1;strcpy(r.title,"关闭提醒");assert(save(0,r,next_id));}
+    monotonic_us+=1000000;poll();assert(!alarm_active()&&!shown);
+    reminders_enabled=true;
     puts("Reminders: strict date/UTF-8, persistence, failure, tools, due/snooze/backlog/capacity, shortcut dismissal PASS");
 }
