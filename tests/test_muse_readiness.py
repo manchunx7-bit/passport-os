@@ -75,7 +75,9 @@ int main(){
 with tempfile.TemporaryDirectory() as tmp:
     path = Path(tmp) / 'readiness.cpp'
     path.write_text(prelude + register + '}\nstatic bool tick(){bool error=false;do{\n' + gate + '\n}while(false);return error;}\n' + checks)
-    cjson = Path(os.environ.get('IDF_PATH', '/opt/esp-idf')) / 'components/json/cJSON'
+    cjson = Path(os.environ.get('IDF_PATH') or '/opt/esp-idf') / 'components/json/cJSON'
+    if not (cjson / 'cJSON.c').is_file():
+        cjson = ROOT / 'tests/vendor/cjson'
     obj = Path(tmp) / 'cjson.o'
     subprocess.run([os.environ.get('CC', 'cc'), '-std=c11', '-I', str(cjson),
                     '-c', str(cjson / 'cJSON.c'), '-o', str(obj)], check=True)

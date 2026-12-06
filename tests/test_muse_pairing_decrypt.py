@@ -89,7 +89,9 @@ int main(void) {
 with tempfile.TemporaryDirectory() as tmp:
     file = Path(tmp) / 'decrypt.c'
     file.write_text(prelude + decrypt + cases)
-    cjson = Path(os.environ.get('IDF_PATH', '/opt/esp-idf')) / 'components/json/cJSON'
+    cjson = Path(os.environ.get('IDF_PATH') or '/opt/esp-idf') / 'components/json/cJSON'
+    if not (cjson / 'cJSON.c').is_file():
+        cjson = ROOT / 'tests/vendor/cjson'
     binary = file.with_suffix('')
     subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-Wno-deprecated-declarations',
                     '-fsanitize=address,undefined', '-I' + str(cjson), str(file),
