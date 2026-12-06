@@ -190,6 +190,10 @@ void play_music_notice(bool (*cancelled)()) {
 }
 void poll() {
     if(!mutex)return;
+    if(!app_registry_enabled(APP_ID_REMINDERS)) {
+        if(active.load()) finish_alert();
+        return;
+    }
     const int64_t mono=esp_timer_get_time();
     Record current{};
     if(active.load()) {

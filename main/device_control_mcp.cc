@@ -4,6 +4,7 @@
 #include "apps/home/home_weather.h"
 #include "apps/netease/netease_voice_search.h"
 #include "apps/radio/radio_catalog.h"
+#include "launcher/app_registry.h"
 #include "ui/ui_palette.h"
 #include <apps/xiaozhi/xiaozhi_ui.h>
 #include <cJSON.h>
@@ -21,7 +22,7 @@ R"({"name":"self.audio.set_volume","description":"Change AND persist this device
 R"({"name":"self.screen.set_brightness","description":"Change AND persist this device's screen brightness. Use exactly one of percent (absolute 10..100) or delta (signed percentage points -100..100). For brighter/dimmer without an amount use delta +10/-10. Values clamp to 10..100 to keep the display readable. Only claim saved on saved=true; report brightness_percent. Survives reboot and screen sleep/wake.","inputSchema":{"type":"object","properties":{"percent":{"type":"integer","minimum":10,"maximum":100},"delta":{"type":"integer","minimum":-100,"maximum":100}}}})",
 R"({"name":"self.settings.update","description":"Change AND persist device UI settings. theme: classic=经典绿, travel=旅行仪器, playful=像素白, neon=霓虹黑, studio=曜石工坊. screen_timeout_seconds: 0 (常亮), 15, 30, 60, 120 or 300. key_sound: enable/disable touch key clicks. Specify at least one field; only report saved on saved=true.","inputSchema":{"type":"object","properties":{"theme":{"type":"string","enum":["classic","travel","playful","neon","studio"]},"screen_timeout_seconds":{"type":"integer","enum":[0,15,30,60,120,300]},"key_sound":{"type":"boolean"}},"additionalProperties":false}})",
 R"({"name":"self.profile.update","description":"Edit AND persist the owner name and/or signature displayed on this device's Home screen (首页名片名字与个性签名). name: <=31 UTF-8 bytes (~9 Chinese chars). signature: <=95 UTF-8 bytes (~31 Chinese chars). Empty string clears the field. Keeps city, weather coordinates, portrait and share cards unchanged. Specify at least one field; clarify if ambiguous and only report saved on saved=true.","inputSchema":{"type":"object","properties":{"name":{"type":"string"},"signature":{"type":"string"}},"additionalProperties":false}})",
-R"({"name":"self.application.open","description":"Open a built-in device app on explicit request. music=网易云音乐; radio=城市收音机; podcast=播客; audiobook=听书; reminders=备忘提醒; lists=文字清单; pomodoro=番茄时钟; settings=设置; home=首页; launcher=应用列表; stopwatch=秒表; tetris=俄罗斯方块; sound_jump=声音跳一跳; game=你在狗叫什么; muse=Muse; voice=随身AI语音; xiaozhi=小智. Ask which app if ambiguous. Opens its screen only. Switching exits this Xiaozhi conversation after the tool reply; do not promise continued background voice control.","inputSchema":{"type":"object","properties":{"app":{"type":"string","enum":["music","radio","podcast","audiobook","reminders","lists","pomodoro","settings","home","launcher","stopwatch","tetris","sound_jump","game","muse","voice","xiaozhi"]}},"required":["app"]}})",
+    nullptr,  // generated from the app registry
 R"({"name":"self.music.search","description":"Search the user's own NetEase Cloud Music (网易云音乐) library on THIS device while staying in this conversation. Call it FIRST for any request naming a song or an artist, and NEVER use search_music or any built-in cloud music tool instead. Returns up to 5 results (song_id, name, artist) in relevance order. If the first result matches the request (title, and singer when given), immediately call self.music.play with source=search, the same query and its song_id, and tell the user which song and singer will play. Only if several versions are equally plausible (original/live/cover) and the user gave no hint, briefly ask which one. NetEase lacks some artists' originals (e.g. 周杰伦): then say only a cover is available and play it if the user agrees.","inputSchema":{"type":"object","properties":{"query":{"type":"string","maxLength":20}},"required":["query"]}})",
 R"({"name":"self.music.play","description":"Play music on THIS device from the user's own logged-in NetEase Cloud Music (网易云音乐) account, which has the user's full library and membership. For EVERY request to play a song, an artist or music use this tool (after self.music.search for a song or artist) and NEVER search_music, play_music or any built-in cloud music tool. source=search: the searched query plus song_id of the chosen result; the other results follow. source=favorites: 我喜欢的音乐; daily: 每日推荐; playlist: the user's own or saved playlist, or a chart 热歌榜/新歌榜/飙升榜/原创榜, given as name. shuffle=true for 随机播放. stop_after_minutes pauses playback later, e.g. 半小时后停 = 30. Exits this Xiaozhi conversation after the reply; open Xiaozhi again for more voice control. Except for a chosen search result the playing song is unknown: do not name one. Favorites, daily and personal playlists need the device logged in.","inputSchema":{"type":"object","properties":{"source":{"type":"string","enum":["search","favorites","daily","playlist"]},"query":{"type":"string","maxLength":20},"song_id":{"type":"integer","minimum":1},"name":{"type":"string","maxLength":20},"shuffle":{"type":"boolean"},"stop_after_minutes":{"type":"integer","minimum":1,"maximum":180}},"required":["source"]}})",
 R"({"name":"self.radio.play","description":"Play live internet radio for a Chinese city or province in this device's 城市收音机 app, e.g. 打开北京的电台 = city 北京. station: optional keywords of a station name such as 交通 or 音乐; otherwise the most popular local station plays. stop_after_minutes pauses the radio later, e.g. 半小时后停 = 30. Exits this Xiaozhi conversation after the reply. Stations come from a public directory, so do not promise a particular one; the result shows on screen.","inputSchema":{"type":"object","properties":{"city":{"type":"string","maxLength":16},"station":{"type":"string","maxLength":10},"stop_after_minutes":{"type":"integer","minimum":1,"maximum":180}},"required":["city"]}})",
@@ -29,18 +30,32 @@ R"({"name":"self.podcast.play","description":"Play a podcast on this device. Use
 R"({"name":"self.audiobook.play","description":"Play an audiobook (听书/有声书/有声小说/评书) in this device's 听书 app. Use for audiobook or storytelling requests instead of podcast, music or radio tools. source=search and query=the book title for 听书三体 or 播放有声书盗墓笔记; resume for 继续听书; hot for 听一本热门有声书 or 推荐有声书. stop_after_minutes stops playback and powers off later, e.g. 半小时后停 = 30. The device searches or resumes after exiting Xiaozhi; do not promise a particular book or chapter before the app resolves it.","inputSchema":{"type":"object","properties":{"source":{"type":"string","enum":["search","resume","hot"]},"query":{"type":"string","maxLength":20},"stop_after_minutes":{"type":"integer","minimum":1,"maximum":180}},"required":["source"],"additionalProperties":false}})",
 R"({"name":"self.audiobook.shelf","description":"List up to 5 books saved on this device's audiobook shelf (听书书架) with current chapter and track count while staying in this conversation. Call before answering what is on the shelf or picking a book to resume via self.audiobook.play (source=search, query=title).","inputSchema":{"type":"object","properties":{},"additionalProperties":false}})"
 };
-struct App {const char *key; passport_app_id_t id;};
-constexpr App apps[] = {
-    {"music",APP_ID_NETEASE},{"radio",APP_ID_RADIO},{"podcast",APP_ID_PODCAST},{"audiobook",APP_ID_AUDIOBOOK},{"reminders",APP_ID_REMINDERS},
-    {"lists",APP_ID_LISTS},{"pomodoro",APP_ID_POMODORO},{"settings",APP_ID_SETTINGS},{"home",APP_ID_HOME},
-    {"launcher",APP_ID_LAUNCHER},{"stopwatch",APP_ID_STOPWATCH},{"tetris",APP_ID_TETRIS},
-    {"sound_jump",APP_ID_SOUND_JUMP},{"game",APP_ID_GAME},{"muse",APP_ID_MUSE},
-    {"voice",APP_ID_VOICE},{"xiaozhi",APP_ID_XIAOZHI}
+constexpr size_t kToolCount = sizeof(schemas) / sizeof(schemas[0]);
+constexpr const char *tool_names[kToolCount] = {
+    "self.pomodoro.control",
+    "self.device.get_status",
+    "self.audio.set_volume",
+    "self.screen.set_brightness",
+    "self.settings.update",
+    "self.profile.update",
+    "self.application.open",
+    "self.music.search",
+    "self.music.play",
+    "self.radio.play",
+    "self.podcast.play",
+    "self.audiobook.play",
+    "self.audiobook.shelf",
 };
-const char *app_key(passport_app_id_t id) {
-    for (const auto &app : apps) if (app.id == id) return app.key;
-    return "unknown";
-}
+constexpr passport_app_id_t tool_owners[kToolCount] = {
+    APP_ID_POMODORO,
+    APP_ID_COUNT, APP_ID_COUNT, APP_ID_COUNT, APP_ID_COUNT, APP_ID_COUNT,
+    APP_ID_COUNT,
+    APP_ID_NETEASE, APP_ID_NETEASE, APP_ID_RADIO,
+    APP_ID_PODCAST, APP_ID_AUDIOBOOK, APP_ID_AUDIOBOOK,
+};
+static_assert(sizeof(tool_names) / sizeof(tool_names[0]) == kToolCount, "tool name table out of sync");
+static_assert(sizeof(tool_owners) / sizeof(tool_owners[0]) == kToolCount, "tool owner table out of sync");
+constexpr size_t kApplicationOpenIndex = 6;
 using Json = std::unique_ptr<cJSON, decltype(&cJSON_Delete)>;
 std::string print(cJSON *value) {
     char *raw=cJSON_PrintUnformatted(value);
@@ -161,10 +176,58 @@ std::string shelf_query(const cJSON *args) {
     return reply(value.get(), false);
 }
 }
-size_t tool_count(){return sizeof(schemas)/sizeof(schemas[0]);}
-const char *tool_schema(size_t index){return index<tool_count()?schemas[index]:nullptr;}
+bool tool_enabled(size_t index) {
+    return tool_owners[index] == APP_ID_COUNT || app_registry_enabled(tool_owners[index]);
+}
+std::string application_schema() {
+    std::string enum_values = "\"launcher\"";
+    std::string labels = "launcher=应用列表";
+    for (size_t i = 0; i < app_registry_openable_count(); ++i) {
+        const passport_app_t *app = app_registry_get_openable(i);
+        if (!app || !app->key) continue;
+        enum_values += ",\"";
+        enum_values += app->key;
+        enum_values += '"';
+        labels += "; ";
+        labels += app->key;
+        labels += '=';
+        labels += app->name ? app->name : app->key;
+    }
+    return R"({"name":"self.application.open","description":"Open an enabled built-in device app on explicit request. Available: )" +
+        labels +
+        R"(. Ask which app if ambiguous. Opens its screen only. Switching exits this Xiaozhi conversation after the tool reply; do not promise continued background voice control.","inputSchema":{"type":"object","properties":{"app":{"type":"string","enum":[)" +
+        enum_values + R"(]}},"required":["app"]}})";
+}
+std::string s_application_schema;
+size_t tool_count() {
+    size_t count = 0;
+    for (size_t i = 0; i < kToolCount; ++i) if (tool_enabled(i)) ++count;
+    return count;
+}
+const char *tool_schema(size_t index) {
+    for (size_t i = 0; i < kToolCount; ++i) {
+        if (!tool_enabled(i)) continue;
+        if (index == 0) {
+            if (i == kApplicationOpenIndex) {
+                s_application_schema = application_schema();
+                return s_application_schema.c_str();
+            }
+            return schemas[i];
+        }
+        --index;
+    }
+    return nullptr;
+}
+passport_app_id_t tool_owner(const char *name) {
+    for (size_t i = 0; i < kToolCount; ++i)
+        if (!std::strcmp(name, tool_names[i])) return tool_owners[i];
+    return APP_ID_COUNT;
+}
 std::string call(const char *name,const cJSON *args,uint64_t token) {
     Request request;
+    const passport_app_id_t owner = tool_owner(name);
+    if (owner != APP_ID_COUNT && !app_registry_enabled(owner))
+        return fail("该应用已在设置中关闭，请先在设置里开启");
     if (!std::strcmp(name,"self.device.get_status")) request.action=Action::Status;
     else if (!std::strcmp(name,"self.audio.set_volume")) request.action=Action::Volume;
     else if (!std::strcmp(name,"self.screen.set_brightness")) request.action=Action::Brightness;
@@ -257,8 +320,13 @@ std::string call(const char *name,const cJSON *args,uint64_t token) {
     } else if (request.action==Action::Open) {
         const auto *app=cJSON_GetObjectItemCaseSensitive(args,"app");
         if (!cJSON_IsString(app)) return fail("请明确要打开哪个应用");
-        for (const auto &candidate:apps) if (!std::strcmp(app->valuestring,candidate.key)) request.app=candidate.id;
-        if (request.app==APP_ID_COUNT) return fail("设备没有这个应用，请选择内置应用");
+        if (!std::strcmp(app->valuestring, "launcher")) request.app = APP_ID_LAUNCHER;
+        for (size_t i = 0; i < app_registry_openable_count() && request.app == APP_ID_COUNT; ++i) {
+            const passport_app_t *candidate = app_registry_get_openable(i);
+            if (candidate && candidate->key && !std::strcmp(app->valuestring, candidate->key))
+                request.app = candidate->id;
+        }
+        if (request.app==APP_ID_COUNT) return fail("设备没有这个应用，请选择已启用的内置应用");
     } else if (request.action==Action::Handover) {
         using voice_intent::Source;
         auto &media=request.handover;
@@ -359,11 +427,11 @@ std::string call(const char *name,const cJSON *args,uint64_t token) {
         cJSON_AddNumberToObject(value.get(),"applied_brightness_percent",result.applied_brightness);
         cJSON_AddBoolToObject(value.get(),"limited_by_low_battery",true);
     }
-    cJSON_AddStringToObject(value.get(),"current_app",app_key(result.app));
+    cJSON_AddStringToObject(value.get(),"current_app",app_registry_key(result.app));
     if (request.action==Action::Open || request.action==Action::Handover) {
         const bool handover=request.action==Action::Handover;
         cJSON_AddBoolToObject(value.get(),"accepted",true);
-        cJSON_AddStringToObject(value.get(),"target_app",app_key(handover?request.handover.app:request.app));
+        cJSON_AddStringToObject(value.get(),"target_app",app_registry_key(handover?request.handover.app:request.app));
         cJSON_AddStringToObject(value.get(),"state","switch_after_tool_response");
         if (handover) {
             // The app resolves the request after login or directory lookup; nothing plays yet.

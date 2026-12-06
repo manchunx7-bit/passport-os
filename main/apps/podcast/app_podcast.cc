@@ -1080,4 +1080,7 @@ extern const passport_app_t g_podcast_app = {
     .on_key = podcast::on_key,
     .prepare_stop = podcast::prepare_stop,
     .on_back = podcast::back,
+    .key = "podcast", .in_launcher = true, .openable = true, .toggleable = true,
+    .default_enabled = true, .streaming = true,
+    .heap_largest_kb = 24, .heap_free_kb = 48,
 };

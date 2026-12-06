@@ -1272,4 +1272,7 @@ extern const passport_app_t g_audiobook_app = {
     .on_key = audiobook::on_key,
     .prepare_stop = audiobook::prepare_stop,
     .on_back = audiobook::back,
+    .key = "audiobook", .in_launcher = true, .openable = true, .toggleable = true,
+    .default_enabled = true, .streaming = true,
+    .heap_largest_kb = 24, .heap_free_kb = 48,
 };

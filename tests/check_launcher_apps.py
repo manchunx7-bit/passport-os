@@ -12,11 +12,15 @@ for path in (root/'main').rglob('*.cc'):
     source=path.read_text(encoding='utf-8')
     for match in re.finditer(r'const passport_app_t g_(\w+)_app\s*=\s*\{([\s\S]+?)\};',source):
         name=re.search(r'\.name\s*=\s*"([^"]+)"',match[2])
-        if name:apps[match[1]]=name[1]
+        if name:
+            visible=bool(re.search(r'\.in_launcher\s*=\s*true',match[2]))
+            apps[match[1]]=(name[1],visible)
 for key in registered:
     assert key in apps,key+' has no app title'
-    missing=set(apps[key])-glyphs
-    assert not missing,(apps[key],'missing 20px glyphs',''.join(sorted(missing)))
+    if not apps[key][1]:
+        continue
+    missing=set(apps[key][0])-glyphs
+    assert not missing,(apps[key][0],'missing 20px glyphs',''.join(sorted(missing)))
 
 launcher=(root/'main/launcher/launcher.cc').read_text(encoding='utf-8')
 glyph_block=launcher.split('kIconGlyphs[] = {',1)[1].split('};',1)[0]
@@ -28,6 +32,8 @@ for match in re.finditer(r'\{(APP_ID_\w+)\s*,\s*\{([\s\S]*?)\}\}',glyph_block):
     assert any('#' in r for r in rows),(match[1],'empty icon')
     icons[match[1]]=rows
 for key in registered:
+    if not apps[key][1]:
+        continue
     app_id=f'APP_ID_{key.upper()}'
     assert app_id in icons,f'{app_id} missing from kIconGlyphs'
 assert len(set(icons.values()))==len(icons),'duplicate launcher icons in kIconGlyphs'
