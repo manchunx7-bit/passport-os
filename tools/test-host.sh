@@ -149,6 +149,9 @@ python3 tests/test_public_build.py
 "$test_dir/battery"
 python3 tests/test_netease_parse.py
 python3 tests/test_media_startup.py
+python3 tests/test_companion_api.py
+"${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Imain     -Itests/companion_auth_mocks tests/test_companion_auth.cc main/companion_auth.cc     tests/companion_auth_mocks/companion_auth_port_mock.cc -o "$test_dir/companion-auth"
+"$test_dir/companion-auth"
 "${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined \
     -Itests/registry_mocks -Imain tests/test_netease_controls.cc -o "$test_dir/netease-controls"
 "$test_dir/netease-controls"

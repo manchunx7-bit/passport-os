@@ -53,7 +53,7 @@ int bsp_audio_set_format(unsigned rate, uint8_t bits, uint8_t ch) {
 }
 static int alert_levels;
 void bsp_audio_set_volume(uint8_t v) { assert(v <= 85); }
-void bsp_audio_set_alert_volume(uint8_t v) { assert(v == UI_SFX_ALARM_VOLUME); ++alert_levels; }
+void bsp_audio_set_alert_volume(uint8_t v) { assert(v == 32); ++alert_levels; }
 uint8_t bsp_audio_get_master_volume(void) { return volume; }
 void bsp_audio_deinit(void) {
     ++deinits;
@@ -173,27 +173,28 @@ int main(void) {
         assert(energy > 1.0e12);
     }
     ui_sfx_set_enabled(false);
+    assert(ui_sfx_alarm_tick(0) && !s_running);
     size_t alarm_before = written_bytes;
-    assert(!ui_sfx_alarm_tick());
+    assert(!ui_sfx_alarm_tick(32));
     ui_sfx_set_enabled(false); // Changing the click setting cannot cancel it.
     ui_sfx_play(UI_SFX_NAV); assert(s_pending == UI_SFX_ALARM);
-    assert(!ui_sfx_alarm_tick()); finish();
+    assert(!ui_sfx_alarm_tick(32)); finish();
     assert(written_bytes - alarm_before == 48000 + 256);
     assert(alert_levels == 1);
-    assert(ui_sfx_alarm_tick() && !s_running);
+    assert(ui_sfx_alarm_tick(32) && !s_running);
     // Failure, cancellation and app handoff remain retryable, without falsely
     // reporting delivery; master mute does not silence the reminder.
-    create_failure = true; assert(!ui_sfx_alarm_tick() && !s_running); create_failure = false;
-    init_result = ESP_FAIL; assert(!ui_sfx_alarm_tick()); finish();
+    create_failure = true; assert(!ui_sfx_alarm_tick(32) && !s_running); create_failure = false;
+    init_result = ESP_FAIL; assert(!ui_sfx_alarm_tick(32)); finish();
     assert(!atomic_load(&s_alarm_done)); init_result = 0;
-    write_result = ESP_FAIL; assert(!ui_sfx_alarm_tick()); finish();
+    write_result = ESP_FAIL; assert(!ui_sfx_alarm_tick(32)); finish();
     assert(!atomic_load(&s_alarm_done)); write_result = 0;
-    assert(!ui_sfx_alarm_tick()); stop_on_write = true; alarm_before = written_bytes; finish();
+    assert(!ui_sfx_alarm_tick(32)); stop_on_write = true; alarm_before = written_bytes; finish();
     assert(written_bytes - alarm_before == 512 && !atomic_load(&s_alarm_done));
-    assert(!ui_sfx_alarm_tick()); ui_sfx_cancel_alarm(); finish(); assert(!atomic_load(&s_alarm_done));
-    assert(!ui_sfx_alarm_tick()); finish(); assert(ui_sfx_alarm_tick());
-    volume = 0; alarm_before = written_bytes; assert(!ui_sfx_alarm_tick()); finish();
-    assert(written_bytes - alarm_before == 48000 + 256 && ui_sfx_alarm_tick()); volume = 80;
+    assert(!ui_sfx_alarm_tick(32)); ui_sfx_cancel_alarm(); finish(); assert(!atomic_load(&s_alarm_done));
+    assert(!ui_sfx_alarm_tick(32)); finish(); assert(ui_sfx_alarm_tick(32));
+    volume = 0; alarm_before = written_bytes; assert(!ui_sfx_alarm_tick(32)); finish();
+    assert(written_bytes - alarm_before == 48000 + 256 && ui_sfx_alarm_tick(32)); volume = 80;
     ui_sfx_set_enabled(true);
     assert(creates == deletes && s_lock == 0 && ui_sfx_prepare_stop());
     puts("UI feedback: clean harmonic PCM, smooth envelope, mute, burst coalescing, expired requests, ownership refusal, IO failures, cancellation and 30 sessions PASS");

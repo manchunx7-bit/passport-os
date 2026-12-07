@@ -13,7 +13,7 @@
 
 struct TestHttp { std::string url, body; std::size_t offset = 0; bool fail = false; };
 std::vector<std::string> queries;
-std::string city_fixture, province_fixture, state_fixture, ip_city;
+std::string city_fixture, province_fixture, state_fixture, station_search_fixture, ip_city;
 bool fail_dns = false, fail_first = false, fail_all = false, stopped = false, stop_on_read = false, fake_dns = false;
 unsigned ip_requests = 0, live_http = 0;
 uint32_t esp_random() { return 0; }
@@ -39,6 +39,8 @@ extern "C" esp_http_client_handle_t esp_http_client_init(const esp_http_client_c
     } else {
         queries.push_back(client->url);
         if (client->url.find("name=广东") != std::string::npos) client->body = province_fixture;
+        else if (client->url.find("name=中国之声") != std::string::npos ||
+                 client->url.find("name=经济之声") != std::string::npos) client->body = station_search_fixture;
         else if (client->url.find("state=") != std::string::npos) client->body = state_fixture;
         else client->body = city_fixture;
     }
@@ -70,7 +72,7 @@ std::string station(const std::string &name,const std::string &url,const std::st
 }
 void reset() {
     assert(live_http==0);queries.clear();ip_requests=0;fail_dns=fail_first=fail_all=stopped=stop_on_read=fake_dns=false;
-    ip_city="Zhuhai";city_fixture="[]";province_fixture="[]";state_fixture="[]";
+    ip_city="Zhuhai";city_fixture="[]";province_fixture="[]";state_fixture="[]";station_search_fixture="[]";
 }
 void unique(const RadioStation *s,std::size_t n) {
     for(std::size_t i=0;i<n;++i)for(std::size_t j=i+1;j<n;++j)assert(std::strcmp(s[i].url,s[j].url));
@@ -102,10 +104,19 @@ int main(int argc,char **argv) {
     assert(n==8&&queries.size()==2);
 
     reset();
+    station_search_fixture="[]";
+    n=radio_catalog_search_station("中国之声",stations,8,&location,cancel);
+    assert(n==1&&!std::strcmp(stations[0].name,"中国之声")&&std::strstr(stations[0].url,"wxzgzs"));
+    reset();
+    station_search_fixture="["+station("经济之声北京","http://search/economy")+"]";
+    n=radio_catalog_search_station("经济之声",stations,8,&location,cancel);
+    assert(n==1&&!std::strcmp(stations[0].name,"经济之声北京")&&std::strstr(stations[0].description,"名称搜索"));
+
+    reset();
     city_fixture="["+station("一台","http://unique/live")+"]";
     province_fixture="["+station("重复","http://unique/live")+","+station("省台","http://province/live")+"]";
     n=radio_catalog_discover_location(preferred,stations,8,&location,cancel);
-    assert(n==8&&queries.size()==3&&std::strstr(stations[2].description,"推荐"));unique(stations,n);
+    assert(n==8&&queries.size()==3&&!std::strcmp(stations[2].name,"中国之声") && std::strstr(stations[2].url,"/wxzgzs/"));unique(stations,n);
 
     reset();ip_city="Jiangmen";city_fixture="["+station("江门电台","http://jm/live")+"]";
     n=radio_catalog_discover(stations,8,&location,cancel);

@@ -18,6 +18,7 @@ prefix=r'''
 #include "launcher/app_registry.h"
 #include "launcher/battery_guard.h"
 static const char *kNvsNamespace="system_prefs";
+static std::atomic<uint8_t> s_alert_volumes[2]{90,90};
 static uint8_t s_volume=80,s_brightness=80;
 static uint16_t s_timeout=60;
 static std::atomic<int64_t> s_outdoor_until_us{0};
@@ -31,6 +32,7 @@ static constexpr int NVS_READONLY=1;
 static ui_theme_t s_theme=UI_THEME_CLASSIC;
 static ui_theme_t applied_theme=UI_THEME_CLASSIC;
 static constexpr uint16_t kTimeouts[]={0,15,30,60,120,300};
+static std::atomic<bool> s_voice_tap{false};
 static bool mock_key_sound=true;
 extern "C" {
 bool ui_sfx_enabled(void){return mock_key_sound;}
@@ -57,8 +59,9 @@ signatures=['void apply_settings()', 'void settings_bootstrap(void)',
             'bool save_percent(', 'bool save_u16(',
             'uint8_t settings_get_volume(', 'uint8_t settings_get_brightness(',
             'uint16_t settings_get_timeout(', 'ui_theme_t settings_get_theme(', 'bool settings_get_key_sound(',
-            'bool settings_save_volume(', 'bool settings_save_brightness(',
-            'bool settings_save_theme(', 'bool settings_save_timeout(', 'bool settings_save_key_sound(']
+            'uint8_t settings_get_alert_volume(', 'bool settings_save_alert_volume(', 'bool settings_save_volume(', 'bool settings_save_brightness(',
+            'bool settings_save_theme(', 'bool settings_save_timeout(', 'bool settings_save_key_sound(',
+            'bool settings_save_voice_tap(', 'bool settings_get_voice_tap(']
 code=prefix+'\n'.join(function(s) for s in signatures)+'\n'+(root/'tests/test_device_control.cc').read_text()
 with tempfile.TemporaryDirectory(prefix='passport-control-') as temporary:
     source=Path(temporary)/'test.cc';target=Path(temporary)/'test'

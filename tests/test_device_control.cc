@@ -15,6 +15,14 @@ bool bsp_lvgl_lock(int){if(!display_available)return false;display_locked=true;r
 void bsp_lvgl_unlock(){assert(display_locked);display_locked=false;}
 extern "C" bool app_registry_wake_for_notice(){assert(display_locked);screen_on=true;return true;}
 extern "C" passport_app_id_t app_registry_get_active(){return foreground;}
+static uint32_t disabled_mask=0;
+extern "C" uint32_t app_registry_disabled_mask(){return disabled_mask;}
+extern "C" const char *app_registry_set_enabled(passport_app_id_t app,bool enabled){
+    if (app!=APP_ID_SOUND_JUMP) return "unsupported_app";
+    if (fail_write) return "save_failed";
+    if (enabled) disabled_mask &= ~(1u<<app); else disabled_mask |= 1u<<app;
+    return nullptr;
+}
 extern "C" bool app_registry_switch_pending(){return navigation_pending;}
 extern "C" const passport_app_t *app_registry_get_by_id(passport_app_id_t id){
     static passport_app_t app{};return id>APP_ID_LAUNCHER&&id<APP_ID_COUNT?&app:nullptr;
@@ -109,6 +117,11 @@ int main(){
     invoke("self.audio.set_volume",R"({"delta":10})");assert(s_volume==65);
     invoke("self.audio.set_volume",R"({"delta":100})");assert(s_volume==100);
     invoke("self.audio.set_volume",R"({"percent":0})");assert(s_volume==0);
+    invoke("self.audio.set_volume",R"({"target":"pomodoro","percent":30})");
+    invoke("self.audio.set_volume",R"({"target":"reminder","delta":-15})");
+    assert(settings_get_alert_volume(false)==30 && settings_get_alert_volume(true)==75 && !master_volume);
+    settings_bootstrap();
+    assert(settings_get_alert_volume(false)==30 && settings_get_alert_volume(true)==75 && !master_volume);
     s_outdoor_until_us=monotonic_us+120000000;
     invoke("self.screen.set_brightness",R"({"percent":35})");assert(s_brightness==35&&master_brightness==35&&s_outdoor_until_us==0);
     s_volume=80;s_brightness=80;settings_bootstrap();assert(s_volume==0&&s_brightness==35);
@@ -121,6 +134,15 @@ int main(){
     assert(answer.find("\"isError\":true")!=std::string::npos&&s_volume==0&&master_volume==0);
     answer=invoke("self.screen.set_brightness",R"({"percent":80})");assert(s_brightness==10&&master_brightness==10);
     fail_write=false;
+    const char *toggle="self.application.set_enabled";
+    auto disable=R"({"app":"sound_jump","enabled":false})";
+    assert(invoke(toggle,disable).find("\"isError\":false")!=std::string::npos && disabled_mask);
+    assert(invoke("self.application.open",R"({"app":"sound_jump"})").find("已禁用")!=std::string::npos);
+    for(auto invalid:{R"({"app":"sound_jump","enabled":"true"})", R"({"app":"sound_jump"})", R"({"app":"settings","enabled":false})", R"({"app":"xiaozhi","enabled":false})"})
+        assert(invoke(toggle,invalid).find("\"isError\":true")!=std::string::npos);
+    auto enable=R"({"app":"sound_jump","enabled":true})";
+    fail_write=true;assert(invoke(toggle,enable).find("保存失败")!=std::string::npos && disabled_mask);fail_write=false;
+    assert(invoke(toggle,enable).find("\"isError\":false")!=std::string::npos && !disabled_mask && !switches);
     // Prepare only: even a valid open cannot retire its controller before ACK.
     answer=invoke("self.application.open",R"({"app":"music"})",42);
     assert(answer.find("accepted\\\":true")!=std::string::npos&&switches==0);
@@ -165,22 +187,29 @@ int main(){
     invoke("self.music.play",R"({"source":"favorites","shuffle":true})",58);
     assert(armed.source==Source::Favorites&&armed.shuffle&&!armed.stop_minutes&&!armed.song_id);
     cancel_session();poll();assert(armed.source==Source::None);
-    // Radio: only known places; station keywords and stop timer are optional.
-    for(auto args:{R"({})",R"({"city":""})",R"({"city":"火星"})",R"({"city":"北京","station":7})",
-                  R"({"city":"北京","stop_after_minutes":200})",R"({"city":"北京","station":"一二三四五六七八九十一"})"}){
+    // Radio: city-only and city + station remain valid, while a station-only
+    // request is handed to the name-search path.
+    for(auto args:{R"({})",R"({"city":""})",R"({"station":""})",R"({"city":"火星"})",R"({"city":"北京","station":7})",
+                  R"({"city":"北京","stop_after_minutes":200})",R"({"station":"一二三四五六七八九十一二三四五六七八九十一二三"})"}){
         answer=invoke("self.radio.play",args,59);assert(answer.find("\"isError\":true")!=std::string::npos&&armed.source==Source::None);
     }
     answer=invoke("self.radio.play",R"({"city":"北京","station":"交通","stop_after_minutes":30})",60);
     assert(answer.find("target_app\\\":\\\"radio")!=std::string::npos);
-    assert(armed.app==APP_ID_RADIO&&armed.source==Source::Radio&&!strcmp(armed.name,"北京")&&!strcmp(armed.detail,"交通")&&armed.stop_minutes==30);
+    assert(armed.app==APP_ID_RADIO&&armed.source==Source::Radio&&!armed.radio_station_only&&!strcmp(armed.name,"北京")&&!strcmp(armed.detail,"交通")&&armed.stop_minutes==30);
     response_sent(60,true);poll();monotonic_us+=300000;poll();
     assert(switches==4&&foreground==APP_ID_RADIO&&armed.source==Source::Radio);
     foreground=APP_ID_XIAOZHI;
+    answer=invoke("self.radio.play",R"({"station":"中国之声"})",61);
+    assert(answer.find("target_app\\\":\\\"radio")!=std::string::npos);
+    assert(armed.app==APP_ID_RADIO&&armed.source==Source::Radio&&armed.radio_station_only&&!armed.name[0]&&!strcmp(armed.detail,"中国之声"));
+    response_sent(61,true);poll();monotonic_us+=300000;poll();
+    assert(switches==5&&foreground==APP_ID_RADIO&&armed.source==Source::Radio);
+    foreground=APP_ID_XIAOZHI;
     // In-session search answers the conversation and never navigates or arms.
     armed={};
-    answer=invoke("self.music.search",R"({"query":"孤勇者"})",61);
+    answer=invoke("self.music.search",R"({"query":"孤勇者"})",62);
     assert(answer.find("\"isError\":false")!=std::string::npos&&answer.find("1901371647")!=std::string::npos);
-    assert(answer.find("found\\\":2")!=std::string::npos&&netease::searches==1&&armed.source==Source::None&&switches==4);
+    assert(answer.find("found\\\":2")!=std::string::npos&&netease::searches==1&&armed.source==Source::None&&switches==5);
     for(auto args:{R"({})",R"({"query":""})",R"({"query":3})"}){
         answer=invoke("self.music.search",args,62);assert(answer.find("\"isError\":true")!=std::string::npos);
     }
@@ -227,22 +256,22 @@ int main(){
     // A replacing plain open drops the earlier music request.
     invoke("self.music.play",R"({"source":"daily"})",54);invoke("self.application.open",R"({"app":"radio"})",55);
     assert(armed.source==Source::None);response_sent(55,true);poll();monotonic_us+=300000;poll();
-    assert(switches==5&&foreground==APP_ID_RADIO);foreground=APP_ID_XIAOZHI;
+    assert(switches==6&&foreground==APP_ID_RADIO);foreground=APP_ID_XIAOZHI;
     // UI contention around a due switch never stalls other tool requests.
     invoke("self.application.open",R"({"app":"home"})",56);response_sent(56,true);poll();monotonic_us+=300000;
     display_available=false;answer=invoke("self.device.get_status","{}");
-    assert(answer.find("\"isError\":false")!=std::string::npos&&switches==5);
-    display_available=true;poll();assert(switches==6);foreground=APP_ID_XIAOZHI;
+    assert(answer.find("\"isError\":false")!=std::string::npos&&switches==6);
+    display_available=true;poll();assert(switches==7);foreground=APP_ID_XIAOZHI;
     // Input-task stall times out without applying the request later.
     mock_delay_hook=nullptr;
     answer=invoke("self.audio.set_volume",R"({"percent":90})");assert(answer.find("\"isError\":true")!=std::string::npos);
     poll();assert(s_volume==0);mock_delay_hook=poll;
     bool rpc_error=false;
-    for(unsigned page=0;page<25;++page){
+    for(unsigned page=0;page<26;++page){
         auto out=reminders::mcp_result("tools/list",("{\"cursor\":\""+std::to_string(page)+"\"}").c_str(),&rpc_error);
         auto *json=cJSON_Parse(out.c_str());assert(!rpc_error&&cJSON_GetArraySize(cJSON_GetObjectItem(json,"tools"))==1);
         assert(out.size()<1800); // each tool page fits the real receive limit
-        assert(bool(cJSON_GetObjectItem(json,"nextCursor"))==(page<24));cJSON_Delete(json);
+        assert(bool(cJSON_GetObjectItem(json,"nextCursor"))==(page<25));cJSON_Delete(json);
     }
     answer=invoke("self.pomodoro.control",R"({"action":"start"})");
     assert(answer.find("running")!=std::string::npos&&answer.find("1500")!=std::string::npos&&foreground==APP_ID_XIAOZHI);

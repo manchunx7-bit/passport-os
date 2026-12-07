@@ -12,6 +12,7 @@ bool store_set_string(const char *,const char *,const std::string &) {return tru
 bool store_set_int(const char *,const char *,int) {return true;}
 bool store_erase(const char *,const char *) {return true;}
 static int aborts=0,listen_starts=0,record_starts=0;
+static bool abort_send_ok=true;
 static int connection_reads=0;
 static bool socket_alive=true;
 static int connection_starts=0;
@@ -30,7 +31,7 @@ void Protocol::SetState(State s) {state_=s;}
 bool Protocol::PopCriticalEvent(Event *) {return false;}
 bool Protocol::ProcessMcp() {return false;}
 bool Protocol::TriggerStartListen() {++listen_starts;state_=State::Listening;return true;}
-bool Protocol::TriggerAbort() {++aborts;state_=State::Idle;return true;}
+bool Protocol::TriggerAbort() {++aborts;if (!abort_send_ok) return false;state_=State::Idle;return true;}
 bool Protocol::SendAudio(const uint8_t *,size_t) {return true;}
 AudioService::AudioService() {}
 AudioService::~AudioService() {}
@@ -40,8 +41,8 @@ esp_err_t AudioService::Init() {return audio_init_ok?ESP_OK:ESP_ERR_NO_MEM;}
 bool AudioService::Deinit() {return true;}
 bool AudioService::PrepareSessionResources() {return session_allocation_ok;}
 bool AudioService::ReleaseSessionResources() {return true;}
-bool AudioService::StartRecording() {++record_starts;return true;}
-void AudioService::StopRecording() {}
+bool AudioService::StartRecording() {++record_starts;is_recording_=true;return true;}
+void AudioService::StopRecording() {is_recording_=false;}
 bool AudioService::StartPlayback() {is_playing_=true;return true;}
 void AudioService::StopPlayback() {is_playing_=false;}
 void AudioService::AbortPlayback() {is_playing_=false;}
@@ -58,7 +59,7 @@ void ui_set_hint(const std::string &) {} void ui_clear_text() {} void ui_set_vol
 
 static void connected(bool ready) {
     proto().client_=reinterpret_cast<void *>(1);proto().hello_ok_=true;
-    proto().needs_restart_=false;socket_alive=true;s_listen_after_connect=false;
+    proto().needs_restart_=false;socket_alive=true;s_listen_after_connect=XZ_LISTEN_NONE;
     s_session_ready=ready;s_audio_ready=true;s_retry_reason.clear();
     s_reconnect_at_ms=0;s_next_connect_attempt_ms=0;s_reconnect_delay_ms=kReconnectDelayMs;
 }
@@ -169,10 +170,10 @@ int main() {
     connected(false);proto().Stop();s_connect_failures=0;s_audio_recovery_required=false;
     s_cfg_valid=true;s_cfg_fetched_ms=mock_time;s_cfg_url="wss://mock";
     const int before_auto=record_starts,before_connect=connection_starts;
-    xiaozhi_app_request_conversation();process_conversation_request();
+    xiaozhi_app_request_conversation(XZ_LISTEN_CONTINUOUS);process_conversation_request();
     assert(connection_starts==before_connect+1&&s_listen_after_connect);
-    assert(record_starts==before_auto&&!s_conversation_requested);
-    xiaozhi_app_request_conversation();process_conversation_request();
+    assert(record_starts==before_auto&&s_conversation_requested==XZ_LISTEN_NONE);
+    xiaozhi_app_request_conversation(XZ_LISTEN_CONTINUOUS);process_conversation_request();
     assert(connection_starts==before_connect+1&&record_starts==before_auto);
     session_allocation_ok=false;proto().hello_ok_=true;proto().SetState(State::Idle);
     handle_proto_event(hello);assert(record_starts==before_auto&&s_listen_after_connect);
@@ -180,16 +181,16 @@ int main() {
     handle_proto_event(hello);assert(record_starts==before_auto+1&&!s_listen_after_connect);
     const int before_repeat_abort=aborts;
     for(State st:{State::Listening,State::Thinking,State::Speaking}){
-        proto().SetState(st);xiaozhi_app_request_conversation();process_conversation_request();
+        proto().SetState(st);xiaozhi_app_request_conversation(XZ_LISTEN_CONTINUOUS);process_conversation_request();
         assert(record_starts==before_auto+1&&aborts==before_repeat_abort);
     }
-    proto().SetState(State::Idle);xiaozhi_app_request_conversation();process_conversation_request();
+    proto().SetState(State::Idle);xiaozhi_app_request_conversation(XZ_LISTEN_CONTINUOUS);process_conversation_request();
     assert(record_starts==before_auto+2);
-    xiaozhi_app_request_conversation();s_control_running=true;
-    xiaozhi_app_prepare_stop();assert(!s_conversation_requested&&!s_app_active);
-    s_listen_after_connect=true;proto().SetState(State::Idle);handle_proto_event(hello);
-    xiaozhi_app_request_conversation();process_conversation_request();
-    assert(record_starts==before_auto+2&&!s_conversation_requested);
+    xiaozhi_app_request_conversation(XZ_LISTEN_CONTINUOUS);s_control_running=true;
+    xiaozhi_app_prepare_stop();assert(s_conversation_requested==XZ_LISTEN_NONE&&!s_app_active);
+    s_listen_after_connect=XZ_LISTEN_CONTINUOUS;proto().SetState(State::Idle);handle_proto_event(hello);
+    xiaozhi_app_request_conversation(XZ_LISTEN_CONTINUOUS);process_conversation_request();
+    assert(record_starts==before_auto+2&&s_conversation_requested==XZ_LISTEN_NONE);
     do_stop_app();assert(!s_listen_after_connect);
     // Re-entry within the refresh window reuses the OTA result persisted in
     // NVS (no second HTTPS); one failed attempt with it fetches OTA again.
@@ -202,6 +203,69 @@ int main() {
      assert(mock_task_creations==otas+1&&connection_starts==starts+2&&s_cfg_valid&&!s_cfg_carried);
      do_stop_app();assert(s_cfg_carried);}
     s_control_running=false;s_app_active=true;xQueueReset(s_cmd_q);
+
+    // A companion start retains its mode through Hello and does not queue a
+    // second listen after the reply. The physical shortcut still does.
+    for (auto mode : {XZ_LISTEN_ONCE, XZ_LISTEN_CONTINUOUS}) {
+        connected(false);
+        xiaozhi_app_request_conversation(mode);
+        process_conversation_request();
+        assert(s_listen_after_connect==mode);
+        proto().hello_ok_=true;
+        proto().SetState(State::Idle);
+        handle_proto_event(hello);
+        assert(proto().GetState()==State::Listening && !s_listen_after_connect);
+        on_state_changed(State::Listening);
+        assert(xiaozhi::AudioService::GetInstance().IsRecording());
+        proto().SetState(State::Speaking);
+        on_state_changed(State::Speaking);
+        assert(!xiaozhi::AudioService::GetInstance().IsRecording());
+        proto().SetState(State::Idle);
+        on_state_changed(State::Idle);
+        Cmd follow_up{};
+        const bool dequeued = xQueueReceive(s_cmd_q,&follow_up,0)==pdTRUE;
+        assert(dequeued==(mode==XZ_LISTEN_CONTINUOUS));
+        if (dequeued) assert(follow_up==Cmd::StartListen);
+    }
+    connected(true);
+    proto().SetState(State::Idle);
+    do_start_listen(XZ_LISTEN_ONCE);
+    on_state_changed(State::Listening);
+    abort_send_ok=false;
+    mock_time+=kListeningTimeoutMs;
+    tick();
+    abort_send_ok=true;
+    assert(!xiaozhi::AudioService::GetInstance().IsRecording());
+    assert(proto().GetState()==State::Disconnected && !s_session_ready && s_reconnect_at_ms>mock_time);
+    xQueueReset(s_cmd_q);
+
+    // Ending takes priority over auto-listen and works before Hello and in any turn.
+    connected(false);
+    xiaozhi_app_request_conversation(XZ_LISTEN_ONCE);
+    process_conversation_request();
+    bool can_end=false;
+    assert(std::string(xiaozhi_app_conversation_status(&can_end))=="connecting" && can_end);
+    xiaozhi_app_request_end_conversation();
+    assert(std::string(xiaozhi_app_conversation_status(&can_end))=="ending" && !can_end);
+    process_conversation_request();
+    assert(s_listen_after_connect==XZ_LISTEN_NONE);
+    for (const auto state : {State::Listening, State::Thinking, State::Speaking}) {
+        connected(true);
+        proto().SetState(State::Idle);
+        do_start_listen(XZ_LISTEN_ONCE);
+        proto().SetState(state);
+        on_state_changed(state);
+        xiaozhi_app_conversation_status(&can_end);
+        assert(can_end);
+        const int starts_before_end=record_starts;
+        xiaozhi_app_request_end_conversation();
+        process_conversation_request();
+        handle_cmd(Cmd::StartListen);
+        assert(record_starts==starts_before_end);
+        assert(!xiaozhi::AudioService::GetInstance().IsRecording());
+        assert(!xiaozhi::AudioService::GetInstance().IsPlaying());
+        assert(std::string(xiaozhi_app_conversation_status(&can_end))=="idle" && !can_end);
+    }
 
     // OTA completion, timeout/late completion, creation failure and app exit
     // all execute the production ownership code under ASan/UBSan.

@@ -52,4 +52,4 @@ inline unsigned ui_sfx_samples(int){return 128;}
 inline int16_t ui_sfx_sample(int,unsigned){return 0;}
 inline void ui_sfx_cancel_alarm(){}
 inline unsigned rings=0;
-inline bool ui_sfx_alarm_tick(){++rings;return true;}
+inline bool ui_sfx_alarm_tick(uint8_t level){if(level)++rings;return true;}

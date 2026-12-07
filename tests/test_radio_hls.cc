@@ -38,8 +38,29 @@ int main() {
     p.reset(0, true); feed(p, "#EXTM3U\n#EXTINF:6,\n" + std::string(900, 'x') + "\n"); assert(!p.complete());
     p.reset(0, true); feed(p, "#EXTM3U\n#EXT-X-KEY:METHOD=NONE\n#EXT-X-DISCONTINUITY\n#EXTINF:6,\na.ts\n#EXTINF:6,\nb.ts\n#EXT-X-ENDLIST\n");
     assert(p.complete() && p.ended && p.segments[0].discontinuity && !p.segments[1].discontinuity);
+    const char *cnr = "#EXTM3U\n#EXT-X-STREAM-INF:PROGRAM-ID=1, BANDWIDTH=226000\nmedia.m3u8\n";
+    p.reset(0,true); feed(p,cnr); assert(!p.complete());
+    p.reset(0,true); feed(p,cnr,"http://satellitepull.cnr.cn/live/wxzgzs/playlist.m3u8"); assert(p.complete());
     char url[100];
     assert(resolve("http://radio.test", "a.ts", url, sizeof(url)) && !strcmp(url, "http://radio.test/a.ts"));
     assert(!resolve("http://radio.test/a", "ftp://invalid/b", url, sizeof(url)));
+    // QingTing direct MP3 -> HLS rewrite, and its real playlist shape (scheme-relative segments, titles).
+    char q[96];
+    assert(qingting_hls("http://lhttp.qtfm.cn/live/1262/64k.mp3", q, sizeof q) &&
+           !std::strcmp(q, "http://ls.qingting.fm/live/1262.m3u8?bitrate=64"));
+    assert(qingting_hls("https://lhttp.qingting.fm/live/20500149/64k.mp3", q, sizeof q) &&
+           !std::strcmp(q, "http://ls.qingting.fm/live/20500149.m3u8?bitrate=64"));
+    assert(!qingting_hls("http://lhttp.qtfm.cn/live/1262/24k.mp3", q, sizeof q));
+    assert(!qingting_hls("http://lhttp.qtfm.cn/live/x1/64k.mp3", q, sizeof q));
+    assert(!qingting_hls("http://lhttp.qtfm.cn.evil.test/live/1/64k.mp3", q, sizeof q));
+    assert(!qingting_hls("http://satellitepull.cnr.cn/live/wxzgzs/playlist.m3u8", q, sizeof q));
+    assert(!qingting_hls("http://lhttp.qtfm.cn/live/1262/64k.mp3", q, 20));
+    p.reset(0, true);
+    feed(p, "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-ALLOW-CACHE:YES\n#EXT-X-MEDIA-SEQUENCE:11357129\n#EXT-X-TARGETDURATION:8\n"
+            "#EXTINF:7.04, no desc\n//ls-hw-ot.qtfm.cn/live/1262/64k/20261207/20/1610-107-1588238.aac\n"
+            "#EXTINF:7.04, no desc\n//ls-hw-ot.qtfm.cn/live/1262/64k/20261207/20/1617-226-1588239.aac\n",
+         "http://ls.qingting.fm/live/1262.m3u8?bitrate=64");
+    assert(p.complete() && p.count == 2 && p.target == 8 && p.segments[0].sequence == 11357129);
+    assert(!std::strcmp(p.segments[0].url, "http://ls-hw-ot.qtfm.cn/live/1262/64k/20261207/20/1610-107-1588238.aac"));
     puts("HLS playlist: live windows, sequence, variants, relative URLs, bounded inputs, unsupported formats PASS");
 }

@@ -126,11 +126,13 @@ gates = r'''
 #include <cstddef>
 #include <cstdio>
 #include <initializer_list>
+#include "apps/radio/radio_stream_buffer.h"
 #define pdMS_TO_TICKS(x) (x)
 struct Buffer {std::size_t bytes;std::size_t available(){return bytes;}};
-struct Source {bool complete() const {return true;}};
+static bool s_hls;
+struct Source {bool complete() const {return true;} bool hls() const {return s_hls;}};
 struct Reader {std::atomic<bool> finished;Buffer buffer;Source source{};};
-static Reader *active;static unsigned waits;
+static Reader *active;static unsigned waits, refills;static bool s_finite_stream;
 static void vTaskDelay(unsigned){assert(++waits<8);active->buffer.bytes+=4096;}
 '''
 for name, path, marker in (
@@ -152,7 +154,13 @@ int main(){
   assert(admit(1024,true)&&waits==0);
   assert(!admit(0,true)&&waits==0);
  }
- puts("Both production buffer gates: paced 8 KiB start/refill, short EOF, empty EOF PASS");
+ refills=1;
+ s_hls=true; // live HLS keeps 3/4 of the FIFO before (re)starting
+ assert(radio(8192,false)&&waits==1);
+ assert(radio(12288,false)&&waits==0);
+ s_finite_stream=true;
+ assert(radio(8192,false)&&waits==0);
+ puts("Production buffer gates: startup, live recovery watermark, finite playback and EOF PASS");
 }
 '''
 with tempfile.TemporaryDirectory(prefix='passport-media-startup-') as temporary:

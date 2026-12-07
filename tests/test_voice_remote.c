@@ -134,6 +134,22 @@ int main(void) {
     app_state_snapshot(&s,7005,&snap); assert(snap.init_failed);
     app_state_init(&s); assert(!s.init_failed);
     ev(APP_EV_LINK_UP,0,0,7006); pc(true,true,7007); start(7008);
+    app_state_init(&s); ev(APP_EV_LINK_UP,0,0,0); pc(true,true,1);
+    s.tap_mode=true; start(2);
+    ev(APP_EV_KEY_PRESS,APP_BTN_UP,15,3); assert(count==0);
+    s.tap_mode=false;  // Save from Studio while this tap session is active.
+    ev(APP_EV_KEY_LONG_UP,APP_BTN_UP,2900,4); assert(count==0 && s.state==APP_ST_LISTENING);
+    ptt(false,5); assert(count==0);
+    app_state_snapshot(&s,6,&snap); assert(snap.tap_mode);
+    ev(APP_EV_KEY_PRESS,APP_BTN_UP,15,7); assert_stopped();
+    ev(APP_EV_KEY_PRESS,APP_BTN_UP,15,8); assert(count==0);
+    ev(APP_EV_KEY_RELEASE,APP_BTN_UP,2900,9);
+    start(10); s.tap_mode=true;
+    ev(APP_EV_KEY_RELEASE,APP_BTN_UP,2900,11); assert_stopped();
+    ptt(true,12); assert_started(); ev(APP_EV_KEY_PRESS,APP_BTN_UP,15,13); assert(count==0 && s.pc_ptt);
+    ptt(false,14); assert_stopped();
+    start(15); ev(APP_EV_KEY_RELEASE,APP_BTN_UP,2900,16);
+    ev(APP_EV_LINK_DOWN,0,0,17); assert(count==2 && actions[0].type==APP_ACT_STREAM_CANCEL);
     pc_hotkey();
     puts("Voice remote: PC hotkey hold/renew/timeout/isolation/talk-cap PASS");
     puts("Voice remote: readiness, hold/release, duplicate events, faults, timeouts, retired actions PASS");

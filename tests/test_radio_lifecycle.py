@@ -83,8 +83,11 @@ static std::string voice_filter;
 static int chosen=-1;
 static size_t radio_catalog_discover_location(RadioLocation preferred,RadioStation*out,size_t,RadioLocation*,bool(*)(),const char*filter){
  queries++;asked=preferred;voice_filter=filter?filter:"<browse>";out[0]={"北京新闻广播","","",0};out[1]={"北京交通广播","","",0};return 2;}
+static bool radio_catalog_station_matches(const char*name,const char*query){return name&&query&&std::strstr(name,query);}
+static size_t radio_catalog_search_station(const char*,RadioStation*,size_t,RadioLocation*,bool(*)()){return 0;}
 void radio_player_set_station(size_t index){chosen=static_cast<int>(index);}
 static void radio_ui_set_location(const char*){}
+static void radio_ui_set_playback(RadioPlaybackState,const char*){}
 bool radio_player_replace_stations_resuming(const RadioStation*,size_t){installs++;return true;}
 '''
 checks = r'''

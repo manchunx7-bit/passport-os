@@ -78,6 +78,11 @@ const posts=()=>requests.filter(r=>r.options.method==='POST');
  state='failed';await context.poll();assert.equal(get('connect').disabled,false);assert.match(get('networkStatus').textContent,/检查密码/);
  await get('connect').onclick();state='connected';await context.poll();assert.equal(get('step2').hidden,false);assert.equal(get('password').value,'');
  get('name').value='新名字';
+ const beforeBack=posts().length;
+ await get('back').onclick();assert.equal(get('step1').hidden,false);
+ assert.match(get('networkStatus').textContent,/已连接 Test Wi-Fi/);assert.equal(get('keepSaved').hidden,false);
+ get('keepSaved').onclick();assert.equal(get('step2').hidden,false);assert.equal(get('name').value,'新名字');
+ assert.equal(posts().length,beforeBack,'reviewing a verified network must not send credentials or submit the draft');
  get('file').files=[{size:1000}];await get('file').onchange();
  get('shareFile').files=[{size:1000}];await get('shareFile').onchange();
  failShare=true;await get('save').onclick();assert.equal(posts().filter(r=>r.url.startsWith('/api/finish')).length,0,'failed image must not close hotspot');assert.equal(get('save').disabled,false);
@@ -105,6 +110,10 @@ const posts=()=>requests.filter(r=>r.options.method==='POST');
  assert.equal(posts().length,writesBeforePreset,'changing presets only updates preview');
  failShare=false;denyFinish=true;await get('save').onclick();assert.match(get('saveStatus').textContent,/连接 Wi-Fi/);
  denyFinish=false;await get('save').onclick();assert.equal(get('step3').hidden,false);assert.equal(get('doneName').textContent,'新名字');
+ // Editing an existing device does not need a network scan or any write.
+ state='idle';saved=true;const beforeLoad=requests.length;await context.load();
+ assert.equal(get('step2').hidden,false);assert.match(get('connectionSummary').textContent,/已保存的 Wi-Fi/);
+ assert.ok(!requests.slice(beforeLoad).some(r=>r.url.startsWith('/api/networks')||r.options.method==='POST'));
  // A reload during verification resumes polling instead of allowing a duplicate request.
  state='connecting';saved=true;await context.load();assert.equal(get('connect').disabled,true);assert.equal(get('reuse').hidden,false);
  assert.equal(get('savedField').hidden,false);assert.equal(get('savedNetwork').disabled,true);

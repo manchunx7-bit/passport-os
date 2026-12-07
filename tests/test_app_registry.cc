@@ -1,16 +1,38 @@
 #include "registry_platform.h"
+#include "apps/app_base.h"
 #include <cstring>
+static bool mock_bg_mic=false;
+static bool mock_bg_pc=false;
+static int bg_mic_stops=0;
+extern "C" {
+bool bg_mic_allowed_app(passport_app_id_t id){
+ switch(id){
+  case APP_ID_HOME:case APP_ID_LAUNCHER:case APP_ID_SETTINGS:
+  case APP_ID_STOPWATCH:case APP_ID_POMODORO:case APP_ID_REMINDERS:
+  case APP_ID_LISTS:case APP_ID_TETRIS:return true;
+  default:return false;
+ }
+}
+bool bg_mic_active(void){return mock_bg_mic;}
+bool bg_mic_pc_recent(void){return mock_bg_pc;}
+void bg_mic_stop(bool){if(mock_bg_mic){mock_bg_mic=false;++bg_mic_stops;}}
+}
 #include "../main/launcher/app_registry.cc"
 #include "apps/netease/netease_controls.h"
 #include "launcher/ok_gesture.h"
 static int starts,stops,keys;
 static lv_obj_t *screens[APP_ID_COUNT]{};
 static int conversation_requests=0;
-void xiaozhi_app_request_conversation(){
+static xiaozhi_listen_mode_t last_listen_mode = XZ_LISTEN_NONE;
+void xiaozhi_app_request_conversation(xiaozhi_listen_mode_t mode){
+ last_listen_mode = mode;
  assert(app_registry_get_active()==APP_ID_XIAOZHI);
  assert(screens[APP_ID_XIAOZHI]);
  ++conversation_requests;
 }
+static int remote_end_requests=0;
+void xiaozhi_app_request_end_conversation(){++remote_end_requests;}
+const char *xiaozhi_app_conversation_status(bool *can_end){*can_end=false;return "idle";}
 static bool release_heap_on_stop=false;
 static void start(){++starts;screens[app_registry_get_active()]=lv_obj_create(nullptr);lv_screen_load(screens[app_registry_get_active()]);}
 static void stop(){++stops;auto &screen=screens[app_registry_get_active()];if(screen){lv_obj_delete(screen);screen=nullptr;}
@@ -32,6 +54,7 @@ namespace reminders {
  bool intercept_key(uint8_t,int){return mock_reminder_active;}
  void dismiss_for_navigation(){mock_reminder_active=false;}
 }
+void launcher_ui_refresh_apps(){}
 void launcher_ui_show(){start();} void launcher_ui_hide(){stop();}
 void launcher_ui_on_key(uint8_t,app_btn_event_t){++keys;}
 bool wifi_setup_can_leave(){return mock_setup;}
@@ -42,7 +65,8 @@ static ui_sfx_kind_t last_feedback=UI_SFX_NAV;
 void ui_sfx_play(ui_sfx_kind_t kind){++feedback_count;last_feedback=kind;}
 bool ui_sfx_prepare_stop(){return feedback_ready;}
 static int alarm_attempts=0;
-bool ui_sfx_alarm_tick(){++alarm_attempts;return true;}
+uint8_t settings_get_alert_volume(bool reminder){assert(!reminder);return 40;}
+bool ui_sfx_alarm_tick(uint8_t level){assert(level==40);++alarm_attempts;return true;}
 static char overlay_text[64];
 void system_overlay_show(const char *text,uint32_t){std::snprintf(overlay_text,sizeof(overlay_text),"%s",text);}
 void system_overlay_hide(){overlay_text[0]=0;}
@@ -237,6 +261,23 @@ int main(){
  app_registry_process_pending_switch();assert(app_registry_get_active()==APP_ID_XIAOZHI);
  app_registry_complete_setup();assert(app_registry_get_active()==APP_ID_XIAOZHI);
  app_registry_switch_to(APP_ID_WIFI);app_registry_complete_setup();assert(app_registry_get_active()==APP_ID_HOME);
+ // Back cancels only the phone-setup visit. A busy connection stays on its screen,
+ // a release cannot act on the parent, and an explicitly finished setup goes home.
+ {
+  auto back = [] { app_registry_dispatch_key(BSP_BTN_OK,BTN_EVT_LONG,600); };
+  app_registry_switch_to(APP_ID_SETTINGS);
+  app_registry_switch_to(APP_ID_WIFI);
+  assert(app_registry_setup_back_target()==APP_ID_SETTINGS);
+  mock_setup=false;back();assert(app_registry_get_active()==APP_ID_WIFI&&!app_registry_switch_pending());
+  mock_setup=true;back();assert(app_registry_get_active()==APP_ID_SETTINGS);
+  const int key_count=keys;
+  app_registry_dispatch_key(BSP_BTN_OK,BTN_EVT_LONG_UP,600);assert(keys==key_count);
+  back();assert(app_registry_get_active()==APP_ID_LAUNCHER);
+  back();assert(app_registry_get_active()==APP_ID_HOME);
+  app_registry_switch_to(APP_ID_WIFI);back();assert(app_registry_get_active()==APP_ID_HOME);
+  app_registry_switch_to(APP_ID_SETTINGS);app_registry_switch_to(APP_ID_WIFI);
+  app_registry_complete_setup();assert(app_registry_get_active()==APP_ID_HOME);
+ }
  // Superseding a deferred shortcut cancels its auto-listen intent. A later
  // ordinary menu entry must stay silent.
  app_registry_switch_to(APP_ID_NETEASE);mock_ready=false;
@@ -245,6 +286,43 @@ int main(){
  app_registry_switch_to(APP_ID_HOME);mock_ready=true;app_registry_process_pending_switch();
  app_registry_switch_to(APP_ID_XIAOZHI);
  assert(conversation_requests==cancelled&&!s_start_xiaozhi_conversation);
+ // The companion accepts a request before doing the handoff, then starts
+ // listening through the same mailbox even when already in Xiaozhi.
+ app_registry_switch_to(APP_ID_HOME);
+ {
+  const int requests_before=conversation_requests, starts_before=starts;
+  mock_reminder_active=true;
+  assert(!app_registry_request_xiaozhi_conversation()&&mock_reminder_active);
+  mock_reminder_active=false;
+  mock_ready=false;
+  assert(app_registry_request_xiaozhi_conversation());
+  assert(app_registry_switch_pending()&&app_registry_get_active()==APP_ID_HOME);
+  assert(!app_registry_request_xiaozhi_conversation());
+  app_registry_process_pending_switch();
+  assert(conversation_requests==requests_before&&starts==starts_before);
+  mock_ready=true;app_registry_process_pending_switch();
+  assert(app_registry_get_active()==APP_ID_XIAOZHI&&conversation_requests==requests_before+1);
+  assert(starts==starts_before+1 && last_listen_mode==XZ_LISTEN_ONCE);
+  app_registry_set_screen_timeout(1);mock_now+=2000000;app_registry_tick();
+  assert(!app_registry_screen_is_on());
+  assert(app_registry_request_xiaozhi_conversation());
+  assert(app_registry_screen_is_on()&&conversation_requests==requests_before+2);
+  assert(last_listen_mode==XZ_LISTEN_ONCE);
+  assert(starts==starts_before+1&&!app_registry_switch_pending());
+ }
+ // A regular remote navigation acknowledges before doing any teardown.
+ assert(app_registry_request_remote_switch(APP_ID_HOME));
+ assert(app_registry_get_active()==APP_ID_XIAOZHI && app_registry_switch_pending());
+ app_registry_process_pending_switch();
+ assert(app_registry_get_active()==APP_ID_HOME);
+ const int requests_before_cancel=conversation_requests;
+ bool can_end=false;
+ assert(app_registry_request_xiaozhi_conversation());
+ app_registry_xiaozhi_status(&can_end);assert(can_end);
+ assert(app_registry_end_xiaozhi_conversation());
+ app_registry_process_pending_switch();
+ assert(app_registry_get_active()==APP_ID_XIAOZHI && conversation_requests==requests_before_cancel);
+ assert(app_registry_end_xiaozhi_conversation() && remote_end_requests==1);
  // A low reading while the old audio app is alive is not a reason to reboot:
  // only the RAM left AFTER its teardown decides the next launch.
  app_registry_switch_to(APP_ID_RADIO);mock_free=8000;mock_largest=4000;release_heap_on_stop=true;
@@ -262,9 +340,19 @@ int main(){
   assert(s_start_xiaozhi_conversation);const int before_talk=conversation_requests;
   app_registry_switch_to(APP_ID_XIAOZHI);assert(app_registry_get_active()==APP_ID_XIAOZHI);
   assert(conversation_requests==before_talk+1&&!s_start_xiaozhi_conversation);
+  assert(last_listen_mode==XZ_LISTEN_CONTINUOUS);
   mock_largest=40000;mock_free=100000;
  }
  assert(mock_restarts==2);mock_restarts=0;s_fresh_heap=false;
+ // A companion start still listens only once if the heap needs a restart.
+ app_registry_switch_to(APP_ID_HOME);mock_largest=15*1024;
+ assert(app_registry_request_xiaozhi_conversation());
+ try{app_registry_process_pending_switch();assert(false);}catch(const MockRestart&){}
+ assert(s_clean_launch[0]==kCleanTalkOnceMagic);
+ assert(app_registry_take_clean_launch()==APP_ID_XIAOZHI);
+ app_registry_switch_to(APP_ID_XIAOZHI);
+ assert(last_listen_mode==XZ_LISTEN_ONCE&&!s_start_xiaozhi_conversation);
+ mock_largest=40000;mock_restarts=0;
  // An allocation failure during a heavy session marks the heap as strained:
  // leaving is fine, the next heavy entry restarts into itself once.
  ++mock_alloc_failures;app_registry_switch_to(APP_ID_HOME);app_registry_switch_to(APP_ID_GAME);
@@ -306,6 +394,51 @@ int main(){
  assert(app_registry_take_clean_launch()==APP_ID_MUSE);
  app_registry_switch_to(APP_ID_MUSE);assert(app_registry_get_active()==APP_ID_MUSE&&mock_restarts==3);
  mock_largest=40000;mock_free=100000;
+
+ // Background wireless mic keeps polling/audio exclusive and stops before entering heavy/audio apps.
+ app_registry_switch_to(APP_ID_HOME);
+ app_registry_set_screen_timeout(1);mock_now+=2000000;app_registry_tick();
+ assert(!app_registry_screen_is_on()&&app_registry_background_idle());
+ mock_bg_mic=true;
+ assert(!app_registry_background_idle());
+ assert(!app_registry_sound_notice());
+ const int before_bg_stops=bg_mic_stops;
+ app_registry_switch_to(APP_ID_RADIO);
+ assert(bg_mic_stops==before_bg_stops+1&&!mock_bg_mic);
+
+ // Disable a running game, preserve orderly shutdown, then restore its original slot.
+ app_registry_switch_to(APP_ID_SOUND_JUMP);
+ const auto original_count=app_registry_get_count();
+ assert(app_registry_get_by_index(original_count-2)->id==APP_ID_SOUND_JUMP);
+ fail_commit=true;
+ assert(!strcmp(app_registry_set_enabled(APP_ID_SOUND_JUMP,false),"save_failed"));
+ assert(!app_registry_switch_pending() && app_registry_disabled_mask()==0);
+ fail_commit=false;
+ assert(!app_registry_set_enabled(APP_ID_SOUND_JUMP,false));
+ assert(!app_registry_set_enabled(APP_ID_SOUND_JUMP,false));
+ assert(app_registry_switch_pending());app_registry_process_pending_switch();
+ assert(app_registry_get_active()==APP_ID_HOME);
+ s_disabled=0;load_app_preferences();
+ assert(!app_registry_request_remote_switch(APP_ID_SOUND_JUMP));
+ app_registry_switch_to(APP_ID_SOUND_JUMP);assert(app_registry_get_active()==APP_ID_HOME);
+ assert(app_registry_get_count()==original_count-1);
+ assert(app_registry_get_by_index(original_count-2)->id==APP_ID_SETTINGS);
+ assert(!app_registry_get_by_index(original_count-1));
+ assert(!strcmp(app_registry_set_enabled(APP_ID_SETTINGS,false),"unsupported_app"));
+ assert(!app_registry_set_enabled(APP_ID_SOUND_JUMP,true));
+ assert(app_registry_get_by_index(original_count-2)->id==APP_ID_SOUND_JUMP);
+ assert(app_registry_request_remote_switch(APP_ID_SOUND_JUMP));app_registry_process_pending_switch();
+ assert(app_registry_get_active()==APP_ID_SOUND_JUMP);
+
+ // A hidden Reminders card must not silence alarms: only a ringing alarm may open it.
+ assert(!app_registry_set_enabled(APP_ID_REMINDERS,false));
+ app_registry_switch_to(APP_ID_REMINDERS);assert(app_registry_get_active()==APP_ID_SOUND_JUMP);
+ mock_reminder_active=true;
+ app_registry_switch_to(APP_ID_REMINDERS);assert(app_registry_get_active()==APP_ID_REMINDERS);
+ mock_reminder_active=false;
+ assert(!app_registry_set_enabled(APP_ID_REMINDERS,true));
+ app_registry_switch_to(APP_ID_SOUND_JUMP);assert(app_registry_get_active()==APP_ID_SOUND_JUMP);
+
  mock_active=nullptr;for(auto *p:mock_screens)delete p;mock_screens.clear();
  delete s_switch_mutex;delete s_display_awake_lock;
  puts("Registry: pending worker gate, feedback ownership, single click, wake gesture, latest target and screen lifecycle, clean launch PASS");
