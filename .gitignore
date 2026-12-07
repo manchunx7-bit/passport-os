@@ -27,3 +27,7 @@ ui_chars.txt
 
 # Frozen local binary; inspect only when needed
 firmware/
+companion/.venv/
+companion/__pycache__/
+companion/tests/__pycache__/
+.playwright-cli/

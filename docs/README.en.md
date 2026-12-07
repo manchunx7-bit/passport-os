@@ -10,15 +10,19 @@ Community firmware for the FoloToy AI Passport, based on ESP32-C3 with 8 MB Flas
 
 ## Latest Release
 
-Current release: **`v0.2.0-rc.62`** (2026-11-25) · [Get the latest firmware](https://ai-passport.folotoy.cn/plays/438/?v=5579-4) · [v0.2.0-rc.62 Release Notes (ZH)](release-rc62.md)
+Current release: **`v0.2.0-rc.63`** (2026-12-07) · [Get the latest firmware](https://ai-passport.folotoy.cn/plays/438/?v=5579-4) · [v0.2.0-rc.63 Release Notes (ZH)](release-rc63.md)
 
-Highlights in `v0.2.0-rc.62`:
+Highlights in `v0.2.0-rc.63`:
 
-- **Podcast & Audiobook apps (15 apps total)**: Multi-channel browsing, saved resume positions, 5-book shelf persistence, and sleep timers.
-- **5th Theme — Obsidian Studio**: Layered charcoal cards paired with signal orange, sky blue, violet, and emerald accents.
-- **25 Xiaozhi voice tools & smoother TTS playback**: Added voice controls for themes, screen timeout, key sound, status/weather/bookshelf queries, home profile updates, and podcast/audiobook playback; larger audio ring buffer and active-dialogue Wi-Fi responsiveness.
-- **True-color RGB565 original portraits (`PT37`) & redesigned phone setup**: Lossless-detail 16-bit RGB565 original mode alongside five theme-derived palettes (`dot-matrix` / `flat` / `hybrid`), side-by-side preview cards, smooth GPU pinch/zoom, and compatibility with legacy portraits.
-- **Band-clipped rendering speedup & cross-platform build docs**: Single-object Tetris drawing, Windows/macOS/Linux build instructions, and updated [Safe Flashing Guide](safe-flashing.en.md).
+- **AI Passport Studio, the Windows companion (`companion/`)**: see battery and signal, switch device apps, start a Xiaozhi conversation, sync lists / reminders / pomodoro / profile and avatar, use the device as a wireless PC microphone, plus a 3D desktop pet (`Ctrl+Alt+P` to show or hide).
+- **Pairing authentication**: the PC confirms a 6-digit code shown on the device; every control request is then signed and replay-protected.
+- **App visibility switches and Xiaozhi upgrades**: hide apps you do not use; one-click PC conversations, voice app enable/disable, radio by station name.
+- **Steadier radio & daily media rotation**: fixes repeated "buffering" on CNR & QingTing HLS streams (24 KiB FIFO, HTTP 206 Range resume, fast connect retry, and sub-0.5 s station switching); Podcast and Audiobook rotate daily starting pages (1–12 cycle) by Beijing date, with 8 Podcast daily themes.
+- **Pre-release hardening**: a malformed LAN packet can no longer reboot the device, and hiding Reminders no longer silences alarms.
+
+Install the companion (Windows 10/11, Python 3.11+): `python -m venv companion\.venv`, then `companion\.venv\Scripts\pip install -r companion\requirements.txt`, then run `companion\Start_Passport_Studio.bat` and pair with the code on the device screen.
+
+Previous release [v0.2.0-rc.62](release-rc62.md) added Podcast and Audiobook (15 apps), the Obsidian Studio theme, true-color RGB565 portraits and 25 Xiaozhi device tools.
 
 ## Why this project exists
 
@@ -76,7 +80,7 @@ Voice tools require a network connection and Xiaozhi configuration. NetEase play
 
 ## Latest firmware
 
-[Get the latest firmware (v0.2.0-rc.62)](https://ai-passport.folotoy.cn/plays/438/?v=5579-4)
+[Get the latest firmware (v0.2.0-rc.63)](https://ai-passport.folotoy.cn/plays/438/?v=5579-4)
 
 ## Related projects
 
