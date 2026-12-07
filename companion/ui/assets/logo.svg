@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2A7BFF"/>
+      <stop offset="0.55" stop-color="#3B4EF2"/>
+      <stop offset="1" stop-color="#5B34E0"/>
+    </linearGradient>
+    <radialGradient id="sheen" cx="0.28" cy="0.16" r="0.75">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.30"/>
+      <stop offset="0.55" stop-color="#FFFFFF" stop-opacity="0.04"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#E4EAF6"/>
+    </linearGradient>
+    <linearGradient id="screen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0E1B33"/>
+      <stop offset="1" stop-color="#0A2430"/>
+    </linearGradient>
+    <linearGradient id="bar" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#34D399"/>
+      <stop offset="1" stop-color="#5EEAD4"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="170%">
+      <feDropShadow dx="0" dy="22" stdDeviation="26" flood-color="#14103F" flood-opacity="0.45"/>
+    </filter>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="10" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+      <clipPath id="tile"><rect x="72" y="72" width="880" height="880" rx="204"/></clipPath>
+  </defs>
+  <g clip-path="url(#tile)">
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <rect width="1024" height="1024" fill="url(#sheen)"/>
+
+  <!-- device body -->
+  <g filter="url(#shadow)">
+    <rect x="292" y="206" width="440" height="600" rx="108" fill="url(#body)"/>
+  </g>
+  <!-- screen -->
+  <rect x="332" y="246" width="360" height="432" rx="70" fill="url(#screen)"/>
+  <!-- voice bars -->
+  <g filter="url(#glow)" fill="url(#bar)">
+    <rect x="367" y="406" width="42" height="112" rx="21"/>
+    <rect x="429" y="360" width="42" height="204" rx="21"/>
+    <rect x="491" y="314" width="42" height="296" rx="21"/>
+    <rect x="553" y="370" width="42" height="184" rx="21"/>
+    <rect x="615" y="410" width="42" height="104" rx="21"/>
+  </g>
+  <!-- home pill -->
+  <rect x="460" y="732" width="104" height="20" rx="10" fill="#B4C0D8"/>
+  </g>
+  <rect x="73" y="73" width="878" height="878" rx="203" fill="none" stroke="#FFFFFF" stroke-opacity="0.25" stroke-width="2"/>
+</svg>

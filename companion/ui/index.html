@@ -1,0 +1,3295 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>AI Passport Studio</title>
+<link rel="icon" type="image/svg+xml" href="/assets/logo.svg" />
+<link rel="alternate icon" href="/favicon.ico" />
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", sans-serif;
+    font-size: 14px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+  button, input, select { font: inherit; color: inherit; }
+  button { cursor: pointer; border: 0; background: none; padding: 0; }
+  .tabular { font-variant-numeric: tabular-nums; }
+
+  .studio-window {
+    --win-bg: #EEF2F8;
+    --sidebar-bg: rgba(255, 255, 255, 0.44);
+    --titlebar-bg: rgba(255, 255, 255, 0.56);
+    --card-bg: rgba(255, 255, 255, 0.66);
+    --card-sub-bg: rgba(255, 255, 255, 0.44);
+    --card-shadow: 0 8px 24px -8px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(15, 23, 42, 0.04), inset 0 1px 0 rgba(255, 255, 255, 0.86);
+    --row-hover: rgba(0, 122, 255, 0.045);
+    --hairline: rgba(15, 23, 42, 0.09);
+    --hairline-strong: rgba(15, 23, 42, 0.16);
+    --glass-border: rgba(255, 255, 255, 0.72);
+    --text-primary: #1D1D1F;
+    --text-secondary: #5E626A;
+    --text-tertiary: #686D76;
+    --accent: #0663C9;
+    --accent-hover: #0066D6;
+    --accent-soft: rgba(0, 122, 255, 0.14);
+    --green: #28CD41;
+    --green-soft: rgba(40, 205, 65, 0.15);
+    --orange: #FF9500;
+    --orange-soft: rgba(255, 149, 0, 0.15);
+    --red: #FF3B30;
+    --red-soft: rgba(255, 59, 48, 0.14);
+    --control-bg: rgba(120, 120, 128, 0.13);
+    --seg-bg: rgba(118, 118, 128, 0.12);
+    --seg-thumb: rgba(255, 255, 255, 0.92);
+    --popover-bg: rgba(255, 255, 255, 0.74);
+    --bezel-bg: #1B1D22;
+    --series-1: #2a78d6;
+    --chart-ring: #F3F5F9;
+    --mesh-gradient:
+      radial-gradient(62% 55% at 10% 8%, rgba(56, 189, 248, 0.24), transparent 72%),
+      radial-gradient(56% 52% at 88% 12%, rgba(167, 139, 250, 0.20), transparent 74%),
+      radial-gradient(54% 58% at 78% 88%, rgba(52, 211, 153, 0.17), transparent 72%),
+      radial-gradient(48% 52% at 18% 84%, rgba(251, 191, 36, 0.12), transparent 70%);
+
+    position: relative;
+    width: 100%;
+    height: 100vh;
+    overflow: hidden;
+    background: var(--win-bg);
+    color: var(--text-primary);
+    display: flex;
+    flex-direction: column;
+  }
+
+  .studio-window::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: var(--mesh-gradient);
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  .studio-window[data-appearance="dark"] {
+    --series-1: #3987e5;
+    --chart-ring: #1E222D;
+    --win-bg: #0C0F16;
+    --sidebar-bg: rgba(22, 25, 34, 0.54);
+    --titlebar-bg: rgba(20, 23, 32, 0.62);
+    --card-bg: rgba(34, 38, 50, 0.58);
+    --card-sub-bg: rgba(255, 255, 255, 0.055);
+    --card-shadow: 0 12px 30px -10px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    --row-hover: rgba(255, 255, 255, 0.06);
+    --hairline: rgba(255, 255, 255, 0.10);
+    --hairline-strong: rgba(255, 255, 255, 0.18);
+    --glass-border: rgba(255, 255, 255, 0.14);
+    --text-primary: #F5F5F7;
+    --text-secondary: #A1A6B3;
+    --text-tertiary: #6C707D;
+    --accent: #0A84FF;
+    --accent-hover: #2E95FF;
+    --accent-soft: rgba(10, 132, 255, 0.22);
+    --green: #30D158;
+    --green-soft: rgba(48, 209, 88, 0.18);
+    --orange: #FF9F0A;
+    --orange-soft: rgba(255, 159, 10, 0.18);
+    --red: #FF453A;
+    --red-soft: rgba(255, 69, 58, 0.18);
+    --control-bg: rgba(255, 255, 255, 0.10);
+    --seg-bg: rgba(255, 255, 255, 0.08);
+    --seg-thumb: rgba(255, 255, 255, 0.18);
+    --popover-bg: rgba(28, 32, 42, 0.78);
+    --bezel-bg: #101216;
+    --mesh-gradient:
+      radial-gradient(60% 54% at 14% 12%, rgba(10, 132, 255, 0.22), transparent 72%),
+      radial-gradient(54% 52% at 86% 18%, rgba(139, 92, 246, 0.20), transparent 74%),
+      radial-gradient(52% 54% at 74% 86%, rgba(16, 185, 129, 0.14), transparent 72%),
+      radial-gradient(48% 48% at 22% 84%, rgba(56, 189, 248, 0.10), transparent 70%);
+  }
+
+  .titlebar {
+    position: relative;
+    height: 52px;
+    flex-shrink: 0;
+    background: var(--titlebar-bg);
+    backdrop-filter: blur(30px) saturate(195%);
+    -webkit-backdrop-filter: blur(30px) saturate(195%);
+    border-bottom: 0.5px solid var(--hairline);
+    box-shadow: inset 0 -0.5px 0 rgba(255,255,255,0.22);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 16px;
+    gap: 12px;
+    user-select: none;
+    z-index: 20;
+  }
+  .titlebar-left { display: flex; align-items: center; gap: 14px; }
+  .traffic-lights { display: inline-flex; align-items: center; gap: 8px; padding: 2px 0; }
+  .traffic-btn {
+    width: 13px; height: 13px; border-radius: 50%;
+    display: inline-flex; align-items: center; justify-content: center;
+    border: 0.5px solid rgba(0, 0, 0, 0.14);
+    transition: transform 0.12s ease, filter 0.12s ease;
+    position: relative;
+  }
+  .traffic-btn svg { width: 8px; height: 8px; opacity: 0; color: rgba(30, 18, 12, 0.72); transition: opacity 0.12s ease; pointer-events: none; }
+  .traffic-lights:hover .traffic-btn svg { opacity: 1; }
+  .traffic-btn:active { transform: scale(0.92); filter: brightness(0.9); }
+  .tl-close { background: #FF5F57; }
+  .tl-min { background: #FEBC2E; }
+  .tl-max { background: #28C840; }
+  .win-logo {
+    width: 20px; height: 20px; border-radius: 5px; flex-shrink: 0; pointer-events: none;
+    filter: drop-shadow(0 1px 2px rgba(15, 23, 42, 0.16));
+  }
+  .win-title { font-size: 13.5px; font-weight: 600; letter-spacing: -0.01em; opacity: 0.92; }
+
+  .status-capsule {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 29px;
+    padding: 0 13px;
+    border-radius: 999px;
+    background: var(--card-sub-bg);
+    backdrop-filter: blur(18px) saturate(180%);
+    -webkit-backdrop-filter: blur(18px) saturate(180%);
+    border: 0.5px solid var(--glass-border);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.45), 0 1px 4px rgba(0,0,0,0.04);
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .status-capsule:hover { background: var(--accent-soft); }
+
+  .dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+  .dot-green { background: var(--green); box-shadow: 0 0 0 3px var(--green-soft); }
+  .dot-orange { background: var(--orange); box-shadow: 0 0 0 3px var(--orange-soft); }
+  .dot-red { background: var(--red); box-shadow: 0 0 0 3px var(--red-soft); }
+  .dot-pulse { animation: pulse-dot 1.4s ease-in-out infinite; }
+  @keyframes pulse-dot {
+    0%, 100% { transform: scale(1); opacity: 1; }
+    50% { transform: scale(1.28); opacity: 0.72; }
+  }
+
+  .titlebar-actions { display: flex; align-items: center; gap: 8px; }
+  .tb-btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 30px; height: 28px; border-radius: 7px;
+    color: var(--text-secondary);
+    transition: background-color 0.15s ease, color 0.15s ease;
+  }
+  .tb-btn svg { width: 17px; height: 17px; }
+  .tb-btn:hover { background: var(--control-bg); color: var(--text-primary); }
+  .tb-btn.active { color: var(--accent); }
+  .ico-sun { display: none; }
+  .studio-window[data-appearance="dark"] .ico-sun { display: block; }
+  .studio-window[data-appearance="dark"] .ico-moon { display: none; }
+
+  .window-body { position: relative; z-index: 2; flex: 1; display: flex; min-height: 0; }
+  .sidebar {
+    width: 224px;
+    flex-shrink: 0;
+    background: var(--sidebar-bg);
+    backdrop-filter: blur(32px) saturate(190%);
+    -webkit-backdrop-filter: blur(32px) saturate(190%);
+    border-right: 0.5px solid var(--hairline);
+    padding: 14px 12px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    user-select: none;
+  }
+  .device-presence {
+    display: flex; align-items: center; gap: 10px;
+    padding: 11px; border-radius: 13px;
+    background: var(--card-bg);
+    backdrop-filter: blur(24px) saturate(180%);
+    border: 0.5px solid var(--glass-border);
+    box-shadow: var(--card-shadow);
+  }
+  .device-mini-icon {
+    width: 34px; height: 42px; border-radius: 7px; background: #191B20;
+    border: 1px solid rgba(255,255,255,0.16);
+    box-shadow: 0 4px 10px rgba(0,0,0,0.18);
+    display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+  }
+  .device-mini-screen { width: 24px; height: 30px; border-radius: 3px; background: var(--green); }
+  .device-presence-name { font-size: 13px; font-weight: 600; }
+  .device-presence-sub { font-size: 12px; color: var(--text-secondary); display: flex; align-items: center; gap: 5px; margin-top: 2px; }
+
+  .nav-list { display: flex; flex-direction: column; gap: 4px; margin-top: 14px; }
+  .nav-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    width: 100%; height: 37px; padding: 0 11px; border-radius: 10px;
+    font-size: 13px; font-weight: 500; text-align: left;
+    transition: transform 0.1s ease;
+  }
+  .nav-item:hover { background: var(--row-hover); }
+  .nav-item.active {
+    background: var(--accent);
+    color: #FFFFFF;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.10);
+  }
+  .nav-item-left { display: flex; align-items: center; gap: 9px; }
+  .nav-ico { width: 15px; height: 15px; opacity: 0.78; flex-shrink: 0; }
+  .nav-item.active .nav-ico { opacity: 1; }
+  .nav-badge:empty { display: none; }
+  .nav-badge {
+    font-size: 11.5px; padding: 1px 7px; border-radius: 999px;
+    background: var(--control-bg); color: var(--text-secondary); font-weight: 500;
+  }
+  .nav-item.active .nav-badge { background: rgba(255,255,255,0.24); color: #FFFFFF; }
+
+  .main-pane { flex: 1; min-width: 0; padding: 20px 26px 96px; overflow-y: auto; }
+  .main-pane::-webkit-scrollbar { width: 8px; }
+  .main-pane::-webkit-scrollbar-track { background: transparent; }
+  .main-pane::-webkit-scrollbar-thumb {
+    background: rgba(120, 120, 128, 0.28);
+    border-radius: 999px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+  .main-pane::-webkit-scrollbar-thumb:hover { background: rgba(120, 120, 128, 0.45); border: 2px solid transparent; background-clip: content-box; }
+  .view { display: none; }
+  .view.active { display: block; }
+  .page-header {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 12px; margin: 4px 0 18px; flex-wrap: wrap; min-height: 34px;
+  }
+  .page-heading { margin: 0; font-size: 26px; font-weight: 650; letter-spacing: -0.022em; }
+
+  .offline-banner {
+    display: none;
+    align-items: center; gap: 10px;
+    padding: 10px 14px; margin-bottom: 14px; border-radius: 12px;
+    background: var(--orange-soft); backdrop-filter: blur(20px);
+    font-size: 13px; font-weight: 500;
+  }
+  .offline-banner.show { display: flex; }
+
+  .card {
+    background: var(--card-bg);
+    backdrop-filter: blur(28px) saturate(185%);
+    -webkit-backdrop-filter: blur(28px) saturate(185%);
+    border: 0.5px solid var(--glass-border);
+    border-radius: 16px;
+    box-shadow: var(--card-shadow);
+  }
+  .card-pad { padding: 16px 18px; }
+  .section-title { font-size: 13px; font-weight: 600; color: var(--text-secondary); margin: 0 0 8px 6px; }
+  .grouped-list {
+    background: var(--card-bg);
+    backdrop-filter: blur(28px) saturate(185%);
+    -webkit-backdrop-filter: blur(28px) saturate(185%);
+    border: 0.5px solid var(--glass-border);
+    border-radius: 16px;
+    box-shadow: var(--card-shadow);
+    overflow: hidden;
+  }
+  .setting-row {
+    min-height: 45px; padding: 9px 16px;
+    display: flex; align-items: center; justify-content: space-between; gap: 14px;
+    border-bottom: 0.5px solid var(--hairline);
+  }
+  .setting-row:last-child { border-bottom: 0; }
+  .row-label { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .row-title { font-size: 14px; font-weight: 500; }
+  .row-desc { font-size: 12px; color: var(--text-secondary); }
+  .row-control { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+
+  .pair-card { margin-bottom: 16px; border: 1px solid var(--accent-soft); }
+  .pair-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+  .pair-title { font-size: 15px; font-weight: 650; margin-bottom: 4px; }
+  .pair-code-row { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+  .pair-code-row .input { width: 170px; font-size: 18px; letter-spacing: 0.18em; text-align: center; }
+  .trend-card { margin-top: 16px; position: relative; }
+  .trend-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+  .trend-label { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: 12px; font-weight: 600; color: var(--text-secondary); margin: 6px 2px 2px; }
+  .trend-canvas { display: block; width: 100%; cursor: crosshair; }
+  .trend-empty { font-size: 12px; color: var(--text-tertiary); text-align: center; padding: 18px 0; }
+  .trend-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 18px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--hairline); font-size: 12px; color: var(--text-secondary); }
+  .trend-foot label { display: inline-flex; align-items: center; gap: 8px; }
+  .trend-foot details { margin-left: auto; }
+  .trend-foot summary { cursor: pointer; }
+  .trend-table { border-collapse: collapse; margin-top: 8px; font-size: 12px; }
+  .trend-table th, .trend-table td { padding: 2px 10px; text-align: right; border-bottom: 1px solid var(--hairline); }
+  .chart-tip { position: absolute; pointer-events: none; display: none; padding: 6px 9px; border-radius: 8px; font-size: 12px; line-height: 1.5;
+    background: var(--popover-bg); color: var(--text-primary); border: 1px solid var(--hairline-strong); box-shadow: var(--card-shadow); backdrop-filter: blur(12px); white-space: nowrap; z-index: 5; }
+  .metrics-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .metric-tile { padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; }
+  .metric-k { font-size: 12px; color: var(--text-secondary); display: flex; align-items: center; justify-content: space-between; }
+  .metric-v { font-size: 19px; font-weight: 650; letter-spacing: -0.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .metric-hint { font-size: 12px; color: var(--text-secondary); }
+
+  .two-col { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(276px, 0.9fr); gap: 16px; align-items: start; }
+  .studio-grid { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 18px; align-items: start; }
+
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    height: 32px; padding: 0 13px; border-radius: 8px; font-size: 13px; font-weight: 500; white-space: nowrap;
+  }
+  .btn:active { transform: scale(0.98); }
+  .btn { transition: background-color 0.15s ease, filter 0.15s ease; }
+  .btn-primary {
+    background: var(--accent);
+    color: #FFFFFF;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.10);
+  }
+  .btn-primary:hover { background: var(--accent-hover); }
+  .btn-secondary {
+    background: var(--control-bg);
+    color: var(--text-primary);
+  }
+  .btn-secondary:hover { filter: brightness(0.94); }
+  .studio-window[data-appearance="dark"] .btn-secondary:hover { filter: brightness(1.25); }
+  .app-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; padding: 12px; }
+    .xiaozhi-strip { margin-top: 8px; min-height: 48px; }
+    .xiaozhi-strip .row-label { flex-direction: row; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .xiaozhi-strip .btn { white-space: nowrap; }
+    .xiaozhi-strip .btn:disabled { opacity: .50; cursor: default; }
+  .app-tile {
+    height: 36px; border-radius: 9px; background: var(--control-bg);
+    font-size: 13px; font-weight: 500; color: var(--text-primary);
+    transition: background-color 0.15s ease, filter 0.15s ease;
+  }
+  .app-tile:hover { filter: brightness(0.94); }
+  .studio-window[data-appearance="dark"] .app-tile:hover { filter: brightness(1.25); }
+  .app-tile:active { transform: scale(0.98); }
+  .btn-lg { height: 38px; padding: 0 16px; border-radius: 11px; font-size: 13.5px; font-weight: 600; }
+
+  .apple-switch {
+    position: relative; width: 40px; height: 24px; border-radius: 999px;
+    background: var(--control-bg); transition: background-color 0.2s ease; flex-shrink: 0;
+  }
+  .apple-switch::after {
+    content: ""; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px;
+    border-radius: 50%; background: #FFFFFF; box-shadow: 0 1px 3px rgba(0,0,0,0.24);
+    transition: transform 0.2s cubic-bezier(0.25, 0.9, 0.35, 1);
+  }
+  .apple-switch[aria-checked="true"] { background: var(--green); }
+  .apple-switch[aria-checked="true"]::after { transform: translateX(16px); }
+
+  .segmented { display: inline-flex; align-items: center; padding: 2px; border-radius: 8px; background: var(--seg-bg); gap: 2px; }
+  .seg-btn { height: 26px; padding: 0 10px; border-radius: 6px; font-size: 12px; font-weight: 500; color: var(--text-secondary); white-space: nowrap; }
+  .seg-btn.active { background: var(--seg-thumb); color: var(--text-primary); box-shadow: 0 1px 3px rgba(0,0,0,0.12); }
+
+  input[type="range"] { -webkit-appearance: none; appearance: none; height: 4px; border-radius: 999px; background: var(--control-bg); outline: none; }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%;
+    background: #FFFFFF; border: 0.5px solid rgba(0,0,0,0.18); box-shadow: 0 1px 4px rgba(0,0,0,0.24); cursor: pointer;
+  }
+
+  .input, .select {
+    height: 32px; padding: 0 10px; border-radius: 8px;
+    background: var(--card-sub-bg); border: 0.5px solid var(--hairline-strong);
+    font-size: 13px; color: var(--text-primary); outline: none;
+  }
+  .input:focus, .select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+
+  .pill { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: 999px; font-size: 12px; font-weight: 500; white-space: nowrap; }
+  .pill-green { background: var(--green-soft); color: var(--green); }
+  .pill-blue { background: var(--accent-soft); color: var(--accent); }
+  .pill-orange { background: var(--orange-soft); color: var(--orange); }
+  .pill-red { background: var(--red-soft); color: var(--red); }
+  .pill-neutral { background: var(--control-bg); color: var(--text-secondary); }
+
+  .swatch-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .swatch {
+    display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px 0 6px;
+    border-radius: 999px; border: 1px solid var(--hairline); background: var(--card-sub-bg); font-size: 12px; font-weight: 500;
+  }
+  .swatch.active { border-color: var(--accent); background: var(--accent-soft); }
+  .swatch-dot { width: 14px; height: 14px; border-radius: 50%; border: 0.5px solid rgba(0,0,0,0.2); }
+
+  .hardware-shell { padding: 16px; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+  .hardware-bezel {
+    padding: 13px 11px 16px; border-radius: 22px; background: var(--bezel-bg);
+    box-shadow: 0 18px 34px rgba(0,0,0,0.28), inset 0 1px 0 rgba(255,255,255,0.14);
+    display: flex; flex-direction: column; align-items: center; gap: 9px;
+  }
+  .hardware-speaker { width: 42px; height: 4px; border-radius: 999px; background: rgba(255,255,255,0.16); }
+  .hardware-screen { display: block; width: 240px; height: 320px; border-radius: 8px; background: #0B120C; image-rendering: pixelated; }
+  .hardware-chin { font-size: 11px; color: rgba(255,255,255,0.45); letter-spacing: 0.06em; }
+
+  .voice-hero { padding: 17px 19px; margin-bottom: 14px; display: flex; flex-direction: column; gap: 13px; }
+  .voice-canvas-wrap {
+    border-radius: 12px;
+    background: var(--card-sub-bg);
+    border: 0.5px solid var(--hairline);
+    box-shadow: inset 0 1px 3px rgba(0,0,0,0.04);
+    padding: 11px 13px;
+  }
+  #voiceWaveCanvas { width: 100%; height: 72px; display: block; }
+
+  .topology-card { padding: 16px 18px; margin-bottom: 14px; }
+  .topology-nodes { display: grid; grid-template-columns: 1fr auto 1fr auto 1fr; align-items: center; gap: 10px; margin-top: 12px; }
+  .topo-node { padding: 11px 13px; border-radius: 10px; background: var(--card-sub-bg); border: 0.5px solid var(--hairline); }
+  .topo-wire { width: 64px; height: 2px; background: var(--green); border-radius: 2px; margin: 0 auto 4px; }
+  .muse-ready-bar {
+    margin-top: 12px; padding: 12px 14px; border-radius: 12px;
+    background: var(--card-sub-bg); border: 0.5px solid var(--hairline);
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .muse-ready-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .muse-ready-cell {
+    padding: 9px 11px; border-radius: 9px;
+    background: var(--card-bg); border: 0.5px solid var(--hairline);
+    display: flex; flex-direction: column; gap: 3px; min-width: 0;
+  }
+  .muse-ready-label { font-size: 11px; color: var(--text-secondary); }
+  .muse-ready-val { font-size: 14px; font-weight: 650; color: var(--text-primary); word-break: break-all; }
+  .muse-ready-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .muse-ready-hint { font-size: 12px; color: var(--text-secondary); line-height: 1.45; }
+
+  .pomo-banner { padding: 11px 16px; margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .task-compose { display: flex; align-items: center; gap: 8px; padding: 11px 14px; margin-bottom: 12px; flex-wrap: wrap; }
+  .task-row { min-height: 44px; padding: 8px 14px; display: flex; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 0.5px solid var(--hairline); }
+  #view-tasks [hidden] { display: none !important; }
+  .task-copy { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+  .task-meta { font-size: 12px; color: var(--text-secondary); }
+  .task-actions { display: flex; align-items: center; gap: 6px; }
+  .task-actions button { flex-shrink: 0; }
+  .task-confirm { color: #A6231C; }
+  [data-appearance="dark"] .task-confirm { color: #FF8B82; }
+  .task-feedback { color: var(--text-secondary); font-size: 13px; margin: 0 0 10px; }
+  .task-feedback:empty { display: none; }
+  .task-row:last-child { border-bottom: 0; }
+  .check-circle {
+    width: 20px; height: 20px; border-radius: 50%; border: 1.6px solid var(--text-tertiary);
+    display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+  }
+  .check-circle.checked { background: var(--accent); border-color: var(--accent); color: #FFFFFF; }
+  .task-title.done { text-decoration: line-through; color: var(--text-secondary); }
+
+  .floating-pill {
+    position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%);
+    height: 44px; padding: 0 16px; border-radius: 999px;
+    background: var(--popover-bg);
+    backdrop-filter: blur(32px) saturate(210%);
+    -webkit-backdrop-filter: blur(32px) saturate(210%);
+    border: 0.5px solid var(--glass-border);
+    box-shadow: 0 14px 36px rgba(15, 23, 42, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.72);
+    display: none; align-items: center; gap: 11px; z-index: 35;
+  }
+  .floating-pill.open { display: inline-flex; animation: pill-in 0.22s cubic-bezier(0.25, 0.9, 0.35, 1); }
+  @keyframes pill-in { from { opacity: 0; transform: translateX(-50%) translateY(8px); } to { opacity: 1; transform: translateX(-50%) translateY(0); } }
+  .pill-bars { display: inline-flex; align-items: center; gap: 3px; height: 18px; }
+  .pill-bar { width: 3px; border-radius: 2px; background: var(--accent); }
+
+  .toast {
+    position: absolute; top: 58px; left: 50%; transform: translateX(-50%) translateY(-8px);
+    padding: 8px 14px; border-radius: 999px; background: rgba(28, 28, 30, 0.92); color: #FFFFFF;
+    font-size: 12px; font-weight: 500; opacity: 0; pointer-events: none;
+    transition: opacity 0.18s ease, transform 0.18s ease; z-index: 60; white-space: nowrap;
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  .crop-panel { display: flex; align-items: center; gap: 16px; width: 100%; flex-wrap: wrap; }
+  .crop-stage {
+    position: relative; width: 144px; height: 207px; border-radius: 12px; overflow: hidden;
+    background: #14161A; border: 1px solid var(--hairline-strong);
+    box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 6px 16px rgba(15, 23, 42, 0.12);
+    cursor: grab; user-select: none; touch-action: none; flex-shrink: 0;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  }
+  .crop-stage.empty { cursor: pointer; }
+  .crop-stage.dragging { cursor: grabbing; border-color: var(--accent); }
+  .crop-stage.dragover { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .crop-stage canvas { width: 100%; height: 100%; display: block; }
+  .crop-grid {
+    position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity 0.16s ease;
+    background-image:
+      linear-gradient(to right, transparent 33.1%, rgba(255, 255, 255, 0.28) 33.3%, transparent 33.7%, transparent 66.4%, rgba(255, 255, 255, 0.28) 66.6%, transparent 67%),
+      linear-gradient(to bottom, transparent 33.1%, rgba(255, 255, 255, 0.28) 33.3%, transparent 33.7%, transparent 66.4%, rgba(255, 255, 255, 0.28) 66.6%, transparent 67%);
+  }
+  .crop-stage:hover .crop-grid, .crop-stage.dragging .crop-grid { opacity: 1; }
+  .crop-stage.empty .crop-grid { display: none; }
+  .crop-empty {
+    position: absolute; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 6px; padding: 12px; text-align: center;
+    color: rgba(255, 255, 255, 0.78); font-size: 11px; line-height: 1.45; cursor: pointer;
+    background: radial-gradient(circle at 50% 35%, rgba(255, 255, 255, 0.08), rgba(0, 0, 0, 0.28));
+  }
+  .crop-empty.hidden { display: none; }
+  .crop-controls { flex: 1; min-width: 190px; display: flex; flex-direction: column; gap: 10px; }
+  .crop-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .crop-zoom-row { display: flex; align-items: center; gap: 8px; }
+  .crop-hint { font-size: 11px; color: var(--text-tertiary); line-height: 1.45; }
+
+  @media (max-width: 960px) {
+    .metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .two-col, .studio-grid, .topology-nodes { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div id="studioWindow" class="studio-window" data-appearance="light">
+  <header id="titlebar" class="titlebar pywebview-drag-region">
+    <div class="titlebar-left">
+      <div class="traffic-lights" role="group" aria-label="窗口控制">
+        <button id="winCloseBtn" class="traffic-btn tl-close" type="button" title="隐藏到系统托盘">
+          <svg viewBox="0 0 12 12"><path d="M3.2 3.2L8.8 8.8M8.8 3.2L3.2 8.8" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>
+        </button>
+        <button id="winMinBtn" class="traffic-btn tl-min" type="button" title="最小化">
+          <svg viewBox="0 0 12 12"><path d="M2.6 6H9.4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+        </button>
+        <button id="winMaxBtn" class="traffic-btn tl-max" type="button" title="最大化 / 还原">
+          <svg viewBox="0 0 12 12"><path d="M3 6H9M6 3V9" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <img src="/assets/logo.png" class="win-logo pywebview-drag-region" alt="AI Passport Studio" />
+      <span id="winTitle" class="win-title pywebview-drag-region">AI Passport Studio</span>
+    </div>
+    <button id="topCapsuleBtn" class="status-capsule" type="button">
+      <span id="topDot" class="dot dot-orange"></span>
+      <span id="topCapsuleText" class="tabular">正在搜索局域网内的 AI Passport…</span>
+    </button>
+    <div class="titlebar-actions">
+      <button id="capsuleToggleBtn" class="tb-btn active" type="button" title="说话时显示悬浮胶囊" aria-label="悬浮胶囊">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="8" width="18" height="8" rx="4"/><path d="M8 11v2M11 10v4M14 11v2"/></svg>
+      </button>
+      <button id="appearanceBtn" class="tb-btn" type="button" title="切换深色 / 浅色外观" aria-label="切换外观">
+        <svg class="ico-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>
+        <svg class="ico-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4L6 18M18 6l1.4-1.4"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="window-body">
+    <aside class="sidebar">
+      <div>
+        <div class="device-presence">
+          <div class="device-mini-icon"><div id="sidebarMiniScreen" class="device-mini-screen"></div></div>
+          <div style="min-width:0;flex:1;">
+            <div class="device-presence-name">AI Passport</div>
+            <div class="device-presence-sub">
+              <span id="sidebarDot" class="dot dot-orange" style="width:6px;height:6px;box-shadow:none;"></span>
+              <span id="sidebarFwText" class="tabular">搜索中…</span>
+            </div>
+          </div>
+        </div>
+        <nav class="nav-list">
+          <button class="nav-item active" data-tab="overview" type="button">
+            <span class="nav-item-left"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/></svg>总览</span>
+          </button>
+          <button class="nav-item" data-tab="voice" type="button">
+            <span class="nav-item-left"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8.5 21h7"/></svg>随身语音</span>
+            <span id="navVoiceBadge" class="nav-badge"></span>
+          </button>
+          <button class="nav-item" data-tab="muse" type="button">
+            <span class="nav-item-left"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5c1.5-2 5.5-2 7 0M9 10h.01M15 10h.01"/></svg>Muse</span>
+            <span id="navMuseDot" class="dot dot-orange" style="width:7px;height:7px;box-shadow:none;"></span>
+          </button>
+          <button class="nav-item" data-tab="tasks" type="button">
+            <span class="nav-item-left"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>清单与提醒</span>
+            <span id="navTaskBadge" class="nav-badge tabular"></span>
+          </button>
+          <button class="nav-item" data-tab="card" type="button">
+            <span class="nav-item-left"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10.5" r="2.2"/><path d="M6.2 16c.8-1.6 4.8-1.6 5.6 0M14.5 9.5h4M14.5 13h3"/></svg>名片与头像</span>
+          </button>
+        </nav>
+      </div>
+    </aside>
+
+    <main class="main-pane">
+      <div id="offlineBanner" class="offline-banner">
+        <span class="dot dot-orange dot-pulse"></span>
+        <span>正在寻找设备 · 请确认设备与电脑连接同一 Wi-Fi</span>
+      </div>
+
+      <!-- VIEW 1: Overview & Remote -->
+      <section id="view-overview" class="view active">
+        <div class="page-header">
+          <div>
+            <h1 class="page-heading">总览</h1>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button id="screenshotBtn" class="btn btn-secondary" type="button">保存屏幕截图</button>
+          </div>
+        </div>
+
+        <div id="pairCard" class="card card-pad pair-card" style="display:none;">
+          <div class="pair-head">
+            <div>
+              <div class="pair-title">需要与设备配对</div>
+              <div class="metric-hint">配对后才能遥控设备、同步画面和使用无线麦。</div>
+            </div>
+            <button id="pairStartBtn" class="btn btn-primary" type="button">开始配对</button>
+          </div>
+          <div id="pairCodeRow" class="pair-code-row" style="display:none;">
+            <input id="pairCodeInput" class="input tabular" inputmode="numeric" maxlength="6" placeholder="6 位配对码" autocomplete="one-time-code" aria-label="设备屏幕上的 6 位配对码" />
+            <button id="pairFinishBtn" disabled class="btn btn-primary" type="button">确认配对</button>
+            <span id="pairCountdown" class="metric-hint tabular"></span>
+          </div>
+          <div id="pairMsg" role="status" class="metric-hint" style="min-height:16px;margin-top:6px;"></div>
+        </div>
+
+        <div class="metrics-grid">
+          <div class="card metric-tile">
+            <div class="metric-k"><span>电池电量</span><span id="mBatPill" class="pill pill-neutral">—</span></div>
+            <div id="mBatVal" class="metric-v tabular">—</div>
+            <div id="mBatHint" class="metric-hint tabular">实时电池状态</div>
+          </div>
+          <div class="card metric-tile">
+            <div class="metric-k"><span>无线网络</span><span id="mRssiVal" class="pill pill-neutral">—</span></div>
+            <div id="mSsidVal" class="metric-v">—</div>
+            <div id="mIpVal" class="metric-hint tabular">等待设备上线</div>
+          </div>
+          <div class="card metric-tile">
+            <div class="metric-k"><span>运行内存</span><span id="mHeapPill" class="pill pill-neutral">—</span></div>
+            <div id="mHeapVal" class="metric-v tabular">—</div>
+            <div id="mLargestVal" class="metric-hint tabular">—</div>
+          </div>
+          <div class="card metric-tile">
+            <div class="metric-k"><span>随身语音</span><span id="mVoicePill" class="pill pill-neutral">—</span></div>
+            <div id="mVoiceVal" class="metric-v">无线麦克风</div>
+            <div id="mVoiceHint" class="metric-hint">自动连接 · 后台待命</div>
+          </div>
+        </div>
+
+        <div class="two-col">
+          <div>
+            <h2 class="section-title">设备遥控</h2>
+            <div class="grouped-list" style="margin-bottom:14px;">
+              <div class="setting-row">
+                <div class="row-label"><span class="row-title">扬声器音量</span></div>
+                <div class="row-control">
+                  <input id="volumeSlider" aria-label="扬声器音量" type="range" min="0" max="100" value="80" style="width:130px;" />
+                  <span id="volumeVal" class="tabular" style="width:38px;text-align:right;font-weight:600;">80%</span>
+                  <button id="muteQuickBtn" class="btn btn-secondary" style="height:26px;padding:0 9px;font-size:12px;" type="button">静音</button>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="row-label"><span class="row-title">屏幕亮度</span></div>
+                <div class="row-control">
+                  <input id="brightnessSlider" aria-label="屏幕亮度" type="range" min="10" max="100" value="80" style="width:130px;" />
+                  <span id="brightnessVal" class="tabular" style="width:38px;text-align:right;font-weight:600;">80%</span>
+                </div>
+              </div>
+              <div class="setting-row" style="align-items:flex-start;flex-direction:column;gap:8px;">
+                <span class="row-title">系统主题</span>
+                <div id="themeSwatches" class="swatch-row"></div>
+              </div>
+              <div class="setting-row">
+                <span class="row-title">自动熄屏</span>
+                <div id="timeoutSeg" class="segmented">
+                  <button class="seg-btn" data-val="15" type="button">15秒</button>
+                  <button class="seg-btn" data-val="30" type="button">30秒</button>
+                  <button class="seg-btn active" data-val="60" type="button">60秒</button>
+                  <button class="seg-btn" data-val="120" type="button">2分钟</button>
+                  <button class="seg-btn" data-val="0" type="button">常亮</button>
+                </div>
+              </div>
+              <div class="setting-row">
+                <span class="row-title">按键音效</span>
+                <button id="keySoundSwitch" aria-label="按键音效" class="apple-switch" role="switch" aria-checked="true" type="button"></button>
+              </div>
+              <div id="pairRow" class="setting-row" style="display:none;">
+                <div class="row-label"><span class="row-title">电脑配对</span><span id="pairRowDesc" class="row-desc">已配对</span></div>
+                <button id="pairForgetBtn" class="btn btn-secondary" style="height:26px;padding:0 9px;font-size:12px;" type="button">解除配对</button>
+              </div>
+            </div>
+
+            <h2 class="section-title">打开设备应用</h2>
+            <div class="card app-grid">
+              <button class="app-tile remote-app-btn" data-appid="6" type="button">首页</button>
+              <button class="app-tile remote-app-btn" data-appid="3" type="button" title="打开硬件上的小智并开始聆听">小智</button>
+              <button class="app-tile remote-app-btn" data-appid="2" type="button">随身语音</button>
+              <button class="app-tile remote-app-btn" data-appid="11" type="button">Muse</button>
+              <button class="app-tile remote-app-btn" data-appid="14" type="button">提醒</button>
+              <button class="app-tile remote-app-btn" data-appid="15" type="button">清单</button>
+              <button class="app-tile remote-app-btn" data-appid="17" type="button">听书</button>
+              <button class="app-tile remote-app-btn" data-appid="16" type="button">播客</button>
+            </div>
+            <details class="card" style="padding:12px;margin-top:8px">
+              <summary style="cursor:pointer">管理设备应用</summary>
+              <p class="row-desc" id="appManageHint">等待设备连接</p>
+              <div id="appSwitches" class="app-grid"></div>
+            </details>
+            <div class="grouped-list xiaozhi-strip">
+              <div class="setting-row">
+                <div class="row-label">
+                  <span class="row-title">小智对话</span>
+                  <span id="xiaozhiState" role="status" class="pill pill-neutral">等待设备</span>
+                </div>
+                <button id="xiaozhiEndBtn" class="btn btn-secondary" type="button" disabled>结束对话</button>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+              <h2 class="section-title" style="margin:0 0 0 4px;">屏幕镜像</h2>
+              <button id="mirrorRefreshBtn" class="btn btn-secondary" style="height:26px;padding:0 10px;font-size:12px;" type="button">立即刷新</button>
+            </div>
+            <div class="card hardware-shell">
+              <div class="hardware-bezel">
+                <div class="hardware-speaker"></div>
+                <div style="position:relative;width:240px;height:320px;border-radius:8px;overflow:hidden;background:#0B120C;">
+                  <img id="realScreenImg" class="hardware-screen" alt="设备实时画面" style="display:none;" />
+                  <div id="mirrorOverlay" style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:18px;text-align:center;color:rgba(255,255,255,0.72);font-size:12px;">
+                    <span style="font-weight:600;color:#FFFFFF;">暂无画面</span>
+                    <span>设备连接后自动显示</span>
+                  </div>
+                </div>
+                <div class="hardware-chin">AI PASSPORT</div>
+              </div>
+              <div style="width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 4px 0;">
+                <span id="mirrorSummary" class="tabular" style="font-size:12px;color:var(--text-secondary);">等待首次同步</span>
+                <label style="display:inline-flex;align-items:center;gap:7px;font-size:12px;color:var(--text-secondary);cursor:pointer;">
+                  <span>自动刷新</span>
+                  <button id="mirrorAutoSwitch" class="apple-switch" role="switch" aria-checked="true" type="button" aria-label="自动刷新实时屏幕镜像"></button>
+                </label>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="card card-pad trend-card">
+          <div class="trend-head">
+            <h2 class="section-title" style="margin:0 0 0 2px;">电量与信号趋势</h2>
+            <div id="trendRange" class="segmented">
+              <button class="seg-btn" data-hours="6" type="button">6 小时</button>
+              <button class="seg-btn active" data-hours="24" type="button">24 小时</button>
+              <button class="seg-btn" data-hours="168" type="button">7 天</button>
+            </div>
+          </div>
+          <div class="trend-label"><span>电池电量（%）</span><span id="trendBatNote" class="tabular" style="font-weight:500;"></span></div>
+          <canvas id="batChart" class="trend-canvas" style="height:120px;" role="img" aria-label="电池电量趋势"></canvas>
+          <div class="trend-label"><span>Wi-Fi 信号（dBm）</span><span id="trendRssiNote" class="tabular" style="font-weight:500;"></span></div>
+          <canvas id="rssiChart" class="trend-canvas" style="height:96px;" role="img" aria-label="Wi-Fi 信号趋势"></canvas>
+          <div id="trendEmpty" class="trend-empty" style="display:none;">设备配对并上线后开始记录，每分钟保存一个点，最多保留 7 天。</div>
+          <div id="chartTip" class="chart-tip"></div>
+          <div class="trend-foot">
+            <label><span>低电量提醒</span><button id="lowBatSwitch" class="apple-switch" role="switch" aria-checked="true" type="button" aria-label="低电量系统通知"></button></label>
+            <label><span>提醒档位</span>
+              <span id="thrSeg" class="segmented">
+                <button class="seg-btn" data-thr="30,15" type="button">30% · 15%</button>
+                <button class="seg-btn active" data-thr="20,10" type="button">20% · 10%</button>
+                <button class="seg-btn" data-thr="15,5" type="button">15% · 5%</button>
+              </span>
+            </label>
+            <details>
+              <summary>数据表</summary>
+              <table class="trend-table tabular"><thead><tr><th>时间</th><th>电量</th><th>信号</th></tr></thead><tbody id="trendTableBody"></tbody></table>
+            </details>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 2: Voice -->
+      <section id="view-voice" class="view">
+        <div class="page-header">
+          <div>
+            <h1 class="page-heading">随身语音</h1>
+          </div>
+          <span id="voiceLinkPill" class="pill pill-orange">等待设备上线</span>
+        </div>
+
+        <div class="card voice-hero">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+            <div style="display:flex;gap:14px;flex-wrap:wrap;font-size:13px;color:var(--text-secondary);">
+              <span class="tabular">峰值 <strong id="vPeak" style="color:var(--text-primary);">-96.0 dBFS</strong></span>
+              <span class="tabular">时长 <strong id="vDur" style="color:var(--text-primary);">0.0s</strong></span>
+            </div>
+            <span id="voiceCablePill" class="pill pill-neutral">检测虚拟声卡中…</span>
+          </div>
+          <div class="voice-canvas-wrap"><canvas id="voiceWaveCanvas" width="760" height="72"></canvas></div>
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <button id="loopbackBtn" class="btn btn-primary btn-lg" type="button">5 秒试音回放</button>
+            <button id="bgMicTestBtn" class="btn btn-secondary btn-lg" type="button">开启设备麦克风</button>
+            <button id="voiceToggleBtn" class="btn btn-secondary btn-lg" type="button">暂停语音服务</button>
+            <span id="loopbackMsg" class="tabular" style="font-size:12px;color:var(--text-secondary);"></span>
+          </div>
+        </div>
+
+        <div class="two-col">
+          <div>
+            <h2 class="section-title">设置</h2>
+            <div class="grouped-list">
+              <div class="setting-row">
+                <div class="row-label"><span class="row-title">工作模式</span></div>
+                <div id="voiceModeSeg" class="segmented">
+                  <button class="seg-btn active" data-vmode="cable" type="button">虚拟声卡 + 输入法</button>
+                  <button class="seg-btn" data-vmode="monitor" type="button">仅测音波形</button>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="row-label"><span class="row-title">虚拟声卡</span></div>
+                <select id="cableSelect" class="select" style="max-width:250px;"></select>
+              </div>
+              <div class="setting-row">
+                <div class="row-label"><span class="row-title">语音输入快捷键</span></div>
+                <select id="hotkeySelect" class="select">
+                  <option value="right-shift">右 Shift</option>
+                  <option value="left-shift">左 Shift</option>
+                  <option value="right-ctrl">右 Ctrl</option>
+                  <option value="f9">F9</option>
+                  <option value="f10">F10</option>
+                  <option value="win+h">Win + H</option>
+                </select>
+              </div>
+              <div class="setting-row">
+                <div class="row-label"><span class="row-title">设备上键录音方式</span><span id="deviceVoiceModeHint" class="row-desc">等待设备连接</span></div>
+                <div id="deviceVoiceMode" class="segmented" role="group" aria-label="设备上键录音方式">
+                  <button class="seg-btn" data-mode="hold" aria-pressed="false" disabled type="button">按住说话</button>
+                  <button class="seg-btn" data-mode="tap" aria-pressed="false" disabled type="button">点按切换</button>
+                </div>
+              </div>
+              <div class="setting-row">
+                <span class="row-title">输入法热键方式</span>
+                <div id="pttModeSeg" class="segmented">
+                  <button class="seg-btn active" data-pmode="hold" type="button">按住说话</button>
+                  <button class="seg-btn" data-pmode="tap" type="button">轻按切换</button>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="row-label">
+                  <span class="row-title">自动无线麦克风</span>
+                  <span id="autoMicDesc" class="row-desc">电脑软件调用麦克风时自动唤醒硬件收音</span>
+                </div>
+                <button id="autoVirtualMicSwitch" class="apple-switch" role="switch" aria-checked="true" type="button"></button>
+              </div>
+              <div class="setting-row">
+                <div class="row-label">
+                  <span class="row-title">忽略系统声音设置</span>
+                </div>
+                <button id="ignoreSysSettingsSwitch" class="apple-switch" role="switch" aria-checked="true" type="button"></button>
+              </div>
+              <div class="setting-row">
+                <div class="row-label"><span class="row-title">电脑快捷键唤醒收音</span></div>
+                <button id="pcPttSwitch" class="apple-switch" role="switch" aria-checked="true" type="button"></button>
+              </div>
+              <div class="setting-row">
+                <span class="row-title">硬件说话自动唤起输入法</span>
+                <button id="injectSwitch" class="apple-switch" role="switch" aria-checked="true" type="button"></button>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <h2 class="section-title">桌面宠物</h2>
+            <div class="grouped-list" style="margin-bottom:14px;">
+              <div class="setting-row">
+                <div class="row-label"><span class="row-title">3D 桌面伴侣</span><span id="petDesc" class="row-desc">说话、打字与硬件状态联动</span></div>
+                <button id="petEnabledSwitch" class="apple-switch" role="switch" aria-checked="true" type="button" aria-label="桌面宠物"></button>
+              </div>
+              <div class="setting-row">
+                <div class="row-label"><span class="row-title">快捷键开关</span><span id="petHotkeyDesc" class="row-desc">任意界面按 Ctrl+Alt+P 显示 / 隐藏，托盘菜单也可切换</span></div>
+                <button id="petHotkeySwitch" class="apple-switch" role="switch" aria-checked="true" type="button" aria-label="快捷键开关"></button>
+              </div>
+              <div class="setting-row">
+                <div class="row-label"><span class="row-title">零食罐 <span id="petTreatCount" class="tabular" style="color:var(--text-sec);font-weight:500;">0 / 9</span></span><span id="petTreatDesc" class="row-desc">每敲 300 下键盘攒一份，喂它会开心地吃掉</span></div>
+                <button id="petFeedBtn" class="btn btn-secondary" type="button" style="height:28px;padding:0 10px;">喂一口</button>
+              </div>
+              <div class="setting-row">
+                <span class="row-title">桌宠伙伴</span>
+                <div id="petCharSeg" class="segmented" style="flex-wrap:wrap;">
+                  <button class="seg-btn active" data-char="rongrong" type="button">猫咪</button>
+                  <button class="seg-btn" data-char="shiba" type="button">柴犬</button>
+                  <button class="seg-btn" data-char="frog" type="button">奶蛙</button>
+                  <button class="seg-btn" data-char="xiaozhi" type="button">小智</button>
+                </div>
+              </div>
+              <div class="setting-row" id="petSkinRow">
+                <span class="row-title">外观毛色</span>
+                <div id="petSkinSeg" class="segmented" style="flex-wrap:wrap;"></div>
+              </div>
+              <div class="setting-row">
+                <span class="row-title">宠物昵称</span>
+                <div style="display:flex;align-items:center;gap:6px;">
+                  <input id="petNameInput" class="input" type="text" maxlength="16" placeholder="默认：绒绒" style="width:136px;height:28px;font-size:12px;" />
+                  <button id="petNameResetBtn" class="btn btn-secondary" type="button" style="height:28px;padding:0 10px;">默认</button>
+                </div>
+              </div>
+              <div class="setting-row">
+                <span class="row-title">出现方式</span>
+                <div id="petModeSeg" class="segmented">
+                  <button class="seg-btn active" data-dmode="always" type="button">常驻</button>
+                  <button class="seg-btn" data-dmode="peek" type="button">贴边</button>
+                  <button class="seg-btn" data-dmode="smart" type="button">仅互动</button>
+                </div>
+              </div>
+              <div class="setting-row">
+                <span class="row-title">说话时响应</span>
+                <button id="petVoiceSwitch" class="apple-switch" role="switch" aria-checked="true" type="button" aria-label="说话时出现"></button>
+              </div>
+              <div class="setting-row">
+                <div class="row-label"><span class="row-title">打字时敲键盘</span><span class="row-desc">只看打字节奏，不记录内容</span></div>
+                <button id="petTypingSwitch" class="apple-switch" role="switch" aria-checked="true" type="button" aria-label="打字时出现"></button>
+              </div>
+              <div class="setting-row">
+                <div class="row-label"><span class="row-title">输密码时捂眼</span><span class="row-desc">焦点在密码框时双爪捂眼，不再转发任何按键</span></div>
+                <button id="petPrivacySwitch" class="apple-switch" role="switch" aria-checked="true" type="button" aria-label="输密码时捂眼"></button>
+              </div>
+              <div class="setting-row">
+                <div class="row-label"><span class="row-title">全屏时自动隐藏</span><span class="row-desc">游戏、全屏视频时躲起来并暂停键盘监听</span></div>
+                <button id="petFullscreenSwitch" class="apple-switch" role="switch" aria-checked="true" type="button" aria-label="全屏时自动隐藏"></button>
+              </div>
+              <div class="setting-row">
+                <div class="row-label"><span class="row-title">硬件状态联动</span><span class="row-desc">听歌戴耳机、番茄钟陪学、低电提醒</span></div>
+                <button id="petHwSwitch" class="apple-switch" role="switch" aria-checked="true" type="button" aria-label="硬件状态联动"></button>
+              </div>
+              <div class="setting-row">
+                <div class="row-label"><span class="row-title">闲时小动作</span><span class="row-desc">偶尔歪头、呼噜、眨眨眼，不打断工作</span></div>
+                <button id="petIdleSwitch" class="apple-switch" role="switch" aria-checked="true" type="button" aria-label="闲时小动作"></button>
+              </div>
+              <div class="setting-row">
+                <span class="row-title">互动音效</span>
+                <button id="petSoundSwitch" class="apple-switch" role="switch" aria-checked="true" type="button" aria-label="互动音效"></button>
+              </div>
+              <div class="setting-row">
+                <div class="row-label"><span class="row-title">锁定鼠标穿透</span><span class="row-desc">开启后可透传点击，按住 Alt 拖动</span></div>
+                <button id="petCtSwitch" class="apple-switch" role="switch" aria-checked="false" type="button" aria-label="锁定鼠标穿透"></button>
+              </div>
+              <div class="setting-row">
+                <span class="row-title">大小 <span id="petScaleLabel" class="tabular" style="color:var(--text-sec);font-weight:500;">100%</span></span>
+                <input id="petScaleRange" type="range" min="75" max="135" step="5" value="100" style="width:130px;accent-color:var(--accent);" />
+              </div>
+              <div class="setting-row">
+                <span class="row-title">位置与互动</span>
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <div id="petCornerSeg" class="segmented">
+                    <button class="seg-btn active" data-corner="right" type="button">右下</button>
+                    <button class="seg-btn" data-corner="left" type="button">左下</button>
+                  </div>
+                  <button id="petResetPosBtn" class="btn btn-secondary" type="button" style="height:28px;padding:0 10px;">复位</button>
+                  <button id="petPetBtn" class="btn btn-secondary" type="button" style="height:28px;padding:0 10px;">摸一摸</button>
+                  <button id="petPreviewBtn" class="btn btn-secondary" type="button" style="height:28px;padding:0 10px;">演示</button>
+                </div>
+              </div>
+            </div>
+            <h2 class="section-title">最近语音记录</h2>
+            <div id="voiceEventsList" class="grouped-list">
+              <div class="setting-row"><span class="row-desc">暂无语音记录</span></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: Muse -->
+      <section id="view-muse" class="view">
+        <div class="page-header">
+          <div>
+            <h1 class="page-heading">Muse</h1>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button id="museDiagBtn" class="btn btn-secondary" type="button">检测连接状态</button>
+            <button id="museSyncProxyBtn" class="btn btn-primary" type="button">同步代理到设备</button>
+          </div>
+        </div>
+
+        <div class="card topology-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+            <span style="font-size:14px;font-weight:600;">连接状态</span>
+            <span id="museTopoBadge" class="pill pill-neutral">待检测</span>
+          </div>
+          <div id="museReadyBar" class="muse-ready-bar">
+            <div class="muse-ready-foot">
+              <div style="display:flex;flex-direction:column;gap:2px;min-width:0;">
+                <span class="muse-ready-label">设备代理地址</span>
+                <span id="museReadyTarget" class="muse-ready-val tabular" style="color:var(--accent);">准备中…</span>
+              </div>
+              <span id="museAutoSyncHint" class="muse-ready-hint" style="flex:1;text-align:right;"></span>
+              <button id="museCopyProxyBtn" class="btn btn-secondary" type="button" style="height:27px;padding:0 10px;font-size:12px;">复制代理地址</button>
+            </div>
+          </div>
+          <div class="topology-nodes">
+            <div class="topo-node">
+              <div style="display:flex;justify-content:space-between;"><strong style="font-size:13px;">AI Passport</strong><span id="topoDevPill" class="pill pill-neutral">离线</span></div>
+              <div id="topoDevSub" class="tabular" style="font-size:12px;color:var(--text-secondary);margin-top:4px;">等待设备连接</div>
+            </div>
+            <div style="text-align:center;"><div class="topo-wire"></div><span style="font-size:12px;color:var(--text-secondary);">局域网</span></div>
+            <div class="topo-node">
+              <div style="display:flex;justify-content:space-between;"><strong style="font-size:13px;">电脑代理中转</strong><span id="topoMonPill" class="pill pill-green">运行中</span></div>
+              <div id="topoProxySub" class="tabular" style="font-size:12px;color:var(--text-secondary);margin-top:4px;">—</div>
+            </div>
+            <div style="text-align:center;"><div class="topo-wire"></div><span id="topoCloudMs" style="font-size:12px;color:var(--text-secondary);">HTTPS</span></div>
+            <div class="topo-node">
+              <div style="display:flex;justify-content:space-between;"><strong style="font-size:13px;">Muse 云端</strong><span id="topoCloudPill" class="pill pill-neutral">待检测</span></div>
+              <div class="tabular" style="font-size:12px;color:var(--text-secondary);margin-top:4px;">hatch.metaaivm.com</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="two-col">
+          <div>
+            <h2 class="section-title">代理设置</h2>
+            <div class="grouped-list">
+              <div class="setting-row">
+                <div class="row-label"><span class="row-title">本机局域网地址</span></div>
+                <select id="lanIpSelect" class="select tabular"></select>
+              </div>
+              <div class="setting-row">
+                <div class="row-label"><span class="row-title">上游代理端口</span><span id="upstreamPortHint" class="row-desc"></span></div>
+                <input id="upstreamPortInput" class="input tabular" type="number" min="0" max="65535" value="7897" style="width:96px;text-align:center;" />
+              </div>
+              <div class="setting-row">
+                <div class="row-label"><span class="row-title">启用伴侣本地中转</span><span class="row-desc" id="monPortHint"></span></div>
+                <button id="useMonitorSwitch" aria-label="使用本地监控代理" class="apple-switch" role="switch" aria-checked="true" type="button"></button>
+              </div>
+              <div class="setting-row">
+                <div class="row-label"><span class="row-title">设备上线自动同步代理</span></div>
+                <button id="autoPushMuseSwitch" aria-label="自动同步代理到设备" class="apple-switch" role="switch" aria-checked="true" type="button"></button>
+              </div>
+              <div class="setting-row">
+                <div class="row-label"><span class="row-title">中转请求统计</span></div>
+                <span id="monStatsText" class="tabular" style="font-size:12px;color:var(--text-secondary);">0 次请求 · 待机</span>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <h2 class="section-title">最新回复</h2>
+            <div class="card card-pad">
+              <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;gap:8px;flex-wrap:wrap;">
+                <span id="museStagePill" class="pill pill-neutral">等待设备状态</span>
+                <span id="museProxyReadout" class="tabular" style="font-size:12px;color:var(--text-secondary);">设备代理：—</span>
+              </div>
+              <div id="museReplyBody" style="font-size:13px;line-height:1.65;background:var(--card-sub-bg);border:0.5px solid var(--hairline);border-radius:10px;padding:12px 14px;min-height:126px;white-space:pre-wrap;color:var(--text-secondary);">暂无回复</div>
+              <div style="display:flex;gap:8px;margin-top:12px;justify-content:flex-end;">
+                <button id="museCopyReplyBtn" class="btn btn-primary" type="button">复制回复</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 4: Tasks -->
+      <section id="view-tasks" class="view">
+        <div class="page-header">
+          <div>
+            <h1 class="page-heading">清单与提醒</h1>
+          </div>
+          <div id="tasksSubSeg" class="segmented">
+            <button class="seg-btn active" data-sub="reminders" type="button">备忘提醒</button>
+            <button class="seg-btn" data-sub="lists" type="button">文字清单</button>
+          </div>
+        </div>
+
+        <p id="taskFeedback" class="task-feedback" role="status" aria-live="polite"></p>
+        <div class="card pomo-banner" id="pomoBanner" hidden>
+          <div style="display:flex;align-items:center;gap:10px;">
+            <span id="pomoDot" class="dot dot-orange"></span>
+            <strong style="font-size:14px;">番茄时钟</strong>
+            <span id="pomoPhaseText" style="font-size:13px;color:var(--text-secondary);">准备就绪</span>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span id="pomoClock" class="tabular" style="font-size:18px;font-weight:700;">25:00</span>
+            <button id="pomoStartBtn" class="btn btn-primary" type="button">开始</button>
+            <button id="pomoPauseBtn" hidden class="btn btn-primary" type="button">暂停</button>
+            <button id="pomoResetBtn" hidden class="btn btn-secondary" type="button">重置</button>
+          </div>
+        </div>
+
+        <div id="panel-reminders">
+          <form id="reminderForm" class="card task-compose">
+            <input id="reminderInput" required aria-label="提醒内容" class="input" type="text" placeholder="添加新的备忘提醒…" style="flex:1;min-width:200px;" />
+            <input id="reminderDateTime" required aria-label="提醒时间" class="input tabular" type="datetime-local" />
+            <select id="reminderRepeat" aria-label="重复周期" class="select">
+              <option value="0">仅一次</option>
+              <option value="127">每天</option>
+              <option value="31">工作日</option>
+            </select>
+            <button class="btn btn-primary" type="submit">添加提醒</button>
+          </form>
+          <div id="remindersList" class="grouped-list"></div>
+        </div>
+
+        <div id="panel-lists" style="display:none;">
+          <form id="listForm" class="card task-compose">
+            <input id="listInput" required aria-label="清单事项" class="input" type="text" placeholder="添加文字清单事项…" style="flex:1;min-width:220px;" />
+            <button class="btn btn-primary" type="submit">加入清单</button>
+          </form>
+          <div id="checklistBox" class="grouped-list"></div>
+        </div>
+      </section>
+
+      <!-- VIEW 5: Card Studio -->
+      <section id="view-card" class="view">
+        <div class="page-header">
+          <div>
+            <h1 class="page-heading">名片与头像</h1>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button id="pushProfileBtn" disabled class="btn btn-secondary" type="button">保存名片文字</button>
+            <button id="pushAvatarBtn" class="btn btn-primary" type="button">推送头像到设备</button>
+          </div>
+        </div>
+
+        <div class="studio-grid">
+          <div class="card hardware-shell">
+            <div class="hardware-bezel">
+              <div class="hardware-speaker"></div>
+              <canvas id="cardCanvas" class="hardware-screen" width="240" height="320"></canvas>
+              <div class="hardware-chin">首页预览</div>
+            </div>
+            <div id="cardStyleReadout" style="display:none;">真彩原图</div>
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:14px;">
+            <div>
+              <h2 class="section-title">头像</h2>
+              <div class="grouped-list">
+                <div class="setting-row" style="align-items:flex-start;padding-top:12px;padding-bottom:12px;">
+                  <div class="crop-panel">
+                    <div id="cropStage" class="crop-stage empty" title="拖拽移动构图，滚轮缩放，双击居中">
+                      <canvas id="cropCanvas" width="144" height="207"></canvas>
+                      <div class="crop-grid"></div>
+                      <div id="cropEmpty" class="crop-empty">
+                        <span style="font-size:13px;font-weight:600;color:#FFFFFF;">点击或拖入照片</span>
+                        <span>建议竖屏人像</span>
+                      </div>
+                    </div>
+                    <div class="crop-controls">
+                      <div class="crop-actions">
+                        <label class="btn btn-secondary" style="cursor:pointer;">
+                          <input id="avatarUpload" type="file" accept="image/*" style="display:none;" />
+                          <span>上传照片</span>
+                        </label>
+                        <button id="cropResetBtn" class="btn btn-secondary" type="button">重置居中</button>
+                      </div>
+                      <div class="crop-zoom-row">
+                        <span style="font-size:12px;color:var(--text-secondary);">缩放</span>
+                        <input id="zoomSlider" type="range" min="100" max="260" value="100" style="flex:1;min-width:110px;" />
+                        <span id="zoomVal" style="font-size:12px;color:var(--text-secondary);min-width:42px;text-align:right;font-variant-numeric:tabular-nums;">100%</span>
+                      </div>
+                      <div class="crop-hint">拖拽调整位置 · 滚轮缩放 · 双击复位</div>
+                    </div>
+                  </div>
+                </div>
+                <div class="setting-row" style="align-items:flex-start;flex-direction:column;gap:8px;">
+                  <span class="row-title">成像风格</span>
+                  <div id="renderModeSeg" class="segmented" style="flex-wrap:wrap;">
+                    <button class="seg-btn active" data-rmode="color" type="button">真彩原图</button>
+                    <button class="seg-btn" data-rmode="dither" type="button">单色点阵</button>
+                    <button class="seg-btn" data-rmode="flat" type="button">单色平涂</button>
+                    <button class="seg-btn" data-rmode="flat_dither" type="button">平涂 + 点阵</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <h2 class="section-title">名片文字</h2>
+              <div id="profileFeedback" class="task-feedback" role="status"></div>
+              <div class="grouped-list">
+                <div class="setting-row">
+                  <div class="row-label"><span class="row-title">姓名 / 昵称</span><span id="nameBytes" class="row-desc tabular">0 / 31 B</span></div>
+                  <input id="profileNameInput" class="input" type="text" value="" placeholder="例如 小明" style="width:240px;" />
+                </div>
+                <div class="setting-row">
+                  <div class="row-label"><span class="row-title">个性签名</span><span id="sigBytes" class="row-desc tabular">0 / 95 B</span></div>
+                  <input id="profileSigInput" class="input" type="text" value="" placeholder="首页签名文案" style="width:240px;" />
+                </div>
+                <div class="setting-row">
+                  <div class="row-label"><span class="row-title">城市显示名</span><span id="cityBytes" class="row-desc tabular">0 / 47 B</span></div>
+                  <input id="profileCityInput" class="input" type="text" value="" placeholder="例如 上海" style="width:240px;" />
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Bottom Floating Voice Pill -->
+  <div id="floatingPill" class="floating-pill">
+    <span id="pillDot" class="dot dot-orange"></span>
+    <div id="pillBars" class="pill-bars">
+      <span class="pill-bar" style="height:5px;"></span><span class="pill-bar" style="height:7px;"></span>
+      <span class="pill-bar" style="height:10px;"></span><span class="pill-bar" style="height:6px;"></span>
+      <span class="pill-bar" style="height:8px;"></span><span class="pill-bar" style="height:5px;"></span>
+    </div>
+    <span id="pillLabel" style="font-size:13px;font-weight:500;">随身语音等待设备连接…</span>
+    <button id="pillHideBtn" class="btn btn-secondary" style="height:24px;padding:0 8px;font-size:12px;border-radius:999px;" type="button">收起</button>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</div>
+
+<script>
+(function () {
+  const THEMES = {
+    0: { name: '经典绿',   bg: '#03120B', surface: '#091E14', border: '#37694B', text: '#A8EDBB', dim: '#80AF90', accent: '#8CF5A6', clock: '#A8EDBB', band: '#8CF5A6', temp: '#A8EDBB', weatherAccent: '#8CF5A6', tones: ['#03120B', '#3A5B46', '#71A480', '#A8EDBB'] },
+    1: { name: '旅人',     bg: '#181B1C', surface: '#202526', border: '#59605D', text: '#EEE7D6', dim: '#B3B2A5', accent: '#DDB36C', clock: '#EEE7D6', band: '#DDB36C', temp: '#EEE7D6', weatherAccent: '#DDB36C', tones: ['#181B1C', '#5F5F5A', '#A7A398', '#EEE7D6'] },
+    2: { name: '玩趣',     bg: '#181B1C', surface: '#202725', border: '#53605D', text: '#E9EDEB', dim: '#AFBDB7', accent: '#F58FAA', clock: '#86C9FF', band: '#8DDFC5', temp: '#FFAD78', weatherAccent: '#F58FAA', tones: ['#181B1C', '#60615F', '#A9A8A3', '#F1EEE6'] },
+    3: { name: '霓虹',     bg: '#0A0B10', surface: '#17151F', border: '#596373', text: '#F4F4F6', dim: '#A4AFC0', accent: '#38E8E1', clock: '#38E8E1', band: '#FF78CA', temp: '#FFB75E', weatherAccent: '#AAEE6D', tones: ['#0A0B10', '#58595D', '#A6A6AA', '#F4F4F6'] },
+    4: { name: '曜石工坊', bg: '#16171A', surface: '#212328', border: '#3E434E', text: '#F5F3EE', dim: '#9A9FA8', accent: '#FF6B35', clock: '#FF6B35', band: '#38BDF8', temp: '#C084FC', weatherAccent: '#34D399', secondary: '#38BDF8', tertiary: '#C084FC', tones: ['#16171A', '#606061', '#ABA9A7', '#F5F3EE'] }
+  };
+  const MUSE_STAGES = ['待填写 Token', '等待配对', '确认配对', '正在连接', '已就绪', '正在聆听', '正在思考', '收到回复', '连接异常', '手机配置中'];
+  const BAYER4 = [[0,8,2,10],[12,4,14,6],[3,11,1,9],[15,7,13,5]];
+
+  const $ = (id) => document.getElementById(id);
+  const win = $('studioWindow');
+  let toastTimer = null;
+  let lastState = null;
+  let localTheme = 0;
+  let localBright = 80;
+  let localVol = 80;
+  let volumePeer = '';
+  let volumeBusy = false;
+  let localTimeout = 60;
+  let localKeySound = true;
+  let localImageObj = null;
+  let localImageB64 = null;
+  let localRenderMode = 'color';
+  let localZoom = 100;
+  let localPanX = 0;
+  let localPanY = 0;
+  let profileDirty = false;
+  let profileSaving = false;
+  let profileEdit = 0;
+  let profilePeer = '';
+  const profileFields = { name: 'profileNameInput', signature: 'profileSigInput', city: 'profileCityInput' };
+  const profileLabels = { name: '姓名', signature: '签名', city: '城市' };
+  let profileBase = {};
+  const profileEdited = new Set();
+  function profileControls() {
+    const dev = lastState?.device;
+    const same = !profileDirty || profilePeer === (dev?.auth?.did || dev?.ip || '');
+    $('pushProfileBtn').disabled = profileSaving || !deviceReady() || !profileDirty || !same || !dev.profile?.ok;
+    $('pushProfileBtn').textContent = profileSaving ? '正在保存…' : '保存名片文字';
+    $('profileFeedback').textContent = !profileDirty ? '' : !same ? '草稿属于另一台设备，重新连接后可保存' : '当前修改尚未保存';
+  }
+  let userPickedPortrait = false;
+  let loadedAvatarVer = -1;
+  let activeTab = 'overview';
+  let mirrorAuto = true;
+  let mirrorBusy = false;
+  let mirrorUrl = '';
+  let remoteInFlight = 0;
+  let mirrorAfter = null;
+  let xiaozhiAction = '';
+  let xiaozhiTransition = null;
+  let wasDeviceOnline = false;
+
+  function showToast(msg) {
+    const t = $('toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove('show'), 2200);
+  }
+
+  async function apiGet(url) {
+    const r = await fetch(url, { cache: 'no-store' });
+    return r.json();
+  }
+  async function apiPost(url, data) {
+    const remote = url.startsWith('/api/remote/');
+    if (remote) remoteInFlight += 1;
+    try {
+      const r = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data || {})
+      });
+      return await r.json();
+    } finally {
+      if (remote) remoteInFlight -= 1;
+    }
+  }
+
+  // Real Wi-Fi Screen Mirror
+  async function refreshMirrorNow(silent) {
+    const device = lastState?.device;
+    if (mirrorBusy || remoteInFlight || !device?.online || deviceNeedsPairing(device)) return;
+    if (silent && (document.hidden || activeTab !== 'overview' || device.status?.screen_on === false)) return;
+    mirrorBusy = true;
+    try {
+      const resp = await fetch(`/api/screen.png?refresh=1&automatic=${silent ? 1 : 0}&t=${Date.now()}`, { cache: 'no-store' });
+      if (resp.status === 204 || remoteInFlight) return;
+      if (!resp.ok) {
+        if (!silent) showToast('抓取实机画面失败');
+        return;
+      }
+      const pkts = resp.headers.get('X-Mirror-Packets') || '160';
+      const ms = resp.headers.get('X-Mirror-Ms') || '0';
+      const scrOn = resp.headers.get('X-Mirror-ScreenOn') !== '0';
+      const blob = await resp.blob();
+      const nextUrl = URL.createObjectURL(blob);
+      const imgEl = $('realScreenImg');
+      if (mirrorUrl) URL.revokeObjectURL(mirrorUrl);
+      mirrorUrl = nextUrl;
+      imgEl.src = nextUrl;
+      imgEl.style.display = 'block';
+      $('mirrorOverlay').style.display = 'none';
+      const now = new Date();
+      const ts = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}:${String(now.getSeconds()).padStart(2,'0')}`;
+      $('mirrorSummary').textContent = `${scrOn ? '亮屏' : '息屏'} · ${ms} ms (${pkts}/160) · ${ts}`;
+    } catch (_) {
+    } finally {
+      mirrorBusy = false;
+    }
+  }
+
+  function requestMirrorAfter(app) {
+    mirrorAfter = { app, until: Date.now() + 7000 };
+  }
+
+  function refreshMirrorAfterSwitch(status) {
+    if (!mirrorAfter) return;
+    if (Date.now() > mirrorAfter.until) mirrorAfter = null;
+    else if (status.screen_on && status.app === mirrorAfter.app && !mirrorBusy && !remoteInFlight) {
+      mirrorAfter = null;
+      refreshMirrorNow(true);
+    }
+  }
+
+  $('mirrorRefreshBtn').addEventListener('click', () => refreshMirrorNow(false));
+  $('mirrorAutoSwitch').addEventListener('click', () => {
+    mirrorAuto = !mirrorAuto;
+    $('mirrorAutoSwitch').setAttribute('aria-checked', String(mirrorAuto));
+    if (mirrorAuto) refreshMirrorNow(true);
+  });
+
+  // Tabs
+  function switchTab(tab) {
+    if (tab !== activeTab) cancelTaskConfirmation();
+    activeTab = tab;
+    document.querySelectorAll('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+    document.querySelectorAll('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${tab}`));
+    if (tab === 'overview') { refreshMirrorNow(true); loadTrend(); }
+    if (tab === 'card') drawHomeCardCanvas($('cardCanvas'));
+  }
+  document.querySelectorAll('.nav-item').forEach((b) => b.addEventListener('click', () => switchTab(b.dataset.tab)));
+  $('topCapsuleBtn').addEventListener('click', () => switchTab('overview'));
+
+  // Window traffic-lights & double-click zoom
+  $('winCloseBtn').addEventListener('click', () => apiPost('/api/window/action', { action: 'hide' }));
+  $('winMinBtn').addEventListener('click', () => apiPost('/api/window/action', { action: 'minimize' }));
+  $('winMaxBtn').addEventListener('click', () => apiPost('/api/window/action', { action: 'toggle_maximize' }));
+  $('titlebar').addEventListener('dblclick', (e) => {
+    if (e.target === $('titlebar') || e.target === $('winTitle')) {
+      apiPost('/api/window/action', { action: 'toggle_maximize' });
+    }
+  });
+
+  // Appearance
+  const savedApp = localStorage.getItem('passport_studio_appearance') || 'light';
+  win.setAttribute('data-appearance', savedApp);
+  $('appearanceBtn').addEventListener('click', () => {
+    const next = win.getAttribute('data-appearance') === 'light' ? 'dark' : 'light';
+    win.setAttribute('data-appearance', next);
+    localStorage.setItem('passport_studio_appearance', next);
+    drawTrend();
+  });
+
+  // Floating capsule: appears only while the mic is live; the title-bar button turns it on/off.
+  let capsuleEnabled = localStorage.getItem('passport_studio_capsule') !== '0';
+  function setCapsuleEnabled(on) {
+    capsuleEnabled = on;
+    localStorage.setItem('passport_studio_capsule', on ? '1' : '0');
+    $('capsuleToggleBtn').classList.toggle('active', on);
+    if (!on) $('floatingPill').classList.remove('open');
+  }
+  setCapsuleEnabled(capsuleEnabled);
+  $('capsuleToggleBtn').addEventListener('click', () => setCapsuleEnabled(!capsuleEnabled));
+  $('pillHideBtn').addEventListener('click', () => setCapsuleEnabled(false));
+
+  // Theme swatches
+  function renderSwatches() {
+    const box = $('themeSwatches');
+    box.innerHTML = '';
+    Object.keys(THEMES).forEach((k) => {
+      const id = Number(k);
+      const th = THEMES[id];
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'swatch' + (localTheme === id ? ' active' : '');
+      b.innerHTML = `<span class="swatch-dot" style="background:${th.accent}"></span><span>${th.name}</span>`;
+      b.addEventListener('click', async () => {
+        localTheme = id;
+        renderSwatches();
+        drawHomeCardCanvas($('cardCanvas'));
+        const res = await apiPost('/api/remote/settings', { theme: id });
+        showToast(res.ok ? `已切换设备主题为「${th.name}」` : '本地已预览；设备未连接时无法同步');
+        if (res.ok) requestMirrorAfter(lastState?.device?.status?.app);
+      });
+      box.appendChild(b);
+    });
+  }
+  renderSwatches();
+
+  // Remote settings
+  $('volumeSlider').addEventListener('input', (e) => {
+    localVol = Number(e.target.value);
+    $('volumeVal').textContent = localVol + '%';
+  });
+  function displayVolume(level) {
+    localVol = level;
+    $('volumeSlider').value = level;
+    $('volumeVal').textContent = level + '%';
+    $('muteQuickBtn').textContent = level === 0 ? '取消静音' : '静音';
+  }
+  async function saveVolume(level, muted) {
+    if (volumeBusy || !deviceReady()) return;
+    const previous = lastState.device.status.volume;
+    const peer = volumePeer;
+    volumeBusy = true;
+    $('muteQuickBtn').disabled = $('volumeSlider').disabled = true;
+    try {
+      const res = muted === undefined ? await apiPost('/api/remote/settings', { volume: level })
+        : await apiPost('/api/remote/mute', { muted });
+      if (volumePeer !== peer) return;
+      displayVolume(res.ok ? (res.volume ?? level) : previous);
+      showToast(res.ok ? (localVol ? `音量 ${localVol}%` : '设备已静音') : '音量未确认，请查看设备');
+    } catch (_) {
+      if (volumePeer === peer) { displayVolume(previous); showToast('音量未确认，请查看设备'); }
+    } finally {
+      volumeBusy = false;
+      $('muteQuickBtn').disabled = $('volumeSlider').disabled = !deviceReady();
+    }
+  }
+  $('volumeSlider').addEventListener('change', () => saveVolume(Number($('volumeSlider').value)));
+  $('muteQuickBtn').addEventListener('click', () => saveVolume(localVol, localVol !== 0));
+
+  $('brightnessSlider').addEventListener('input', (e) => {
+    localBright = Number(e.target.value);
+    $('brightnessVal').textContent = localBright + '%';
+  });
+  $('brightnessSlider').addEventListener('change', async () => {
+    const res = await apiPost('/api/remote/settings', { brightness: localBright });
+    showToast(res.ok ? `屏幕亮度已设为 ${localBright}%` : '设备未连接');
+  });
+
+  document.querySelectorAll('#timeoutSeg .seg-btn').forEach((b) => {
+    b.addEventListener('click', async () => {
+      document.querySelectorAll('#timeoutSeg .seg-btn').forEach((x) => x.classList.remove('active'));
+      b.classList.add('active');
+      localTimeout = Number(b.dataset.val);
+      const res = await apiPost('/api/remote/settings', { timeout: localTimeout });
+      showToast(res.ok ? `自动熄屏已设为 ${b.textContent}` : '设备未连接');
+    });
+  });
+
+  $('keySoundSwitch').addEventListener('click', async () => {
+    localKeySound = !localKeySound;
+    $('keySoundSwitch').setAttribute('aria-checked', String(localKeySound));
+    const res = await apiPost('/api/remote/settings', { key_sound: localKeySound });
+    showToast(res.ok ? (localKeySound ? '按键音效已开启' : '按键音效已关闭') : '设备未连接');
+  });
+
+  const xiaozhiStartBtn = document.querySelector('.remote-app-btn[data-appid="3"]');
+  const xiaozhiEndBtn = $('xiaozhiEndBtn');
+  const xiaozhiStates = {
+    inactive: ['待启动', 'neutral'], idle: ['准备就绪', 'neutral'],
+    connecting: ['正在连接', 'orange'], disconnected: ['连接中断', 'orange'],
+    listening: ['正在聆听', 'green'], thinking: ['正在思考', 'orange'],
+    speaking: ['正在回复', 'green'], ending: ['正在结束', 'orange'],
+    error: ['连接异常', 'orange'], offline: ['等待设备', 'neutral'],
+    disabled: ['已关闭', 'neutral'], pair: ['等待配对', 'orange'], legacy: ['需要更新固件', 'neutral'],
+  };
+  const remoteErrors = {
+    app_disabled: '这个应用已关闭', save_failed: '设备保存失败，请重试',
+    unknown_op: '请更新设备固件', not_found: '请重启 AI Passport Studio',
+    busy: '设备忙碌，请稍后再试', not_paired: '请先配对设备',
+    auth_required: '请先配对设备', device_offline: '设备离线',
+    timeout: '设备暂未确认，请查看当前状态',
+  };
+
+  let changingApp = false;
+  function renderAppSwitches() {
+    const device = lastState?.device;
+    const st = device?.status || {};
+    const ready = device?.online && !deviceNeedsPairing(device);
+    const supported = Number.isInteger(st.manageable_apps) && Number.isInteger(st.disabled_apps);
+    const mask = ready && supported ? st.manageable_apps : 0;
+    const list = $('appSwitches');
+    $('appManageHint').textContent = !device?.online ? '等待设备连接' : !ready ? '请先配对设备' :
+      !supported ? '请更新设备固件以管理应用' : '取消勾选即可关闭应用，进度会保留。已设提醒和后台服务继续运行。';
+    if (list.dataset.mask !== String(mask)) {
+      list.dataset.mask = String(mask);
+      list.replaceChildren();
+      for (const [id, name] of Object.entries(lastState?.app_names || {})) {
+        if (!(mask & (1 << id))) continue;
+        const label = document.createElement('label');
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.value = id;
+        label.append(checkbox, document.createTextNode(name));
+        list.append(label);
+      }
+    }
+    for (const box of list.querySelectorAll('input')) {
+      box.checked = !(st.disabled_apps & (1 << box.value));
+      box.disabled = changingApp;
+    }
+    for (const btn of document.querySelectorAll('.remote-app-btn')) {
+      btn.hidden = Boolean(ready && (st.disabled_apps & (1 << btn.dataset.appid)));
+      if (btn.hidden) btn.style.display = 'none'; else btn.style.removeProperty('display');
+    }
+  }
+
+  $('appSwitches').addEventListener('change', async (event) => {
+    const box = event.target;
+    if (box.type !== 'checkbox' || changingApp) return;
+    const app = Number(box.value), enabled = box.checked;
+    changingApp = true;
+    renderAppSwitches();
+    try {
+      const res = await apiPost('/api/remote/app/enabled', { app, enabled });
+      if (res.ok && Number.isInteger(res.disabled_apps)) {
+        lastState.device.status.disabled_apps = res.disabled_apps;
+        showToast(`已${enabled ? '开启' : '关闭'}「${lastState.app_names[app]}」`);
+        if (!enabled && lastState.device.status.app === app) requestMirrorAfter(6);
+      } else showToast(remoteErrors[res.error] || '设备暂未确认，请重试');
+    } catch (_) { showToast(remoteErrors.timeout); }
+    finally { changingApp = false; renderAppSwitches(); renderXiaozhi(); }
+  });
+
+  function renderXiaozhi() {
+    const device = lastState?.device;
+    const st = device?.status || {};
+    const paired = device?.online && !deviceNeedsPairing(device);
+    const canEnd = paired && st.xiaozhi_can_end === true;
+    if (xiaozhiTransition && (Date.now() > xiaozhiTransition.until ||
+        (xiaozhiTransition.kind === 'start' ? canEnd : !canEnd))) xiaozhiTransition = null;
+    const stage = !device?.online ? 'offline' : !paired ? 'pair' :
+      (xiaozhiAction === 'end' || xiaozhiTransition?.kind === 'end') ? 'ending' :
+      (xiaozhiAction === 'start' || xiaozhiTransition?.kind === 'start') ? 'connecting' :
+      (st.disabled_apps & (1 << 3)) ? 'disabled' : st.xiaozhi_state || 'legacy';
+    const [text, color] = xiaozhiStates[stage] || xiaozhiStates.legacy;
+    if ($('xiaozhiState').textContent !== text) $('xiaozhiState').textContent = text;
+    $('xiaozhiState').className = `pill pill-${color}`;
+    xiaozhiStartBtn.disabled = !paired || Boolean(xiaozhiAction || xiaozhiTransition) || canEnd;
+    xiaozhiEndBtn.disabled = !paired || Boolean(xiaozhiAction) || stage === 'ending' ||
+      !(canEnd || (st.xiaozhi_state && xiaozhiTransition?.kind === 'start'));
+  }
+
+  async function xiaozhiControl(kind) {
+    xiaozhiAction = kind;
+    renderXiaozhi();
+    try {
+      const result = await apiPost('/api/remote/xiaozhi' + (kind === 'end' ? '/end' : ''), {});
+      if (!result.ok) {
+        showToast(remoteErrors[result.error] || '设备暂未执行，请重试');
+        return;
+      }
+      if (lastState?.device?.status?.xiaozhi_state) xiaozhiTransition = { kind, until: Date.now() + 2200 };
+      requestMirrorAfter(3);
+    } catch (_) {
+      showToast('设备暂未确认，请查看当前状态');
+    } finally {
+      xiaozhiAction = '';
+      renderXiaozhi();
+    }
+  }
+
+  xiaozhiStartBtn.addEventListener('click', () => xiaozhiControl('start'));
+  xiaozhiEndBtn.addEventListener('click', () => xiaozhiControl('end'));
+  document.querySelectorAll('.remote-app-btn:not([data-appid="3"])').forEach((b) => {
+    b.addEventListener('click', async () => {
+      const app = Number(b.dataset.appid);
+      b.disabled = true;
+      try {
+        const res = await apiPost('/api/remote/app', { app });
+        if (res.ok) {
+          showToast(`已发送打开「${b.textContent}」的指令`);
+          requestMirrorAfter(app);
+        } else showToast(remoteErrors[res.error] || '设备暂未执行，请重试');
+      } catch (_) {
+        showToast('设备暂未确认，请查看当前状态');
+      } finally {
+        b.disabled = false;
+      }
+    });
+  });
+
+  $('screenshotBtn').addEventListener('click', async () => {
+    showToast('正在保存屏幕截图…');
+    const r = await fetch('/api/screenshot');
+    if (!r.ok) {
+      const err = await r.json().catch(() => ({}));
+      showToast(err.error || '截屏失败');
+      return;
+    }
+    const blob = await r.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'passport-real-screen.png';
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('屏幕截图已保存');
+  });
+
+  // Voice controls
+  document.querySelectorAll('#voiceModeSeg .seg-btn').forEach((b) => {
+    b.addEventListener('click', async () => {
+      document.querySelectorAll('#voiceModeSeg .seg-btn').forEach((x) => x.classList.remove('active'));
+      b.classList.add('active');
+      await apiPost('/api/voice/config', { voice_mode: b.dataset.vmode });
+      showToast('语音模式已保存');
+    });
+  });
+  document.querySelectorAll('#pttModeSeg .seg-btn').forEach((b) => {
+    b.addEventListener('click', async () => {
+      document.querySelectorAll('#pttModeSeg .seg-btn').forEach((x) => x.classList.remove('active'));
+      b.classList.add('active');
+      await apiPost('/api/voice/config', { hotkey_mode: b.dataset.pmode });
+      showToast('触发方式已更新');
+    });
+  });
+  let savingVoiceMode = false;
+  function renderDeviceVoiceMode() {
+    const dev = lastState?.device;
+    const tap = dev?.status?.voice_tap;
+    const ready = dev?.online && !deviceNeedsPairing(dev) && typeof tap === 'boolean';
+    $('deviceVoiceModeHint').textContent = !dev?.online ? '等待设备连接' : deviceNeedsPairing(dev) ? '请先配对设备' :
+      !ready ? '请更新设备固件' : savingVoiceMode ? '正在保存…' : tap ? '按一下开始，再按一下结束' : '按住上键录音，松开结束';
+    for (const b of $('deviceVoiceMode').querySelectorAll('button')) {
+      const selected = Boolean(ready && (b.dataset.mode === 'tap') === tap);
+      b.disabled = !ready || savingVoiceMode;
+      b.classList.toggle('active', selected);
+      b.setAttribute('aria-pressed', String(selected));
+    }
+  }
+  $('deviceVoiceMode').addEventListener('click', async (event) => {
+    const b = event.target.closest('button');
+    if (!b || b.disabled || b.getAttribute('aria-pressed') === 'true') return;
+    const tap = b.dataset.mode === 'tap';
+    savingVoiceMode = true;
+    renderDeviceVoiceMode();
+    try {
+      const res = await apiPost('/api/remote/settings', { voice_tap: tap });
+      if (res.ok && res.voice_tap === tap) {
+        lastState.device.status.voice_tap = tap;
+        showToast('设备录音方式已保存');
+      } else showToast(remoteErrors[res.error] || '设备未确认录音方式');
+    } catch (_) { showToast(remoteErrors.timeout); }
+    finally { savingVoiceMode = false; renderDeviceVoiceMode(); }
+  });
+  $('cableSelect').addEventListener('change', async (e) => {
+    await apiPost('/api/voice/config', { audio_device: e.target.value });
+    showToast('虚拟声卡配置已更新');
+  });
+  $('hotkeySelect').addEventListener('change', async (e) => {
+    await apiPost('/api/voice/config', { hotkey_key: e.target.value });
+    showToast(`热键已切换为 ${e.target.value}`);
+  });
+  $('autoVirtualMicSwitch').addEventListener('click', async () => {
+    const next = $('autoVirtualMicSwitch').getAttribute('aria-checked') !== 'true';
+    $('autoVirtualMicSwitch').setAttribute('aria-checked', String(next));
+    await apiPost('/api/voice/config', { auto_virtual_mic: next });
+    showToast(next ? '已开启自动无线麦克风' : '已关闭自动无线麦克风');
+  });
+  $('ignoreSysSettingsSwitch').addEventListener('click', async () => {
+    const next = $('ignoreSysSettingsSwitch').getAttribute('aria-checked') !== 'true';
+    $('ignoreSysSettingsSwitch').setAttribute('aria-checked', String(next));
+    await apiPost('/api/voice/config', { ignore_system_settings: next });
+    showToast(next ? '已忽略系统声音设置页占用' : '已停止忽略系统声音设置页');
+  });
+  const micErrors = { offline: '设备离线，请确认设备已连接 Wi-Fi', voice_disabled: '请先恢复语音服务',
+    voice_pairing_required: '请先连接并配对设备', voice_connecting: '正在连接随身语音，请稍后再试',
+    audio_busy: '设备正在使用音频，结束后即可开麦', low_heap: '设备内存不足，请先返回首页' };
+  let micButtonBusy = false;
+  $('bgMicTestBtn').addEventListener('click', async () => {
+    if (micButtonBusy) return;
+    micButtonBusy = true;
+    const button = $('bgMicTestBtn');
+    button.disabled = true;
+    try {
+      const next = !lastState?.auto_mic?.manual_active;
+      const res = await apiPost('/api/voice/bg_mic', { active: next });
+      if (res.ok) showToast(next ? '已开启设备麦克风' : '已结束手动收音');
+      else showToast(micErrors[res.error] || res.error || '设备未响应，请重试');
+    } finally {
+      micButtonBusy = false;
+      await refreshState();
+    }
+  });
+  $('pcPttSwitch').addEventListener('click', async () => {
+    const next = $('pcPttSwitch').getAttribute('aria-checked') !== 'true';
+    $('pcPttSwitch').setAttribute('aria-checked', String(next));
+    await apiPost('/api/voice/config', { pc_ptt: next });
+    showToast(next ? '已开启电脑快捷键唤醒收音' : '已关闭电脑快捷键唤醒');
+  });
+  // Desktop pet
+  async function savePet(patch) {
+    try { await apiPost('/api/pet/config', patch); } catch (_) {}
+  }
+  [
+    ['petEnabledSwitch', 'enabled'],
+    ['petVoiceSwitch', 'on_voice'],
+    ['petTypingSwitch', 'on_typing'],
+    ['petHwSwitch', 'hardware_sync'],
+    ['petIdleSwitch', 'idle_fidgets'],
+    ['petSoundSwitch', 'sound'],
+    ['petCtSwitch', 'click_through'],
+    ['petHotkeySwitch', 'hotkey'],
+    ['petPrivacySwitch', 'privacy_guard'],
+    ['petFullscreenSwitch', 'fullscreen_hide'],
+  ].forEach(([id, key]) => {
+    $(id).addEventListener('click', () => {
+      const next = $(id).getAttribute('aria-checked') !== 'true';
+      $(id).setAttribute('aria-checked', String(next));
+      savePet({ [key]: next });
+    });
+  });
+  const PET_UI_META = {
+    rongrong: {
+      defName: '绒绒',
+      skins: [['calico', '三花'], ['ginger', '暖橘'], ['blue', '蓝白'], ['ragdoll', '布偶']],
+    },
+    shiba: {
+      defName: '豆柴',
+      skins: [['red', '赤柴唐草'], ['black', '黑柴红巾'], ['cream', '奶白波点'], ['sesame', '胡麻黄巾']],
+    },
+    frog: {
+      defName: '奶蛙',
+      skins: [['classic', '经典奶蛙'], ['pepe', '抹茶绿蛙'], ['pink', '蜜桃奶蛙'], ['dark', '暗黑墨蛙']],
+    },
+    xiaozhi: {
+      defName: '小智',
+      skins: [['cyber', '曜石青'], ['snow', '星霜白'], ['amber', '落日橘'], ['sakura', '樱花粉']],
+    },
+  };
+  let curPetCfg = { character: 'rongrong', skins: {}, pet_names: {} };
+  function renderPetSkins(charId, activeSkin) {
+    const meta = PET_UI_META[charId] || PET_UI_META.rongrong;
+    const seg = $('petSkinSeg');
+    if (!seg) return;
+    const sel = activeSkin || (curPetCfg.skins && curPetCfg.skins[charId]) || meta.skins[0][0];
+    seg.innerHTML = '';
+    meta.skins.forEach(([id, label]) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `seg-btn${id === sel ? ' active' : ''}`;
+      btn.dataset.skin = id;
+      btn.textContent = label;
+      btn.addEventListener('click', () => {
+        seg.querySelectorAll('.seg-btn').forEach((x) => x.classList.toggle('active', x === btn));
+        curPetCfg.skins = { ...(curPetCfg.skins || {}), [charId]: id };
+        savePet(charId === 'rongrong' ? { skin: id, cat_skin: id } : { skin: id });
+      });
+      seg.appendChild(btn);
+    });
+  }
+  async function commitPetName(rawVal) {
+    const charId = curPetCfg.character || 'rongrong';
+    const clean = String(rawVal || '').trim().slice(0, 16);
+    const prev = (curPetCfg.pet_names && curPetCfg.pet_names[charId]) || '';
+    if (clean === prev) return;
+    curPetCfg.pet_names = { ...(curPetCfg.pet_names || {}) };
+    if (clean) curPetCfg.pet_names[charId] = clean;
+    else delete curPetCfg.pet_names[charId];
+    await savePet({ pet_name: clean });
+    const defName = (PET_UI_META[charId] || PET_UI_META.rongrong).defName;
+    showToast(clean ? `已将昵称设为「${clean}」` : `已恢复默认昵称「${defName}」`);
+  }
+  $('petNameInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      $('petNameInput').blur();
+    }
+  });
+  $('petNameInput').addEventListener('blur', () => {
+    commitPetName($('petNameInput').value);
+  });
+  $('petNameResetBtn').addEventListener('click', () => {
+    $('petNameInput').value = '';
+    commitPetName('');
+  });
+  document.querySelectorAll('#petCharSeg .seg-btn').forEach((b) => b.addEventListener('click', () => {
+    const ch = b.dataset.char || 'rongrong';
+    curPetCfg.character = ch;
+    document.querySelectorAll('#petCharSeg .seg-btn').forEach((x) => x.classList.toggle('active', x === b));
+    renderPetSkins(ch);
+    const meta = PET_UI_META[ch] || PET_UI_META.rongrong;
+    $('petNameInput').placeholder = `默认：${meta.defName}`;
+    $('petNameInput').value = (curPetCfg.pet_names && curPetCfg.pet_names[ch]) || '';
+    $('petPetBtn').textContent = ch === 'frog' ? '捧腹大笑' : '摸一摸';
+    savePet({ character: ch });
+  }));
+  document.querySelectorAll('#petModeSeg .seg-btn').forEach((b) => b.addEventListener('click', () => {
+    document.querySelectorAll('#petModeSeg .seg-btn').forEach((x) => x.classList.toggle('active', x === b));
+    savePet({ display_mode: b.dataset.dmode });
+  }));
+  document.querySelectorAll('#petCornerSeg .seg-btn').forEach((b) => b.addEventListener('click', () => {
+    document.querySelectorAll('#petCornerSeg .seg-btn').forEach((x) => x.classList.toggle('active', x === b));
+    savePet({ corner: b.dataset.corner, custom_pos: null });
+  }));
+  $('petScaleRange').addEventListener('input', () => {
+    const pct = Number($('petScaleRange').value || 100);
+    $('petScaleLabel').textContent = `${pct}%`;
+  });
+  $('petScaleRange').addEventListener('change', () => {
+    const pct = Number($('petScaleRange').value || 100);
+    savePet({ scale: pct / 100 });
+  });
+  $('petResetPosBtn').addEventListener('click', async () => {
+    await savePet({ custom_pos: null });
+    showToast('已回到屏幕角落');
+  });
+  $('petPetBtn').addEventListener('click', async () => {
+    const isFrog = curPetCfg.character === 'frog';
+    const res = await apiPost('/api/pet/action', { action: isFrog ? 'laugh' : 'pet' });
+    showToast(res.running ? (isFrog ? '哈哈哈！' : '已摸摸头') : '桌面宠物仅支持 Windows');
+  });
+  $('petPreviewBtn').addEventListener('click', async () => {
+    const res = await apiPost('/api/pet/preview', { seconds: 6 });
+    showToast(res.running ? '3D 桌宠演示中，看看桌面角落' : '桌面宠物仅支持 Windows');
+  });
+  $('petFeedBtn').addEventListener('click', async () => {
+    const res = await apiPost('/api/pet/action', { action: 'feed' });
+    showToast(res.ok ? '开吃啦，看看桌面角落' : '零食罐空啦，多敲敲键盘就能攒到');
+  });
+  function renderPet(pet) {
+    if (!pet || !pet.config) return;
+    const c = pet.config;
+    curPetCfg = c;
+    const ch = c.character || 'rongrong';
+    const meta = PET_UI_META[ch] || PET_UI_META.rongrong;
+    $('petEnabledSwitch').setAttribute('aria-checked', String(c.enabled !== false));
+    $('petVoiceSwitch').setAttribute('aria-checked', String(c.on_voice !== false));
+    $('petTypingSwitch').setAttribute('aria-checked', String(c.on_typing !== false));
+    $('petHwSwitch').setAttribute('aria-checked', String(c.hardware_sync !== false));
+    $('petIdleSwitch').setAttribute('aria-checked', String(c.idle_fidgets !== false));
+    $('petSoundSwitch').setAttribute('aria-checked', String(c.sound !== false));
+    $('petCtSwitch').setAttribute('aria-checked', String(Boolean(c.click_through)));
+    $('petHotkeySwitch').setAttribute('aria-checked', String(c.hotkey !== false));
+    $('petPrivacySwitch').setAttribute('aria-checked', String(c.privacy_guard !== false));
+    $('petFullscreenSwitch').setAttribute('aria-checked', String(c.fullscreen_hide !== false));
+    const treats = Number(pet.treats ?? c.treats ?? 0);
+    $('petTreatCount').textContent = `${treats} / 9`;
+    $('petTreatDesc').textContent = treats >= 9
+      ? '罐子满啦，快喂它吃一份吧'
+      : `再敲 ${Number(pet.treat_left || 300)} 下键盘攒下一份 · 每 300 键一份`;
+    $('petFeedBtn').disabled = treats <= 0;
+    $('petHotkeyDesc').textContent = pet.hotkey_ok === false
+      ? 'Ctrl+Alt+P 已被其他软件占用，可用托盘菜单切换'
+      : '任意界面按 Ctrl+Alt+P 显示 / 隐藏，托盘菜单也可切换';
+    document.querySelectorAll('#petCharSeg .seg-btn').forEach((x) => x.classList.toggle('active', x.dataset.char === ch));
+    const activeSkin = (c.skins && c.skins[ch]) || (ch === 'rongrong' ? c.cat_skin : meta.skins[0][0]);
+    renderPetSkins(ch, activeSkin);
+    const nameInput = $('petNameInput');
+    if (nameInput) {
+      nameInput.placeholder = `默认：${meta.defName}`;
+      if (document.activeElement !== nameInput) {
+        nameInput.value = (c.pet_names && c.pet_names[ch]) || '';
+      }
+    }
+    $('petPetBtn').textContent = ch === 'frog' ? '捧腹大笑' : '摸一摸';
+    document.querySelectorAll('#petModeSeg .seg-btn').forEach((x) => x.classList.toggle('active', x.dataset.dmode === (c.display_mode || 'always')));
+    document.querySelectorAll('#petCornerSeg .seg-btn').forEach((x) => x.classList.toggle('active', x.dataset.corner === (c.corner || 'right')));
+    const pct = Math.round((Number(c.scale) || 1.0) * 100);
+    $('petScaleRange').value = String(pct);
+    $('petScaleLabel').textContent = `${pct}%`;
+    const rendererTag = pet.renderer === '3d' ? '3D 渲染中' : '2D 兜底';
+    $('petDesc').textContent = pet.error ? `提示：${pet.error}` : (!pet.supported ? '仅支持 Windows' : `${rendererTag} · 支持摸头、拖拽、右键切角色`);
+  }
+
+  $('injectSwitch').addEventListener('click', async () => {
+    const next = $('injectSwitch').getAttribute('aria-checked') !== 'true';
+    $('injectSwitch').setAttribute('aria-checked', String(next));
+    await apiPost('/api/voice/config', { inject_enabled: next });
+    showToast(next ? '已开启硬件说话自动唤起输入法' : '已关闭自动唤起输入法');
+  });
+  $('loopbackBtn').addEventListener('click', async () => {
+    const res = await apiPost('/api/voice/loopback', { seconds: 5 });
+    showToast(res.ok ? '请直接对着设备说 5 秒话，稍后将自动回放' : (micErrors[res.error] || res.error || '试音正在进行中'));
+  });
+  $('voiceToggleBtn').addEventListener('click', async () => {
+    const enabled = !(lastState && lastState.voice && lastState.voice.enabled);
+    await apiPost('/api/voice/toggle', { enabled });
+    showToast(enabled ? '随身语音服务已恢复' : '随身语音服务已暂停');
+  });
+
+  // Muse controls
+  function renderMuseDiag(res) {
+    if (!res || !Array.isArray(res.steps) || res.steps.length === 0) return;
+    $('topoCloudPill').textContent = res.cloud_latency_ms ? '连接正常' : '异常';
+    $('topoCloudPill').className = 'pill ' + (res.cloud_latency_ms ? 'pill-green' : 'pill-red');
+    $('topoCloudMs').textContent = res.cloud_latency_ms ? `${res.cloud_latency_ms} ms` : 'HTTPS';
+    $('museTopoBadge').textContent = res.ok ? '连接畅通' : '检测到部分异常';
+    $('museTopoBadge').className = 'pill ' + (res.ok ? 'pill-green' : 'pill-orange');
+  }
+
+  $('museDiagBtn').addEventListener('click', async () => {
+    showToast('正在检测云端连通性…');
+    const res = await apiGet('/api/muse/diagnose');
+    renderMuseDiag(res);
+    if (res.ok) {
+      showToast(res.cloud_latency_ms ? `连接畅通 (${res.cloud_latency_ms} ms)` : '连接检测通过');
+    } else {
+      const fail = (res.steps || []).find((s) => !s.ok);
+      showToast(fail && fail.detail ? `连接异常：${fail.detail}` : '发现连接异常，请检查本机代理设置');
+    }
+  });
+
+  $('lanIpSelect').addEventListener('change', async (e) => {
+    await apiPost('/api/muse/config', { lan_ip: e.target.value });
+    showToast(`已切换本机局域网地址为 ${e.target.value}`);
+  });
+  $('upstreamPortInput').addEventListener('change', async (e) => {
+    await apiPost('/api/muse/config', { upstream_port: Number(e.target.value) || 0 });
+    showToast('上游代理端口已更新，正在复检连通性');
+  });
+  $('useMonitorSwitch').addEventListener('click', async () => {
+    const next = $('useMonitorSwitch').getAttribute('aria-checked') !== 'true';
+    $('useMonitorSwitch').setAttribute('aria-checked', String(next));
+    await apiPost('/api/muse/config', { use_monitor: next });
+    showToast(next ? '已启用伴侣本地中转' : '已切换为直连上游端口');
+  });
+  $('autoPushMuseSwitch').addEventListener('click', async () => {
+    const next = $('autoPushMuseSwitch').getAttribute('aria-checked') !== 'true';
+    $('autoPushMuseSwitch').setAttribute('aria-checked', String(next));
+    await apiPost('/api/muse/config', { auto_push: next });
+    showToast(next ? '已开启设备上线自动同步代理' : '已关闭自动同步代理');
+  });
+  async function copyMuseText(text, success, source) {
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast(success);
+    } catch (_) {
+      const range = document.createRange(); range.selectNodeContents(source);
+      const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range);
+      showToast('已选中文字，按 Ctrl+C 复制');
+    }
+  }
+  $('museCopyProxyBtn').addEventListener('click', () => {
+    const addr = ($('museReadyTarget').textContent || '').trim();
+    if (!addr || addr === '准备中…' || addr === '未就绪') {
+      showToast('代理地址尚未就绪');
+      return;
+    }
+    copyMuseText(addr, '代理地址已复制', $('museReadyTarget'));
+  });
+  $('museSyncProxyBtn').addEventListener('click', async () => {
+    const res = await apiPost('/api/muse/sync_proxy', {});
+    showToast(res.ok ? `已下发代理 ${res.proxy_host}:${res.proxy_port} 到设备` : `下发失败：${res.error === 'muse_active' ? '请先退出设备上的 Muse 页面再同步' : (res.error || '设备离线')}`);
+  });
+  $('museCopyReplyBtn').addEventListener('click', () => {
+    const txt = $('museReplyBody').textContent;
+    copyMuseText(txt, 'Muse 回复已复制', $('museReplyBody'));
+  });
+
+  // Tasks run against the current hardware snapshot. Drafts stay editable offline.
+  let taskBusy = false;
+  let confirmation = null;
+  let taskDevice = '';
+  const taskFeedback = (message) => { $('taskFeedback').textContent = message; };
+  function cancelTaskConfirmation(returnFocus = false) {
+    if (!confirmation) return;
+    const { trigger, accept, original } = confirmation;
+    confirmation = null;
+    accept.remove();
+    trigger.textContent = original;
+    if (returnFocus && trigger.isConnected) trigger.focus();
+  }
+  function confirmTask(trigger, label, action) {
+    if (taskBusy || !deviceReady()) return;
+    if (confirmation?.trigger === trigger) { cancelTaskConfirmation(true); return; }
+    cancelTaskConfirmation();
+    const accept = document.createElement('button');
+    accept.type = 'button'; accept.className = 'btn btn-secondary task-confirm';
+    accept.textContent = label;
+    confirmation = { trigger, accept, original: trigger.textContent };
+    trigger.before(accept);
+    trigger.textContent = '取消';
+    trigger.focus();
+    accept.onclick = () => { cancelTaskConfirmation(true); action(); };
+  }
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && confirmation) { e.preventDefault(); cancelTaskConfirmation(true); }
+  });
+  document.querySelectorAll('#tasksSubSeg .seg-btn').forEach((b) => {
+    b.onclick = () => {
+      cancelTaskConfirmation();
+      document.querySelectorAll('#tasksSubSeg .seg-btn').forEach((x) => x.classList.toggle('active', x === b));
+      $('panel-reminders').style.display = b.dataset.sub === 'reminders' ? 'block' : 'none';
+      $('panel-lists').style.display = b.dataset.sub === 'lists' ? 'block' : 'none';
+    };
+  });
+  function defaultReminderTime() {
+    const d = new Date(Date.now() + 3600000);
+    $('reminderDateTime').value = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  }
+  defaultReminderTime();
+
+  async function submitTask(kind, payload, success) {
+    if (taskBusy || !deviceReady()) return false;
+    const peer = taskDevice;
+    taskBusy = true;
+    taskFeedback('正在同步到设备…');
+    renderTasks(lastState.device);
+    try {
+      const res = await apiPost('/api/tasks/' + kind, payload);
+      // Backend refreshes its snapshot before responding. Do not repeat a write on a lost reply.
+      let refreshed = true;
+      try { await refreshState(); } catch (_) { refreshed = false; }
+      if (peer !== taskDevice && taskDevice) return false;
+      if (res.ok && !refreshed) { taskFeedback(success + '，正在重新读取设备'); return true; }
+      const errors = { timeout: '设备没有回执，请先核对设备上的结果', device_offline: '设备已离线，连接后再试',
+        not_paired: '请在总览中配对设备', busy: '设备正忙，请稍后再试', conflict: '设备状态已变化，请查看当前状态再试' };
+      taskFeedback(res.ok ? success : (errors[res.error] || (/[^\x00-\x7f]/.test(res.error || '') ? res.error : '设备未确认，请核对后再试')));
+      return Boolean(res.ok);
+    } catch (_) {
+      if (peer === taskDevice) taskFeedback('未收到回执，请先核对设备上的结果');
+      return false;
+    } finally {
+      taskBusy = false;
+      if (lastState?.device) renderTasks(lastState.device);
+    }
+  }
+  $('reminderForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const input = $('reminderInput'), date = $('reminderDateTime'), repeat = $('reminderRepeat');
+    const title = input.value.trim(), when = date.value, days = repeat.value;
+    const dueDate = new Date(when);
+    if (!title) { taskFeedback('请填写提醒内容'); input.focus(); return; }
+    if (!(dueDate.getTime() > Date.now())) { taskFeedback('提醒时间已过，请选一个将来的时间'); date.focus(); return; }
+    const ok = await submitTask('reminder', { action: 'create', title, due: Math.floor(dueDate.getTime() / 1000),
+      repeat_days: Number(days), utc_offset_min: -dueDate.getTimezoneOffset() }, '提醒已添加');
+    if (ok && input.value.trim() === title && date.value === when && repeat.value === days) { input.value = ''; defaultReminderTime(); }
+  };
+  $('listForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const input = $('listInput'), text = input.value.trim();
+    if (!text) { taskFeedback('请填写清单事项'); input.focus(); return; }
+    const listId = lastState?.device?.lists?.active_list?.id || 0;
+    if (await submitTask('list', { action: 'add', list_id: listId, text }, '已加入清单') && input.value.trim() === text) input.value = '';
+  };
+  function pomoAction(action, message) { return submitTask('pomodoro', { action }, message); }
+  $('pomoStartBtn').onclick = () => pomoAction('start', '专注已开始');
+  $('pomoPauseBtn').onclick = () => lastState.device.status.pomo.status === 2 ? pomoAction('resume', '计时已继续') : pomoAction('pause', '计时已暂停');
+  $('pomoResetBtn').onclick = (e) => confirmTask(e.currentTarget, '确认重置本轮', () => pomoAction('reset', '本轮计时已重置'));
+
+  function makeTaskRow(kind, it, listId) {
+    const reminder = kind === 'reminder';
+    const row = document.createElement('div'); row.className = 'task-row';
+    const label = reminder ? it.title : it.text;
+    const send = (body, msg) => submitTask(kind, body, msg);
+    if (!reminder) {
+      const check = document.createElement('button'); check.type = 'button';
+      check.className = 'check-circle' + (it.done ? ' checked' : ''); check.textContent = it.done ? '✓' : '';
+      check.setAttribute('aria-label', label); check.setAttribute('aria-pressed', String(it.done));
+      check.onclick = () => send({ action: 'set', list_id: listId, item_id: it.id, done: !it.done }, it.done ? '已恢复为待办' : '已勾选');
+      row.append(check);
+    }
+    const copy = document.createElement('div'); copy.className = 'task-copy';
+    const title = document.createElement('div'); title.className = 'task-title' + ((reminder ? it.status === 2 : it.done) ? ' done' : '');
+    title.textContent = label; copy.append(title); row.append(copy);
+    if (reminder) {
+      const meta = document.createElement('div'); meta.className = 'task-meta tabular';
+      const time = new Date(it.due * 1000).toLocaleString('zh-CN', { month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit' });
+      meta.textContent = [time, it.repeat_days ? '重复提醒' : '', ({2:'已完成',3:'已错过'})[it.status]].filter(Boolean).join(' · '); copy.append(meta);
+    }
+    const actions = document.createElement('div'); actions.className = 'task-actions'; row.append(actions);
+    function button(text) { const b = document.createElement('button'); b.type = 'button'; b.className = 'btn btn-secondary'; b.textContent = text; actions.append(b); return b; }
+    if (reminder && (it.status === 1 || it.status === 3)) {
+      const done = button(it.repeat_days ? '完成本次' : '标记完成');
+      done.onclick = () => send({ action:'done', id:it.id, due:it.due }, it.repeat_days ? '本次已完成，下一次仍会提醒' : '提醒已完成');
+    }
+    const del = button('删除');
+    del.onclick = () => confirmTask(del, reminder && it.repeat_days ? '删除整个重复提醒' : '确认删除', () =>
+      send(reminder ? { action:'erase', id:it.id, due:it.due } : { action:'remove', list_id:listId, item_id:it.id }, '已删除'));
+    return row;
+  }
+  function renderTaskRows(box, items, kind, listId, empty) {
+    if (!items.length) {
+      if (box.dataset.empty !== empty) { box.replaceChildren(); const el = document.createElement('div'); el.className = 'task-row row-desc'; el.textContent = empty; box.append(el); box.dataset.empty = empty; }
+      return;
+    }
+    if (box.dataset.empty) { box.replaceChildren(); delete box.dataset.empty; }
+    const old = new Map([...box.children].map(el => [el.dataset.id, el]));
+    items.forEach((item, index) => {
+      const id = String(item.id), sig = JSON.stringify([taskDevice, listId, item]);
+      let row = old.get(id); old.delete(id);
+      if (!row || row.dataset.sig !== sig) {
+        const previous = row;
+        const focus = previous?.contains(document.activeElement);
+        row = makeTaskRow(kind, item, listId); row.dataset.id = id; row.dataset.sig = sig;
+        if (previous) { previous.replaceWith(row); if (focus && activeTab === 'tasks') row.querySelector('button').focus(); }
+      }
+      if (box.children[index] !== row) box.insertBefore(row, box.children[index] || null);
+    });
+    old.forEach(el => el.remove());
+  }
+  function renderTasks(dev) {
+    const online = deviceReady();
+    const peer = online ? dev.auth?.did || dev.ip || 'device' : '';
+    if (peer !== taskDevice) { cancelTaskConfirmation(); taskDevice = peer; taskFeedback(''); }
+    const readyRem = online && dev.reminders?.ok, readyList = online && dev.lists?.ok;
+    const active = dev.lists?.active_list;
+    const rem = readyRem ? dev.reminders.items || [] : [], items = readyList ? active?.items || [] : [];
+    const wait = deviceNeedsPairing(dev) ? '请先在总览中配对设备' : online ? '正在读取设备…' : '设备连接后会自动同步';
+    renderTaskRows($('remindersList'), rem, 'reminder', 0, readyRem ? '还没有提醒' : wait);
+    renderTaskRows($('checklistBox'), items, 'list', active?.id || 0, readyList ? '还没有清单事项' : wait);
+    if (confirmation && !confirmation.trigger.isConnected) cancelTaskConfirmation();
+    const count = rem.filter(r => r.status === 1).length + items.filter(i => !i.done).length;
+    $('navTaskBadge').textContent = count || '';
+    $('reminderForm').querySelector('button').disabled = !readyRem || taskBusy;
+    $('listForm').querySelector('button').disabled = !readyList || taskBusy;
+    const pomo = online && dev.status?.pomo, state = pomo?.status;
+    $('pomoBanner').hidden = !pomo;
+    if (pomo) {
+      const phase = ['专注','短休息','长休息'][pomo.phase] || '专注';
+      $('pomoPhaseText').textContent = [phase + '待开始', phase + '中', phase + '已暂停', phase + '已结束'][state] || '';
+      const sec = Math.max(0, Number(pomo.remaining) || 0);
+      $('pomoClock').textContent = `${String(Math.floor(sec / 60)).padStart(2,'0')}:${String(sec % 60).padStart(2,'0')}`;
+      $('pomoStartBtn').hidden = state !== 0 && state !== 3; $('pomoStartBtn').textContent = '开始专注';
+      $('pomoPauseBtn').hidden = state !== 1 && state !== 2; $('pomoPauseBtn').textContent = state === 2 ? '继续' : '暂停';
+      $('pomoResetBtn').hidden = state !== 2;
+    }
+    if (confirmation?.trigger === $('pomoResetBtn') && (!pomo || state !== 2)) cancelTaskConfirmation();
+    for (const b of document.querySelectorAll('.task-row button, #pomoBanner button')) b.setAttribute('aria-disabled', String(taskBusy));
+  }
+
+  // Card Studio & Canvas Renderer (faithful 1:1 mirror of firmware app_home.cc)
+  const srcCanvas = document.createElement('canvas');
+  srcCanvas.width = 96;
+  srcCanvas.height = 138;
+  const srcCtx = srcCanvas.getContext('2d');
+
+  const HOME_DIGIT_GLYPHS = {
+    '0': [0x1F, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1F],
+    '1': [0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E],
+    '2': [0x1F, 0x01, 0x01, 0x1F, 0x10, 0x10, 0x1F],
+    '3': [0x1F, 0x01, 0x01, 0x0F, 0x01, 0x01, 0x1F],
+    '4': [0x11, 0x11, 0x11, 0x1F, 0x01, 0x01, 0x01],
+    '5': [0x1F, 0x10, 0x10, 0x1F, 0x01, 0x01, 0x1F],
+    '6': [0x1F, 0x10, 0x10, 0x1F, 0x11, 0x11, 0x1F],
+    '7': [0x1F, 0x01, 0x02, 0x04, 0x04, 0x04, 0x04],
+    '8': [0x1F, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x1F],
+    '9': [0x1F, 0x11, 0x11, 0x1F, 0x01, 0x01, 0x1F],
+    '-': [0x00, 0x00, 0x00, 0x0E, 0x00, 0x00, 0x00],
+  };
+
+  const bandTintCanvas = document.createElement('canvas');
+  bandTintCanvas.width = 240;
+  bandTintCanvas.height = 80;
+  const bandTintCtx = bandTintCanvas.getContext('2d');
+  const bandArtImg = new Image();
+  let bandArtReady = false;
+  bandArtImg.onload = () => {
+    bandArtReady = true;
+    drawHomeCardCanvas($('cardCanvas'));
+  };
+  bandArtImg.src = '/assets/home_band.png';
+
+  function hexToRgb(hex) {
+    const n = parseInt(hex.slice(1), 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+
+  function clampPortraitPan() {
+    if (!localImageObj) {
+      localPanX = 0;
+      localPanY = 0;
+      return;
+    }
+    const sc = Math.max(96 / localImageObj.width, 138 / localImageObj.height) * (localZoom / 100);
+    const dw = localImageObj.width * sc;
+    const dh = localImageObj.height * sc;
+    const maxX = Math.max(0, ((dw - 96) / 2 / 96) * 100);
+    const maxY = Math.max(0, ((dh - 138) / 2 / 138) * 100);
+    localPanX = Math.max(-maxX, Math.min(maxX, localPanX));
+    localPanY = Math.max(-maxY, Math.min(maxY, localPanY));
+  }
+
+  function paintSourcePortrait() {
+    const w = 96, h = 138;
+    srcCtx.clearRect(0, 0, w, h);
+    clampPortraitPan();
+    if (localImageObj) {
+      const sc = Math.max(w / localImageObj.width, h / localImageObj.height) * (localZoom / 100);
+      const dw = localImageObj.width * sc, dh = localImageObj.height * sc;
+      const dx = (w - dw) / 2 + (localPanX / 100) * w;
+      const dy = (h - dh) / 2 + (localPanY / 100) * h;
+      srcCtx.fillStyle = '#101418';
+      srcCtx.fillRect(0, 0, w, h);
+      srcCtx.drawImage(localImageObj, dx, dy, dw, dh);
+      return;
+    }
+    const grad = srcCtx.createLinearGradient(0, 0, w, h);
+    grad.addColorStop(0, '#1D222B');
+    grad.addColorStop(1, '#101318');
+    srcCtx.fillStyle = grad;
+    srcCtx.fillRect(0, 0, w, h);
+    srcCtx.strokeStyle = 'rgba(255,255,255,0.16)';
+    srcCtx.lineWidth = 1;
+    srcCtx.strokeRect(10.5, 10.5, w - 21, h - 21);
+    srcCtx.fillStyle = 'rgba(255,255,255,0.22)';
+    srcCtx.beginPath(); srcCtx.arc(48, 52, 14, 0, Math.PI * 2); srcCtx.fill();
+    srcCtx.beginPath(); srcCtx.arc(48, 104, 26, Math.PI, 0); srcCtx.fill();
+  }
+
+  function drawCropStage() {
+    const c = $('cropCanvas');
+    const stage = $('cropStage');
+    const empty = $('cropEmpty');
+    if (!c || !stage || !empty) return;
+    const ctx = c.getContext('2d');
+    const w = c.width, h = c.height;
+    ctx.clearRect(0, 0, w, h);
+    clampPortraitPan();
+    const hasImg = Boolean(localImageObj);
+    stage.classList.toggle('empty', !hasImg);
+    empty.classList.toggle('hidden', hasImg);
+    $('zoomSlider').value = String(Math.round(localZoom));
+    $('zoomVal').textContent = `${Math.round(localZoom)}%`;
+    if (!hasImg) return;
+    const sc = Math.max(w / localImageObj.width, h / localImageObj.height) * (localZoom / 100);
+    const dw = localImageObj.width * sc, dh = localImageObj.height * sc;
+    const dx = (w - dw) / 2 + (localPanX / 100) * w;
+    const dy = (h - dh) / 2 + (localPanY / 100) * h;
+    ctx.fillStyle = '#101418';
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(localImageObj, dx, dy, dw, dh);
+  }
+
+  function renderPortraitAll() {
+    drawCropStage();
+    drawHomeCardCanvas($('cardCanvas'));
+  }
+
+  function drawHomeCardCanvas(canvas) {
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const th = THEMES[localTheme] || THEMES[0];
+    const studio = localTheme === 4;
+    const multi = localTheme === 2 || localTheme === 3 || localTheme === 4;
+    const fSans = '"PingFang SC", "Microsoft YaHei UI", sans-serif';
+
+    // 1. Background
+    ctx.fillStyle = th.bg;
+    ctx.fillRect(0, 0, 240, 320);
+
+    // 2. Top status bar (y0..25)
+    ctx.fillStyle = th.border;
+    ctx.fillRect(0, 25, 240, 1);
+    ctx.fillStyle = th.text;
+    ctx.fillRect(18, 14, 3, 4);
+    ctx.fillRect(23, 11, 3, 7);
+    ctx.fillRect(28, 8, 3, 10);
+    ctx.fillStyle = th.dim;
+    ctx.font = 'bold 12px sans-serif';
+    ctx.fillText('PASSPORT', 42, 17);
+
+    const bat = (lastState && lastState.device && lastState.device.status && typeof lastState.device.status.battery === 'number')
+      ? lastState.device.status.battery : 97;
+    ctx.fillStyle = th.text;
+    ctx.font = '11px monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText(`${bat}%`, 196, 16);
+    ctx.textAlign = 'left';
+    ctx.strokeStyle = th.text;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(200.5, 7.5, 21, 9);
+    ctx.fillRect(222, 10, 2, 4);
+    const fillW = Math.max(1, Math.round((17 * Math.max(0, Math.min(100, bat))) / 100));
+    ctx.fillRect(202, 9, fillW, 6);
+
+    // 3. Right column cards + perforated seam
+    if (studio) {
+      ctx.fillStyle = th.surface;
+      ctx.strokeStyle = th.border;
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.roundRect(116.5, 32.5, 117, 92, 8); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.roundRect(116.5, 128.5, 117, 107, 8); ctx.fill(); ctx.stroke();
+    } else {
+      ctx.fillStyle = th.surface;
+      ctx.fillRect(116, 32, 118, 93);
+      ctx.fillRect(116, 128, 118, 108);
+    }
+    ctx.fillStyle = th.border;
+    for (let y = 34; y < 234; y += 8) ctx.fillRect(110, y, 1, 3);
+
+    // 4. Portrait zone 96x138 at (12, 30)
+    if (localImageObj) {
+      paintSourcePortrait();
+      const out = ctx.createImageData(96, 138);
+      const px = srcCtx.getImageData(0, 0, 96, 138).data;
+      const pal = th.tones.map(hexToRgb);
+      for (let r = 0; r < 138; r++) {
+        for (let c = 0; c < 96; c++) {
+          const idx = (r * 96 + c) * 4;
+          if (localRenderMode === 'color') {
+            out.data[idx] = px[idx] & 0xF8; out.data[idx + 1] = px[idx + 1] & 0xFC; out.data[idx + 2] = px[idx + 2] & 0xF8; out.data[idx + 3] = 255;
+          } else {
+            const lum = (0.299 * px[idx] + 0.587 * px[idx + 1] + 0.114 * px[idx + 2]) / 255;
+            let t = 0;
+            if (localRenderMode === 'flat') t = lum < 0.25 ? 0 : lum < 0.52 ? 1 : lum < 0.78 ? 2 : 3;
+            else if (localRenderMode === 'dither') {
+              const sc = lum * 3, b = Math.floor(sc);
+              t = Math.min(3, b + (sc - b > (BAYER4[r & 3][c & 3] + 0.5) / 16 ? 1 : 0));
+            } else {
+              const sc = (Math.round(lum * 5) / 5) * 3, b = Math.floor(sc);
+              t = Math.min(3, b + (sc - b > (BAYER4[r & 3][c & 3] + 0.5) / 16 ? 1 : 0));
+            }
+            const col = pal[t]; out.data[idx] = col[0]; out.data[idx + 1] = col[1]; out.data[idx + 2] = col[2]; out.data[idx + 3] = 255;
+          }
+        }
+      }
+      ctx.putImageData(out, 12, 30);
+    } else {
+      ctx.fillStyle = th.border;
+      ctx.fillRect(14, 32, 14, 2); ctx.fillRect(14, 32, 2, 12);
+      ctx.fillRect(88, 158, 14, 2); ctx.fillRect(100, 148, 2, 12);
+      ctx.fillStyle = th.dim;
+      ctx.font = `13px ${fSans}`;
+      ctx.textAlign = 'center';
+      ctx.fillText('头像未设置', 60, 104);
+      ctx.textAlign = 'left';
+    }
+
+    // 5. Left column accent bar, name, signature, 18-bar barcode
+    if (studio) {
+      ctx.fillStyle = th.accent; ctx.beginPath(); ctx.roundRect(14, 172, 22, 3, 1); ctx.fill();
+      ctx.fillStyle = th.secondary; ctx.beginPath(); ctx.roundRect(40, 172, 12, 3, 1); ctx.fill();
+      ctx.fillStyle = th.tertiary; ctx.beginPath(); ctx.roundRect(56, 172, 8, 3, 1); ctx.fill();
+      ctx.fillStyle = th.border; ctx.fillRect(68, 173, 34, 1);
+    } else {
+      ctx.fillStyle = th.text; ctx.fillRect(14, 172, 24, 2);
+      ctx.fillStyle = th.border; ctx.fillRect(42, 172, 60, 1);
+    }
+    ctx.save();
+    ctx.beginPath(); ctx.rect(14, 178, 92, 46); ctx.clip();
+    ctx.fillStyle = th.text;
+    ctx.font = `bold 15px ${fSans}`;
+    ctx.fillText($('profileNameInput').value || '未设置姓名', 14, 196);
+    ctx.fillStyle = th.dim;
+    ctx.font = `13px ${fSans}`;
+    ctx.fillText($('profileSigInput').value || '未设置签名', 14, 217);
+    ctx.restore();
+
+    ctx.fillStyle = th.border;
+    for (let i = 0; i < 18; i++) {
+      ctx.fillRect(14 + i * 5, 226, i % 3 ? 1 : 2, i % 4 ? 5 : 8);
+    }
+
+    // 6. Right top card: 5x7 dot-matrix clock, date, map pin + city
+    const d = new Date();
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    const clockInset = hh[0] === '1' ? 5 : 0;
+    const offsets = [0, 27, 55, 62, 89];
+    const chars = [hh[0], hh[1], ':', mm[0], mm[1]];
+    ctx.fillStyle = th.clock;
+    for (let s = 0; s < 5; s++) {
+      const ox = 118 + offsets[s] - clockInset;
+      if (s === 2) {
+        ctx.fillRect(ox, 47, 4, 4);
+        ctx.fillRect(ox, 61, 4, 4);
+        continue;
+      }
+      const glyph = HOME_DIGIT_GLYPHS[chars[s]] || HOME_DIGIT_GLYPHS['-'];
+      for (let r = 0; r < 7; r++) {
+        for (let c = 0; c < 5; c++) {
+          if (glyph[r] & (0x10 >> c)) ctx.fillRect(ox + c * 5, 40 + r * 5, 4, 4);
+        }
+      }
+    }
+
+    ctx.fillStyle = th.text;
+    ctx.font = `13px ${fSans}`;
+    const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+    ctx.fillText(`${d.getMonth() + 1}月${d.getDate()}日 ${weekdays[d.getDay()]}`, 118, 94);
+
+    // 9x12 outlined pixel map pin at x=118, y=105
+    const pin = studio ? th.secondary : th.text;
+    ctx.fillStyle = pin;
+    ctx.fillRect(120, 105, 5, 1);
+    ctx.fillRect(119, 106, 1, 1); ctx.fillRect(125, 106, 1, 1);
+    ctx.fillRect(118, 107, 1, 4); ctx.fillRect(126, 107, 1, 4);
+    ctx.fillStyle = th.dim; ctx.fillRect(121, 108, 3, 2);
+    ctx.fillStyle = pin;
+    ctx.fillRect(119, 111, 1, 1); ctx.fillRect(125, 111, 1, 1);
+    ctx.fillRect(120, 112, 1, 1); ctx.fillRect(124, 112, 1, 1);
+    ctx.fillRect(121, 113, 1, 1); ctx.fillRect(123, 113, 1, 1);
+    ctx.fillRect(122, 114, 1, 3);
+
+    ctx.save();
+    ctx.beginPath(); ctx.rect(131, 100, 96, 22); ctx.clip();
+    ctx.fillStyle = th.dim;
+    ctx.font = `13px ${fSans}`;
+    ctx.fillText($('profileCityInput').value || '未设城市', 131, 115);
+    ctx.restore();
+
+    // 7. Right weather card (x116..234, y128..236)
+    const sunCol = multi ? '#F59E0B' : th.text;
+    ctx.fillStyle = sunCol;
+    ctx.fillRect(130, 138, 4, 1); ctx.fillRect(129, 139, 1, 2);
+    ctx.fillRect(134, 139, 1, 3); ctx.fillRect(132, 135, 1, 2);
+    ctx.fillRect(136, 137, 2, 1); ctx.fillRect(136, 141, 2, 1);
+    ctx.fillStyle = th.text;
+    ctx.fillRect(125, 143, 5, 1);
+    ctx.fillRect(123, 144, 2, 2); ctx.fillRect(130, 144, 2, 2);
+    ctx.fillRect(120, 146, 4, 1); ctx.fillRect(132, 146, 2, 1);
+    ctx.fillRect(118, 147, 2, 1); ctx.fillRect(134, 147, 2, 1);
+    ctx.fillRect(117, 148, 1, 4); ctx.fillRect(136, 148, 1, 4);
+    ctx.fillRect(118, 152, 2, 1); ctx.fillRect(134, 152, 2, 1);
+    ctx.fillRect(120, 153, 14, 1);
+    ctx.fillStyle = th.dim; ctx.fillRect(121, 151, 12, 1);
+
+    ctx.fillStyle = th.temp;
+    ctx.font = 'bold 19px monospace';
+    ctx.fillText('24°', 142, 152);
+    ctx.fillStyle = th.weatherAccent;
+    ctx.font = `13px ${fSans}`;
+    ctx.fillText('多云', 186, 151);
+
+    ctx.fillStyle = th.border;
+    ctx.fillRect(120, 162, 110, 1);
+
+    ctx.fillStyle = th.dim;
+    ctx.font = `13px ${fSans}`;
+    ctx.fillText('湿度 62%', 118, 183);
+    ctx.fillText('东风 2级', 118, 205);
+    ctx.fillText('PM2.5 良', 118, 227);
+
+    // 8. Bottom artwork (y240..292) & footer strip (y292..320)
+    if (bandArtReady) {
+      bandTintCtx.clearRect(0, 0, 240, 80);
+      bandTintCtx.globalCompositeOperation = 'source-over';
+      bandTintCtx.drawImage(bandArtImg, 0, 0);
+      bandTintCtx.globalCompositeOperation = 'source-in';
+      bandTintCtx.fillStyle = th.band;
+      bandTintCtx.fillRect(0, 0, 240, 80);
+      bandTintCtx.globalCompositeOperation = 'source-over';
+      ctx.drawImage(bandTintCanvas, 0, 240);
+    }
+
+    ctx.fillStyle = th.border;
+    ctx.fillRect(0, 292, 240, 1);
+    ctx.fillStyle = th.bg;
+    ctx.fillRect(0, 293, 240, 27);
+    ctx.fillStyle = th.dim;
+    ctx.font = `12px ${fSans}`;
+    ctx.textAlign = 'center';
+    ctx.fillText('上名片 · 下详情 · 确定应用', 120, 311);
+    ctx.textAlign = 'left';
+  }
+
+  function loadPortraitFile(file) {
+    if (!file || !String(file.type || '').startsWith('image/')) {
+      showToast('请选择图片文件');
+      return;
+    }
+    userPickedPortrait = true;
+    localZoom = 100;
+    localPanX = 0;
+    localPanY = 0;
+    const reader = new FileReader();
+    reader.onload = () => {
+      localImageB64 = String(reader.result || '');
+      const img = new Image();
+      img.onload = () => { localImageObj = img; renderPortraitAll(); };
+      img.src = localImageB64;
+    };
+    reader.readAsDataURL(file);
+  }
+
+  $('avatarUpload').addEventListener('change', (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (file) loadPortraitFile(file);
+    e.target.value = '';
+  });
+  $('cropEmpty').addEventListener('click', () => $('avatarUpload').click());
+  $('cropResetBtn').addEventListener('click', () => {
+    localZoom = 100;
+    localPanX = 0;
+    localPanY = 0;
+    renderPortraitAll();
+  });
+  $('zoomSlider').addEventListener('input', (e) => {
+    localZoom = Number(e.target.value);
+    renderPortraitAll();
+  });
+
+  // Direct drag & mouse-wheel crop interaction on cropStage and cardCanvas portrait frame
+  (function initPortraitCropper() {
+    const stage = $('cropStage');
+    const cardCanvas = $('cardCanvas');
+    let dragTarget = null;
+    let lastX = 0;
+    let lastY = 0;
+
+    stage.addEventListener('pointerdown', (e) => {
+      if (!localImageObj || e.button !== 0) return;
+      dragTarget = 'stage';
+      lastX = e.clientX;
+      lastY = e.clientY;
+      stage.classList.add('dragging');
+      stage.setPointerCapture(e.pointerId);
+      e.preventDefault();
+    });
+    stage.addEventListener('pointermove', (e) => {
+      if (dragTarget !== 'stage' || !localImageObj) return;
+      const dx = e.clientX - lastX;
+      const dy = e.clientY - lastY;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      localPanX += (dx / 144) * 100;
+      localPanY += (dy / 207) * 100;
+      renderPortraitAll();
+    });
+    const endStageDrag = () => {
+      if (dragTarget === 'stage') {
+        dragTarget = null;
+        stage.classList.remove('dragging');
+      }
+    };
+    stage.addEventListener('pointerup', endStageDrag);
+    stage.addEventListener('pointercancel', endStageDrag);
+    stage.addEventListener('dblclick', () => {
+      if (!localImageObj) { $('avatarUpload').click(); return; }
+      localZoom = 100; localPanX = 0; localPanY = 0;
+      renderPortraitAll();
+    });
+    stage.addEventListener('wheel', (e) => {
+      if (!localImageObj) return;
+      e.preventDefault();
+      localZoom = Math.max(100, Math.min(260, localZoom + (e.deltaY < 0 ? 8 : -8)));
+      renderPortraitAll();
+    }, { passive: false });
+    stage.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      stage.classList.add('dragover');
+    });
+    stage.addEventListener('dragleave', () => stage.classList.remove('dragover'));
+    stage.addEventListener('drop', (e) => {
+      e.preventDefault();
+      stage.classList.remove('dragover');
+      const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (file) loadPortraitFile(file);
+    });
+
+    function cardPortraitCoords(e) {
+      const rect = cardCanvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return { inside: false, sx: 1, sy: 1 };
+      const sx = cardCanvas.width / rect.width;
+      const sy = cardCanvas.height / rect.height;
+      const x = (e.clientX - rect.left) * sx;
+      const y = (e.clientY - rect.top) * sy;
+      return { inside: x >= 12 && x <= 108 && y >= 30 && y <= 168, sx, sy };
+    }
+    cardCanvas.addEventListener('pointerdown', (e) => {
+      if (!localImageObj || e.button !== 0) return;
+      if (!cardPortraitCoords(e).inside) return;
+      dragTarget = 'card';
+      lastX = e.clientX;
+      lastY = e.clientY;
+      cardCanvas.style.cursor = 'grabbing';
+      cardCanvas.setPointerCapture(e.pointerId);
+      e.preventDefault();
+    });
+    cardCanvas.addEventListener('pointermove', (e) => {
+      const info = cardPortraitCoords(e);
+      if (dragTarget !== 'card') {
+        cardCanvas.style.cursor = (localImageObj && info.inside) ? 'grab' : 'default';
+        return;
+      }
+      if (!localImageObj) return;
+      const dx = (e.clientX - lastX) * info.sx;
+      const dy = (e.clientY - lastY) * info.sy;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      localPanX += (dx / 96) * 100;
+      localPanY += (dy / 138) * 100;
+      renderPortraitAll();
+    });
+    const endCardDrag = () => {
+      if (dragTarget === 'card') {
+        dragTarget = null;
+        cardCanvas.style.cursor = 'grab';
+      }
+    };
+    cardCanvas.addEventListener('pointerup', endCardDrag);
+    cardCanvas.addEventListener('pointercancel', endCardDrag);
+    cardCanvas.addEventListener('wheel', (e) => {
+      if (!localImageObj || !cardPortraitCoords(e).inside) return;
+      e.preventDefault();
+      localZoom = Math.max(100, Math.min(260, localZoom + (e.deltaY < 0 ? 8 : -8)));
+      renderPortraitAll();
+    }, { passive: false });
+  })();
+
+  document.querySelectorAll('#renderModeSeg .seg-btn').forEach((b) => {
+    b.addEventListener('click', () => {
+      document.querySelectorAll('#renderModeSeg .seg-btn').forEach((x) => x.classList.remove('active'));
+      b.classList.add('active');
+      localRenderMode = b.dataset.rmode;
+      $('cardStyleReadout').textContent = b.textContent;
+      drawHomeCardCanvas($('cardCanvas'));
+    });
+  });
+
+  function updateByteReadouts() {
+    const enc = new TextEncoder();
+    const nb = enc.encode($('profileNameInput').value).length;
+    const sb = enc.encode($('profileSigInput').value).length;
+    const cb = enc.encode($('profileCityInput').value).length;
+    $('nameBytes').textContent = `${nb} / 31 B`;
+    $('sigBytes').textContent = `${sb} / 95 B`;
+    $('cityBytes').textContent = `${cb} / 47 B`;
+  }
+  Object.entries(profileFields).forEach(([field, id]) => {
+    $(id).addEventListener('input', () => {
+      if (!profileDirty) {
+        profilePeer = lastState?.device?.auth?.did || lastState?.device?.ip || '';
+        profileBase = { ...lastState?.device?.profile };
+      }
+      profileEdited.add(field);
+      profileDirty = true; ++profileEdit; profileControls();
+      updateByteReadouts();
+      drawHomeCardCanvas($('cardCanvas'));
+    });
+  });
+
+  $('pushProfileBtn').addEventListener('click', async () => {
+    if ($('pushProfileBtn').disabled) return;
+    const edit = profileEdit;
+    const remote = lastState.device.profile;
+    const values = {}, conflicts = [];
+    for (const field of profileEdited) {
+      values[field] = $(profileFields[field]).value;
+      if ((profileBase[field] || '') !== (remote[field] || '') && remote[field] !== values[field]) conflicts.push(profileLabels[field]);
+    }
+    if (conflicts.length && !confirm(`设备上的${conflicts.join('、')}已被修改。用你输入的文字覆盖这些字段？`)) return;
+    profileSaving = true; profileControls();
+    try {
+      const res = await apiPost('/api/card/profile', values);
+      if (res.ok) {
+        Object.assign(profileBase, values);
+        if (edit === profileEdit) { profileDirty = false; profileEdited.clear(); }
+        else for (const [key, value] of Object.entries(values)) {
+          if ($(profileFields[key]).value === value) profileEdited.delete(key);
+        }
+        showToast(edit === profileEdit ? '名片文字已保存' : '已保存上一版，当前修改仍在');
+      } else { showToast('保存未确认，修改已保留'); }
+    } catch (_) { showToast('未收到设备回应，修改已保留'); }
+    finally { profileSaving = false; profileControls(); }
+  });
+  $('pushAvatarBtn').addEventListener('click', async () => {
+    if (!localImageObj) {
+      showToast('请先上传一张照片');
+      return;
+    }
+    let imagePayload = localImageB64;
+    if (!imagePayload) {
+      const c = document.createElement('canvas');
+      c.width = localImageObj.naturalWidth || localImageObj.width;
+      c.height = localImageObj.naturalHeight || localImageObj.height;
+      c.getContext('2d').drawImage(localImageObj, 0, 0);
+      imagePayload = c.toDataURL('image/png');
+    }
+    clampPortraitPan();
+    showToast('正在上传头像到设备…');
+    const res = await apiPost('/api/card/avatar', {
+      image_b64: imagePayload,
+      mode: localRenderMode,
+      zoom: localZoom,
+      pan_x: localPanX,
+      pan_y: localPanY
+    });
+    showToast(res.ok ? '头像已更新到设备' : `推送失败：${res.error || '设备离线'}`);
+  });
+  drawCropStage();
+
+  // Live UI Hydration
+  function renderState(data) {
+    lastState = data;
+    const dev = data.device || {};
+    const st = dev.status || {};
+    const reachable = Boolean(dev.online);
+    const needPair = deviceNeedsPairing(dev);
+    // Reachable but unpaired devices only answer discovery: treat them as offline for data.
+    const online = reachable && !needPair;
+    const peer = dev.auth?.did || dev.ip || '';
+    if (reachable) volumePeer = peer;
+    $('muteQuickBtn').disabled = $('volumeSlider').disabled = volumeBusy || !online || typeof st.volume !== 'number';
+    $('brightnessSlider').disabled = !online || typeof st.brightness !== 'number';
+    $('keySoundSwitch').disabled = !online || typeof st.key_sound !== 'boolean';
+    if (online && typeof st.key_sound === 'boolean') {
+      localKeySound = st.key_sound;
+      $('keySoundSwitch').setAttribute('aria-checked', String(localKeySound));
+    }
+    if (online && Number.isInteger(st.timeout)) localTimeout = st.timeout;
+    for (const button of $('timeoutSeg').querySelectorAll('button')) {
+      button.disabled = !online || !Number.isInteger(st.timeout);
+      button.classList.toggle('active', online && Number(button.dataset.val) === localTimeout);
+    }
+    const appNames = data.app_names || {};
+    renderAppSwitches();
+    renderDeviceVoiceMode();
+    renderXiaozhi();
+    refreshMirrorAfterSwitch(st);
+
+    $('offlineBanner').classList.toggle('show', !reachable);
+    renderPairing(dev.auth || {}, reachable);
+    renderAlerts(data.telemetry || {});
+    renderPet(data.pet);
+    $('topDot').className = 'dot ' + (online ? 'dot-green' : 'dot-orange');
+    $('sidebarDot').className = 'dot ' + (online ? 'dot-green' : 'dot-orange');
+    $('sidebarFwText').textContent = online ? (st.fw || '在线') : '未连接';
+    $('topCapsuleText').textContent = online
+      ? `AI Passport · ${st.battery ?? '—'}% · ${appNames[st.app] || '首页'} · ${dev.ip}`
+      : (needPair ? `AI Passport 已发现 · 等待配对 · ${dev.ip}` : 'AI Passport 尚未上线 · 自动搜索中');
+
+    if (online) {
+      const tel = data.telemetry || {};
+      const bat = typeof st.battery === 'number' ? st.battery : -1;
+      const thr = ((tel.config || {}).thresholds || [20, 10]);
+      const batWarn = Math.max(...thr), batCrit = Math.min(...thr);
+      let batPill = ['—', 'pill-neutral'];
+      if (bat >= 0) {
+        if (tel.charging) batPill = ['充电中', 'pill-blue'];
+        else if (bat <= batCrit) batPill = ['严重不足', 'pill-red'];
+        else if (bat <= batWarn) batPill = ['偏低', 'pill-orange'];
+        else batPill = ['正常', 'pill-green'];
+      }
+      $('mBatVal').textContent = bat >= 0 ? `${bat}%` : '—';
+      $('mBatPill').textContent = batPill[0];
+      $('mBatPill').className = 'pill ' + batPill[1];
+      $('mBatHint').textContent = bat < 0 ? '电量计暂无读数'
+        : tel.charging ? '电量上升中，疑似正在充电'
+        : (tel.eta_hours ? `约可用 ${tel.eta_hours} 小时 · 每小时 −${tel.drain_pct_per_h}%` : '放电 30 分钟后估算续航');
+      $('mSsidVal').textContent = st.ssid || 'Wi-Fi';
+      const rssi = typeof st.rssi === 'number' && st.rssi < 0 ? st.rssi : null;
+      const q = rssi === null ? ['—', 'pill-neutral'] : rssi >= -60 ? ['极佳', 'pill-green'] : rssi >= -67 ? ['良好', 'pill-green'] : rssi >= -75 ? ['一般', 'pill-orange'] : ['较弱', 'pill-red'];
+      $('mRssiVal').textContent = rssi === null ? '—' : `${q[0]} ${rssi} dBm`;
+      $('mRssiVal').className = 'pill ' + (rssi === null ? 'pill-neutral' : q[1]);
+      $('mIpVal').textContent = tel.rssi_avg_10m != null ? `IP ${dev.ip} · 均值 ${Math.round(tel.rssi_avg_10m)} dBm` : `IP ${dev.ip}`;
+      const fh = Math.round(Number(st.free_heap || 0) / 1024);
+      const lh = Math.round(Number(st.largest_heap || 0) / 1024);
+      $('mHeapVal').textContent = `${fh} KB`;
+      $('mLargestVal').textContent = `最大块 ${lh} KB`;
+      $('mHeapPill').textContent = st.heap_ok ? '健康' : '偏紧';
+      $('mHeapPill').className = 'pill ' + (st.heap_ok ? 'pill-blue' : 'pill-red');
+
+      if (typeof st.theme === 'number' && st.theme !== localTheme) {
+        localTheme = st.theme; renderSwatches(); drawHomeCardCanvas($('cardCanvas'));
+      }
+      if (!volumeBusy && typeof st.volume === 'number' && document.activeElement !== $('volumeSlider')) displayVolume(st.volume);
+      if (typeof st.brightness === 'number' && document.activeElement !== $('brightnessSlider')) {
+        localBright = st.brightness; $('brightnessSlider').value = localBright; $('brightnessVal').textContent = localBright + '%';
+      }
+      if (!wasDeviceOnline && activeTab === 'overview') refreshMirrorNow(true);
+    } else {
+      $('realScreenImg').style.display = 'none';
+      $('mirrorOverlay').style.display = 'flex';
+      ['mBatVal', 'mBatPill', 'mRssiVal', 'mHeapVal', 'mHeapPill'].forEach((id) => { $(id).textContent = '—'; });
+      ['mBatPill', 'mRssiVal', 'mHeapPill'].forEach((id) => { $(id).className = 'pill pill-neutral'; });
+      $('mBatHint').textContent = needPair ? '配对后显示' : '实时电池状态';
+      $('mSsidVal').textContent = '—';
+      $('mIpVal').textContent = needPair ? `IP ${dev.ip} · 配对后显示信号` : '等待设备上线';
+      $('mLargestVal').textContent = '—';
+    }
+    wasDeviceOnline = online;
+
+    // Voice hydration
+    const v = data.voice || {};
+    const am = data.auto_mic || {};
+    const mm = data.mic_monitor || {};
+    const vex = data.voice_extra || {};
+    const frontLinked = online && st.app === 2 && v.linked;
+    const voiceReady = online && v.enabled && v.paired_voice && !v.bind_error && (st.app === 2 ? frontLinked : st.bg_mic_ready);
+    const voiceHint = !v.enabled ? '语音已停用' : needPair ? '请先配对设备' : !v.paired_voice ? '正在连接语音服务' :
+      (st.app === 2 ? '正在连接随身语音' : '设备正在使用音频');
+    const bgActive = online && v.paired_voice && Boolean(st.bg_mic || am.active);
+
+    $('autoVirtualMicSwitch').setAttribute('aria-checked', String(vex.auto_virtual_mic !== false));
+    $('ignoreSysSettingsSwitch').setAttribute('aria-checked', String(vex.ignore_system_settings !== false));
+    const otherMic = !am.manual_active && (bgActive || v.recording);
+    $('bgMicTestBtn').textContent = am.manual_active ? '结束手动收音' : otherMic ? '正在收音' : '开启设备麦克风';
+    $('bgMicTestBtn').disabled = micButtonBusy || (!am.manual_active && (!voiceReady || otherMic));
+    $('loopbackBtn').disabled = !voiceReady || Boolean(v.loopback_active);
+
+    let autoDesc = '电脑软件调用麦克风时自动唤醒硬件收音';
+    if (mm.capture_device_found === false && mm.supported) {
+      autoDesc = '未检测到虚拟声卡录音端（请检查 VB-Audio Virtual Cable）';
+    } else if (am.last_error === 'audio_busy') {
+      autoDesc = '检测到电脑调用麦克风，但设备正在听歌或语音中';
+    } else if (am.last_error && am.last_error !== 'offline') {
+      autoDesc = `后台无线麦等待中：${am.last_error}`;
+    } else if (am.trigger_apps && am.trigger_apps.length > 0) {
+      autoDesc = `正在为 ${am.trigger_apps.join(', ')} 实时收音`;
+    } else if (mm.ignored_apps && mm.ignored_apps.length > 0) {
+      autoDesc = '已自动忽略系统声音设置，等待软件调用麦克风';
+    } else if (mm.capture_device_name) {
+      autoDesc = '无线麦已就绪 · 首页长按上键也可直接说话';
+    }
+    $('autoMicDesc').textContent = autoDesc;
+
+    $('navVoiceBadge').textContent = bgActive ? '收音' : (v.recording ? '录音' : '');
+    $('mVoicePill').textContent = bgActive ? '收音中' : (frontLinked ? '已连' : (voiceReady ? '就绪' : '待机'));
+    $('mVoicePill').className = 'pill ' + (bgActive ? 'pill-red' : ((frontLinked || (voiceReady)) ? 'pill-green' : 'pill-neutral'));
+    $('voiceLinkPill').textContent = v.bind_error
+      ? v.bind_error
+      : (bgActive
+        ? `无线麦收音中 (${dev.ip || v.device_ip})`
+        : (frontLinked ? `随身语音已连接 (${v.device_ip})` : (voiceReady ? '无线麦已就绪' : (online ? voiceHint : '等待设备上线'))));
+    $('voiceLinkPill').className = 'pill ' + (v.bind_error ? 'pill-red' : (bgActive ? 'pill-green' : (frontLinked ? 'pill-green' : (voiceReady ? 'pill-blue' : 'pill-orange'))));
+    $('voiceCablePill').textContent = v.cable_ready ? '虚拟声卡就绪' : (v.cable_error || '未检测到虚拟声卡');
+    $('voiceCablePill').className = 'pill ' + (v.cable_ready ? 'pill-green' : 'pill-orange');
+    $('vPeak').textContent = `${Number(v.peak_dbfs ?? -96).toFixed(1)} dBFS`;
+    $('vDur').textContent = `${Number(v.duration_s || 0).toFixed(1)}s`;
+    $('loopbackMsg').textContent = v.loopback_status || '';
+    $('voiceToggleBtn').textContent = v.enabled ? '暂停语音服务' : '恢复语音服务';
+
+    const talking = Boolean(v.recording || bgActive);
+    $('floatingPill').classList.toggle('open', capsuleEnabled && talking);
+    $('pillDot').className = 'dot dot-orange dot-pulse';
+    $('pillLabel').textContent = `${bgActive ? '无线麦收音中' : '正在录音'} · ${Number(v.duration_s || 0).toFixed(1)}s`;
+
+    // Sync audio devices dropdown once (deduplicated) + keep selected value synchronized
+    const devs = data.audio_devices || [];
+    if ($('cableSelect').options.length === 0 && devs.length > 0) {
+      const seenVals = new Set();
+      devs.forEach((d) => {
+        const val = d.is_cable ? 'CABLE Input' : d.name;
+        if (seenVals.has(val)) return;
+        seenVals.add(val);
+        const opt = document.createElement('option');
+        opt.value = val;
+        opt.textContent = d.name;
+        $('cableSelect').appendChild(opt);
+      });
+    }
+    for (const b of $('pttModeSeg').querySelectorAll('button')) {
+      b.classList.toggle('active', b.dataset.pmode === (v.config?.hotkey_mode || 'hold'));
+    }
+    const desiredDev = (v.config && v.config.audio_device) || 'CABLE Input';
+    if (document.activeElement !== $('cableSelect') && $('cableSelect').options.length > 0) {
+      $('cableSelect').value = desiredDev;
+    }
+
+    // Voice events
+    const evBox = $('voiceEventsList');
+    const vevs = v.events || [];
+    if (vevs.length > 0) {
+      evBox.innerHTML = '';
+      vevs.forEach((ev) => {
+        const row = document.createElement('div');
+        row.className = 'setting-row';
+        row.innerHTML = `<span class="row-title" style="font-size:13px;"></span><span class="tabular" style="font-size:12px;color:var(--text-secondary);">${ev.time}</span>`;
+        row.querySelector('.row-title').textContent = ev.text;
+        evBox.appendChild(row);
+      });
+    }
+
+    // Muse hydration
+    const mcfg = data.muse_cfg || {};
+    const mmon = data.muse_monitor || {};
+    const mauto = data.muse_auto_sync || {};
+    const adapters = data.adapters || [];
+    const detPorts = data.detected_proxy_ports || [];
+    const adapterSig = adapters.map((a) => `${a.name}:${a.ip}`).join('|');
+    if ($('lanIpSelect').dataset.sig !== adapterSig && adapters.length > 0) {
+      $('lanIpSelect').innerHTML = '';
+      adapters.forEach((a) => {
+        const o = document.createElement('option');
+        o.value = a.ip; o.textContent = `${a.name} · ${a.ip}`;
+        $('lanIpSelect').appendChild(o);
+      });
+      $('lanIpSelect').dataset.sig = adapterSig;
+    }
+    if (document.activeElement !== $('lanIpSelect') && mcfg.lan_ip) {
+      $('lanIpSelect').value = mcfg.lan_ip;
+    }
+    if (document.activeElement !== $('upstreamPortInput') && typeof mcfg.upstream_port === 'number') {
+      $('upstreamPortInput').value = mcfg.upstream_port;
+    }
+    $('useMonitorSwitch').setAttribute('aria-checked', String(mcfg.use_monitor !== false));
+    $('autoPushMuseSwitch').setAttribute('aria-checked', String(mcfg.auto_push !== false));
+    $('upstreamPortHint').textContent = mcfg.upstream_port > 0
+      ? (mcfg.upstream_listening
+        ? `已监听${detPorts.length > 1 ? ` · 另有 ${detPorts.filter((p) => p !== mcfg.upstream_port).join(' / ')}` : ''}`
+        : '未监听，请确认代理软件已开启')
+      : '直连';
+    $('monPortHint').textContent = `本地端口 ${mcfg.monitor_port || 17897}`;
+    $('monStatsText').textContent = `${mmon.total_requests || 0} 次请求 · ${mmon.active_tunnels || 0} 个活动隧道${mmon.last_error_hint ? ' · ' + mmon.last_error_hint : ''}`;
+    $('museReadyTarget').textContent = mcfg.effective_addr || '未就绪';
+    const hasTarget = Boolean(mcfg.effective_addr);
+    $('museCopyProxyBtn').disabled = !hasTarget;
+    $('museSyncProxyBtn').disabled = !online || !hasTarget || st.app === 11;
+    const autoHint = { synced:'已同步到设备', muse_active_wait:'退出设备上的 Muse 后自动同步',
+      no_proxy_target:'等待可用的代理地址', ready_waiting_device:'设备连接后自动同步', error:'同步未完成，稍后自动重试' };
+    $('museAutoSyncHint').textContent = mcfg.auto_push === false || mauto.status === 'disabled' ? '自动同步已关闭'
+      : autoHint[mauto.status] || (online ? '等待设备同步' : '设备连接后自动同步');
+    $('topoDevPill').textContent = online ? 'Wi-Fi 在线' : '未连接';
+    $('topoDevPill').className = 'pill ' + (online ? 'pill-green' : 'pill-neutral');
+    $('topoDevSub').textContent = online ? `设备 IP ${dev.ip}` : '未连接';
+    const targetPort = mcfg.effective_port || (mcfg.use_monitor ? mcfg.monitor_port : mcfg.upstream_port);
+    $('topoProxySub').textContent = mcfg.lan_ip ? `${mcfg.lan_ip}:${targetPort}` : '等待网卡识别';
+    if (data.muse_diag && Array.isArray(data.muse_diag.steps) && data.muse_diag.steps.length > 0) {
+      renderMuseDiag(data.muse_diag);
+    }
+
+    const dm = dev.muse || {};
+    if (dm.ok || typeof dm.stage === 'number') {
+      const stgIdx = Number(dm.stage ?? 0);
+      const stgText = MUSE_STAGES[stgIdx] || '状态未知';
+      $('museStagePill').textContent = stgText;
+      $('museStagePill').className = 'pill ' + (stgIdx === 8 ? 'pill-red' : (stgIdx >= 4 && stgIdx <= 7 ? 'pill-green' : 'pill-blue'));
+      $('navMuseDot').className = 'dot ' + (stgIdx === 8 ? 'dot-red' : (stgIdx >= 4 && stgIdx <= 7 ? 'dot-green' : 'dot-orange'));
+      $('museProxyReadout').textContent = dm.proxy_host ? `设备代理：${dm.proxy_host}:${dm.proxy_port}` : '设备代理：直连';
+    }
+    $('museReplyBody').textContent = dm.reply || dm.detail || '暂无回复';
+    $('museCopyReplyBtn').disabled = !dm.reply;
+
+    renderTasks(dev);
+
+    if (online && profileDirty && !profilePeer) profilePeer = peer;
+    profileControls();
+    // Profile hydration when not editing
+    const dp = dev.profile || {};
+    if (online && dp.ok && (!profileDirty || profilePeer === peer)) {
+      for (const [key, id] of Object.entries(profileFields)) {
+        if (!profileEdited.has(key) && $(id).value !== (dp[key] || '')) $(id).value = dp[key] || '';
+      }
+      updateByteReadouts();
+      drawHomeCardCanvas($('cardCanvas'));
+    }
+    if (online && dp.ok && dp.has_avatar && !userPickedPortrait && Number(dp.version || 0) !== loadedAvatarVer) {
+      loadedAvatarVer = Number(dp.version || 0);
+      const avImg = new Image();
+      avImg.onload = () => {
+        if (!userPickedPortrait) {
+          localImageObj = avImg;
+          renderPortraitAll();
+        }
+      };
+      avImg.src = `/api/avatar.png?t=${Date.now()}`;
+    }
+  }
+
+  // Real waveform canvas loop reading from backend /api/wave every ~120ms
+  const waveCtx = $('voiceWaveCanvas').getContext('2d');
+  let waveBars = new Array(24).fill(0.05);
+  function drawWave() {
+    const W = $('voiceWaveCanvas').width, H = $('voiceWaveCanvas').height;
+    waveCtx.clearRect(0, 0, W, H);
+    const active = lastState && lastState.voice && lastState.voice.recording;
+    const dark = win.getAttribute('data-appearance') === 'dark';
+    const grad = waveCtx.createLinearGradient(0, 0, 0, H);
+    grad.addColorStop(0, '#38BDF8');
+    grad.addColorStop(1, dark ? '#0A84FF' : '#007AFF');
+    const idleCol = dark ? 'rgba(255,255,255,0.22)' : 'rgba(15,23,42,0.14)';
+    for (let i = 0; i < waveBars.length; i++) {
+      const bw = 16;
+      const gap = (W - waveBars.length * bw) / (waveBars.length + 1);
+      const x = gap + i * (bw + gap);
+      const bh = Math.max(6, waveBars[i] * (H - 12));
+      waveCtx.fillStyle = active ? grad : idleCol;
+      waveCtx.beginPath();
+      waveCtx.roundRect(x, (H - bh) / 2, bw, bh, 5);
+      waveCtx.fill();
+    }
+    const pBars = document.querySelectorAll('#pillBars .pill-bar');
+    pBars.forEach((el, idx) => {
+      el.style.height = (4 + Math.round((waveBars[idx * 4] || 0.05) * 14)) + 'px';
+    });
+    requestAnimationFrame(drawWave);
+  }
+  requestAnimationFrame(drawWave);
+
+  // ---- Pairing ----
+  let pairBusy = false;
+  let pairWindow = false;
+  let pairPeer = '';
+  function pairControls() {
+    $('pairStartBtn').disabled = pairBusy;
+    $('pairFinishBtn').disabled = pairBusy || !pairWindow || !/^\d{6}$/.test($('pairCodeInput').value);
+  }
+  function deviceReady() {
+    const dev = lastState?.device;
+    return Boolean(dev?.online && !deviceNeedsPairing(dev));
+  }
+  function deviceNeedsPairing(dev) {
+    const a = (dev && dev.auth) || {};
+    return Boolean(dev && dev.online && a.required && !a.paired);
+  }
+  function renderPairing(auth, online) {
+    const need = Boolean(online && auth.required && !auth.paired);
+    $('pairCard').style.display = need ? 'block' : 'none';
+    $('pairRow').style.display = online && auth.required && auth.paired ? 'flex' : 'none';
+    const left = Number(auth.pairing_left || 0);
+    const peer = need ? auth.did || lastState?.device?.ip : '';
+    if (peer !== pairPeer || (pairWindow && !left && !pairBusy)) {
+      $('pairCodeInput').value = '';
+      $('pairMsg').textContent = peer === pairPeer && need ? '配对码已过期，请重新获取' : '';
+    }
+    pairPeer = peer;
+    pairWindow = need && left > 0;
+    $('pairCodeRow').style.display = need && left > 0 ? 'flex' : 'none';
+    $('pairCountdown').textContent = left > 0 ? `${left} 秒内有效` : '';
+    $('pairStartBtn').textContent = left > 0 ? '重新获取配对码' : '开始配对';
+    pairControls();
+  }
+  const pairErrors = {
+    pair_busy: '另一台电脑正在配对，请稍后再试', pair_cooldown: '配对码多次错误，请稍后再试',
+    bad_code: '配对码不正确', expired: '配对码已过期，请重新获取', no_pairing: '配对码已过期，请重新获取',
+    bad_format: '请输入 6 位数字', low_heap: '设备内存紧张，请先回到首页再试', timeout: '设备无响应，请确认在同一网络',
+    confirm_mismatch: '设备回执校验失败，可能存在网络干扰，请重试', device_offline: '设备未上线'
+  };
+  function pairErrorText(res) {
+    const base = pairErrors[res.error] || `配对失败：${res.error || '未知错误'}`;
+    if (res.error === 'bad_code' && typeof res.left === 'number') return res.left > 0 ? `${base}，还可尝试 ${res.left} 次` : `${base}，请稍后重新获取`;
+    if (res.retry_after) return `${base}（约 ${res.retry_after} 秒）`;
+    return base;
+  }
+  $('pairStartBtn').addEventListener('click', async () => {
+    if (pairBusy || !deviceNeedsPairing(lastState?.device)) return;
+    const peer = pairPeer;
+    pairBusy = true; pairControls(); $('pairMsg').textContent = '正在请求设备显示配对码…';
+    try {
+      const res = await apiPost('/api/pair/begin', {});
+      if (peer !== pairPeer) return;
+      $('pairMsg').textContent = res.ok ? '输入设备屏幕上的 6 位数字' : pairErrorText(res);
+      if (res.ok) {
+        pairWindow = true; $('pairCodeRow').style.display = 'flex'; $('pairCodeInput').value = '';
+        if (activeTab === 'overview') $('pairCodeInput').focus();
+      }
+    } catch (_) { if (peer === pairPeer) $('pairMsg').textContent = '未收到设备回应，请重试'; }
+    finally { pairBusy = false; pairControls(); }
+  });
+  async function finishPairing() {
+    if ($('pairFinishBtn').disabled) return;
+    const peer = pairPeer;
+    pairBusy = true; pairControls(); $('pairMsg').textContent = '正在配对…';
+    try {
+      const res = await apiPost('/api/pair/finish', { code: $('pairCodeInput').value });
+      if (peer !== pairPeer) return;
+      if (res.ok) { $('pairMsg').textContent = ''; $('pairCodeInput').value = ''; showToast('已与设备配对'); loadTrend(); }
+      else { $('pairMsg').textContent = pairErrorText(res); if (activeTab === 'overview') $('pairCodeInput').select(); }
+    } catch (_) { if (peer === pairPeer) $('pairMsg').textContent = '未收到设备回应，请核对配对状态'; }
+    finally { pairBusy = false; pairControls(); }
+  }
+  $('pairFinishBtn').addEventListener('click', finishPairing);
+  $('pairCodeInput').addEventListener('input', pairControls);
+  $('pairCodeInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); finishPairing(); } });
+  $('pairForgetBtn').addEventListener('click', async () => {
+    if (!confirm('解除后需要在设备屏幕上重新获取配对码才能遥控，确定吗？')) return;
+    const res = await apiPost('/api/pair/forget', {});
+    showToast(res.ok ? '已解除配对' : `设备未确认，已删除本机密钥（${res.error || '离线'}）`);
+  });
+
+  // ---- Alerts ----
+  let lastAlertSeq = null;
+  function renderAlerts(tel) {
+    const alerts = tel.alerts || [];
+    const maxSeq = alerts.reduce((m, a) => Math.max(m, a.seq || 0), 0);
+    if (lastAlertSeq === null) { lastAlertSeq = maxSeq; }
+    alerts.filter((a) => a.seq > lastAlertSeq).forEach((a) => showToast(`${a.title}：${a.message}`));
+    lastAlertSeq = Math.max(lastAlertSeq, maxSeq);
+    const cfg = tel.config || {};
+    if (typeof cfg.low_battery_alert === 'boolean') $('lowBatSwitch').setAttribute('aria-checked', String(cfg.low_battery_alert));
+    const thrKey = (cfg.thresholds || []).join(',');
+    document.querySelectorAll('#thrSeg .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.thr === thrKey));
+  }
+  $('lowBatSwitch').addEventListener('click', async () => {
+    const next = $('lowBatSwitch').getAttribute('aria-checked') !== 'true';
+    $('lowBatSwitch').setAttribute('aria-checked', String(next));
+    await apiPost('/api/telemetry/config', { low_battery_alert: next });
+  });
+  document.querySelectorAll('#thrSeg .seg-btn').forEach((b) => b.addEventListener('click', async () => {
+    document.querySelectorAll('#thrSeg .seg-btn').forEach((x) => x.classList.toggle('active', x === b));
+    await apiPost('/api/telemetry/config', { thresholds: b.dataset.thr.split(',').map(Number) });
+  }));
+
+  // ---- Trend charts: two single-series small multiples sharing one time axis ----
+  let trendHours = 24;
+  let trendData = null;
+  let trendHover = -1;
+  function cssVar(name) {
+    return getComputedStyle(document.querySelector('.studio-window') || document.body).getPropertyValue(name).trim();
+  }
+  function fmtTime(sec, withDate) {
+    const d = new Date(sec * 1000);
+    const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    return withDate ? `${d.getMonth() + 1}/${d.getDate()} ${hm}` : hm;
+  }
+  function prepCanvas(cv) {
+    const dpr = window.devicePixelRatio || 1;
+    const w = cv.clientWidth, h = cv.clientHeight;
+    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+      cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+    }
+    const ctx = cv.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    return { ctx, w, h };
+  }
+  const PAD = { l: 40, r: 50, t: 8, b: 18 };
+  function xOf(t, t0, t1, w) { return PAD.l + (t1 > t0 ? (t - t0) / (t1 - t0) : 1) * (w - PAD.l - PAD.r); }
+  function drawSeries(cv, ts, vals, opt) {
+    const { ctx, w, h } = prepCanvas(cv);
+    const now = Date.now() / 1000;
+    const t0 = now - trendHours * 3600, t1 = now;
+    const yOf = (v) => PAD.t + (1 - (v - opt.min) / (opt.max - opt.min)) * (h - PAD.t - PAD.b);
+    const ink2 = cssVar('--text-secondary'), grid = cssVar('--hairline'), color = cssVar('--series-1');
+    ctx.font = '11px -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif';
+    ctx.lineWidth = 1;
+    // recessive hairline grid + y ticks
+    opt.ticks.forEach((v) => {
+      const y = Math.round(yOf(v)) + 0.5;
+      ctx.strokeStyle = grid; ctx.beginPath(); ctx.moveTo(PAD.l, y); ctx.lineTo(w - PAD.r, y); ctx.stroke();
+      ctx.fillStyle = ink2; ctx.textAlign = 'right'; ctx.textBaseline = 'middle'; ctx.fillText(opt.fmt(v), PAD.l - 6, y);
+    });
+    if (opt.ref != null) {  // threshold reference line, labelled
+      const y = Math.round(yOf(opt.ref)) + 0.5;
+      ctx.strokeStyle = ink2; ctx.globalAlpha = 0.55; ctx.beginPath(); ctx.moveTo(PAD.l, y); ctx.lineTo(w - PAD.r, y); ctx.stroke();
+      ctx.globalAlpha = 1; ctx.fillStyle = ink2; ctx.textAlign = 'left'; ctx.textBaseline = 'bottom'; ctx.fillText(opt.refLabel, PAD.l + 4, y - 2);
+    }
+    if (opt.xAxis) {
+      ctx.fillStyle = ink2; ctx.textBaseline = 'top';
+      const n = 4;
+      for (let i = 0; i <= n; i++) {
+        const t = t0 + (t1 - t0) * i / n;
+        ctx.textAlign = i === 0 ? 'left' : i === n ? 'right' : 'center';
+        ctx.fillText(fmtTime(t, trendHours > 24), xOf(t, t0, t1, w), h - PAD.b + 4);
+      }
+    }
+    // runs split at gaps (offline > 2 steps) so missing data is not interpolated
+    const step = (trendData && trendData.step_sec) || 60;
+    const runs = []; let cur = [];
+    ts.forEach((t, i) => {
+      const v = vals[i];
+      if (v == null || (cur.length && t - cur[cur.length - 1][0] > step * 2.5)) { if (cur.length) runs.push(cur); cur = []; }
+      if (v != null) cur.push([t, v]);
+    });
+    if (cur.length) runs.push(cur);
+    const base = yOf(opt.min);
+    runs.forEach((run) => {
+      ctx.beginPath();
+      run.forEach(([t, v], i) => { const x = xOf(t, t0, t1, w), y = yOf(Math.max(opt.min, Math.min(opt.max, v))); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+      ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.stroke();
+      ctx.lineTo(xOf(run[run.length - 1][0], t0, t1, w), base); ctx.lineTo(xOf(run[0][0], t0, t1, w), base); ctx.closePath();
+      ctx.globalAlpha = 0.1; ctx.fillStyle = color; ctx.fill(); ctx.globalAlpha = 1;
+    });
+    const lastRun = runs[runs.length - 1];
+    if (lastRun) {  // end dot with surface ring + direct label of the latest value
+      const [t, v] = lastRun[lastRun.length - 1];
+      const x = xOf(t, t0, t1, w), y = yOf(Math.max(opt.min, Math.min(opt.max, v)));
+      ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI * 2); ctx.fillStyle = color; ctx.fill();
+      ctx.lineWidth = 2; ctx.strokeStyle = cssVar('--chart-ring'); ctx.stroke();
+      ctx.fillStyle = cssVar('--text-primary'); ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      ctx.font = '600 11px -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif';
+      ctx.fillText(opt.fmt(v), Math.min(x + 8, w - PAD.r + 6), y);
+    }
+    if (trendHover >= 0 && ts[trendHover] != null) {  // shared crosshair
+      const x = Math.round(xOf(ts[trendHover], t0, t1, w)) + 0.5;
+      ctx.strokeStyle = ink2; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x, PAD.t); ctx.lineTo(x, h - PAD.b); ctx.stroke();
+      const v = vals[trendHover];
+      if (v != null) {
+        ctx.beginPath(); ctx.arc(x, yOf(Math.max(opt.min, Math.min(opt.max, v))), 4, 0, Math.PI * 2);
+        ctx.fillStyle = color; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = cssVar('--chart-ring'); ctx.stroke();
+      }
+    }
+  }
+  function drawTrend() {
+    const d = trendData;
+    const ts = (d && d.t) || [];
+    const hasData = ts.length > 0;
+    $('trendEmpty').style.display = hasData ? 'none' : 'block';
+    $('batChart').style.display = $('rssiChart').style.display = hasData ? 'block' : 'none';
+    if (!hasData) { $('trendBatNote').textContent = $('trendRssiNote').textContent = ''; return; }
+    const thr = (((lastState || {}).telemetry || {}).config || {}).thresholds || [20, 10];
+    const warn = Math.max(...thr);
+    drawSeries($('batChart'), ts, d.battery, { min: 0, max: 100, ticks: [0, 50, 100], fmt: (v) => `${Math.round(v)}%`, ref: warn, refLabel: `提醒 ${warn}%` });
+    const rv = d.rssi.filter((v) => v != null);
+    const lo = Math.min(-90, Math.floor((Math.min(...rv, -90)) / 10) * 10), hi = Math.max(-30, Math.ceil(Math.max(...rv, -30) / 10) * 10);
+    drawSeries($('rssiChart'), ts, d.rssi, { min: lo, max: hi, ticks: [lo, -70, hi], fmt: (v) => `${Math.round(v)}`, xAxis: true });
+    const bv = d.battery.filter((v) => v != null);
+    $('trendBatNote').textContent = bv.length ? `区间 ${Math.min(...bv)}–${Math.max(...bv)}%` : '';
+    $('trendRssiNote').textContent = rv.length ? `均值 ${(rv.reduce((a, b) => a + b, 0) / rv.length).toFixed(1)} · 最低 ${Math.min(...rv)} dBm` : '';
+    const body = $('trendTableBody');
+    body.innerHTML = '';
+    for (let i = ts.length - 1, n = 0; i >= 0 && n < 48; i--, n++) {
+      const tr = document.createElement('tr');
+      [fmtTime(ts[i], true), d.battery[i] == null ? '—' : `${d.battery[i]}%`, d.rssi[i] == null ? '—' : `${d.rssi[i]} dBm`].forEach((txt) => {
+        const td = document.createElement('td'); td.textContent = txt; tr.appendChild(td);
+      });
+      body.appendChild(tr);
+    }
+  }
+  function onTrendHover(e) {
+    const d = trendData;
+    if (!d || !d.t.length) return;
+    const cv = e.currentTarget, rect = cv.getBoundingClientRect();
+    const now = Date.now() / 1000, t0 = now - trendHours * 3600;
+    const mx = e.clientX - rect.left;
+    let best = -1, bestDx = 1e9;
+    d.t.forEach((t, i) => { const dx = Math.abs(xOf(t, t0, now, rect.width) - mx); if (dx < bestDx) { bestDx = dx; best = i; } });
+    trendHover = bestDx <= 24 ? best : -1;
+    const tip = $('chartTip');
+    if (trendHover < 0) { tip.style.display = 'none'; drawTrend(); return; }
+    const b = d.battery[best], r = d.rssi[best];
+    tip.innerHTML = '';
+    [fmtTime(d.t[best], true), `电量  ${b == null ? '—' : b + '%'}`, `信号  ${r == null ? '—' : r + ' dBm'}`].forEach((line, i) => {
+      const div = document.createElement('div'); div.textContent = line;
+      if (i === 0) div.style.color = 'var(--text-secondary)';
+      tip.appendChild(div);
+    });
+    const card = cv.closest('.trend-card').getBoundingClientRect();
+    tip.style.display = 'block';
+    const left = Math.min(e.clientX - card.left + 14, card.width - tip.offsetWidth - 8);
+    tip.style.left = `${Math.max(8, left)}px`;
+    tip.style.top = `${rect.top - card.top + 4}px`;
+    drawTrend();
+  }
+  ['batChart', 'rssiChart'].forEach((id) => {
+    $(id).addEventListener('mousemove', onTrendHover);
+    $(id).addEventListener('mouseleave', () => { trendHover = -1; $('chartTip').style.display = 'none'; drawTrend(); });
+  });
+  async function loadTrend() {
+    try { trendData = await apiGet(`/api/telemetry?hours=${trendHours}`); } catch (_) { return; }
+    drawTrend();
+  }
+  document.querySelectorAll('#trendRange .seg-btn').forEach((b) => b.addEventListener('click', () => {
+    document.querySelectorAll('#trendRange .seg-btn').forEach((x) => x.classList.toggle('active', x === b));
+    trendHours = Number(b.dataset.hours); trendHover = -1; loadTrend();
+  }));
+  window.addEventListener('resize', drawTrend);
+  setInterval(() => { if (activeTab === 'overview') loadTrend(); }, 30000);
+  loadTrend();
+
+  let stateRequest = 0, stateApplied = 0;
+  async function refreshState() {
+    const order = ++stateRequest;
+    const data = await apiGet('/api/state');
+    if (order <= stateApplied) return;
+    stateApplied = order;
+    if (Array.isArray(data.voice?.bars)) waveBars = data.voice.bars;
+    renderState(data);
+  }
+  async function pollState() {
+    try { await refreshState(); } catch (_) {
+      if (lastState?.device?.online) renderState({ ...lastState, device: { ...lastState.device, online:false } });
+    }
+    setTimeout(pollState, 600);
+  }
+
+  async function pollWaveFast() {
+    try {
+      if (lastState?.voice?.linked || lastState?.voice?.recording) {
+        const v = await apiGet('/api/wave');
+        if (v && Array.isArray(v.bars)) waveBars = v.bars;
+      }
+    } catch (_) {}
+    setTimeout(pollWaveFast, 120);
+  }
+
+  drawHomeCardCanvas($('cardCanvas'));
+  pollState();
+  pollWaveFast();
+  setInterval(() => {
+    if (mirrorAuto && !mirrorAfter && activeTab === 'overview') refreshMirrorNow(true);
+  }, 1800);
+})();
+</script>
+</body>
+</html>
