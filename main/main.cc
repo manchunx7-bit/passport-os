@@ -22,6 +22,8 @@
 #include "apps/pomodoro/app_pomodoro.h"
 #include "apps/reminders/reminder_service.h"
 #include "device_control.h"
+#include "companion_api.h"
+#include "companion_bg_mic.h"
 #include "apps/lists/list_service.h"
 #include "esp_log.h"
 #include "passport_muse.h"
@@ -225,6 +227,7 @@ static void input_task(void *arg) {
         // a voice/cooperative switch is active so MCP handovers do not wait on a
         // 100 ms tick, 100 ms for normal foreground, and 500 ms while asleep/idle.
         const bool fast = app_registry_switch_pending() || device_control::pending() ||
+                          bg_mic_pc_recent() ||
                           (app_registry_get_active() == APP_ID_XIAOZHI && !app_registry_background_idle());
         const bool prompt = fast || !app_registry_background_idle() || reminders::alarm_active();
         if (xQueueReceive(s_key_queue, &msg, pdMS_TO_TICKS(fast ? 20 : prompt ? 100 : 500)) == pdTRUE) {
@@ -234,6 +237,7 @@ static void input_task(void *arg) {
         app_registry_process_pending_switch();
         reminders::poll();
         settings_tick();
+        companion_api_poll();
     }
 }
 

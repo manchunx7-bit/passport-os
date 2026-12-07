@@ -1,5 +1,8 @@
 #pragma once
 
+#include <stdbool.h>
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -20,6 +23,14 @@ extern "C" {
  * 调用方必须**已经持有** bsp_lvgl_lock（lv_obj_redraw 需要在 LVGL 上下文里跑）。
  */
 void ui_capture_dump_hex(void);
+
+/**
+ * Render one horizontal band [y0, y0+rows) of the current LVGL active screen
+ * (plus layer_top notices) into caller-provided RGB565 buffer (240*rows*2 B).
+ * Caller must already hold bsp_lvgl_lock. Returns false if disp/screen missing
+ * or if the active screen changed since y0 == 0.
+ */
+bool ui_capture_render_band(int32_t y0, int32_t rows, uint8_t *out_rgb565, void **expected_scr);
 
 /**
  * 渲染性能探针(串口 'F',调试用途)。调用方必须已持有 bsp_lvgl_lock。

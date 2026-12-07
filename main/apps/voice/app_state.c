@@ -23,6 +23,7 @@ static bool start_voice(app_state_t *s, uint64_t now, bool from_pc, app_action_t
     s->state = APP_ST_LISTENING;
     s->state_since_ms = now;
     s->stream_started = true;
+    s->session_tap = !from_pc && s->tap_mode;
     s->pc_ptt = from_pc;
     s->pc_ptt_ms = now;
     s->toast_until_ms = 0;
@@ -44,6 +45,7 @@ void app_state_snapshot(const app_state_t *s, uint64_t now, app_ui_snapshot_t *s
     snap->screen_on = s->screen_on;
     snap->panel_on = s->panel_on;
     snap->net_busy = s->net_busy;
+    snap->tap_mode = s->state == APP_ST_LISTENING ? s->session_tap : s->tap_mode;
     snap->pc_ptt = s->state == APP_ST_LISTENING && s->pc_ptt;
     snap->elapsed_ms = (uint32_t)(now - s->state_since_ms);
     snprintf(snap->link_name, sizeof(snap->link_name), "WiFi");
@@ -74,13 +76,21 @@ void app_state_reduce(app_state_t *s, const app_event_t *ev, uint64_t now, app_a
         break;
     case APP_EV_KEY_PRESS:
         // ADC guard rejects cross-key ghosts. A fresh press is required after failures.
-        if (ev->u.key.btn == APP_BTN_UP && ev->u.key.mv <= UP_PRESS_MAX_MV)
-            start_voice(s, now, false, out, n);
+        if (ev->u.key.btn != APP_BTN_UP || ev->u.key.mv > UP_PRESS_MAX_MV || s->tap_key_down) break;
+        if (s->state == APP_ST_LISTENING && s->session_tap) {
+            s->tap_key_down = true;
+            end_voice(s, now, false, out, n);
+        } else if (start_voice(s, now, false, out, n)) {
+            s->tap_key_down = s->session_tap;
+        }
         break;
     case APP_EV_KEY_RELEASE:
     case APP_EV_KEY_LONG_UP:
         // The PC hotkey owns its own session; a stray UP release must not cut it.
-        if (ev->u.key.btn == APP_BTN_UP && !s->pc_ptt) end_voice(s, now, false, out, n);
+        if (ev->u.key.btn == APP_BTN_UP) {
+            s->tap_key_down = false;
+            if (!s->pc_ptt && !s->session_tap) end_voice(s, now, false, out, n);
+        }
         break;
     case APP_EV_PC_PTT:
         // PC keyboard hotkey held: open/renew; released: stop. A device-key

@@ -208,6 +208,7 @@ typedef struct {
     bool           screen_on;
     bool           panel_on;      // 面板供电(SLPIN 断电后 false)
     bool           net_busy;      // 音频丢帧中 → BUSY 横幅
+    bool           tap_mode;
     bool           pc_ptt;        // 本次录音由电脑热键发起(提示"松开电脑热键")
     bool           ble_connected; // BLE 连接是否建立(未订阅时图标灰色)
     char           link_name[8];  // 当前链路通道名:"BLE"/"USB"(断线横幅按此渲染)

@@ -22,6 +22,7 @@ static const char *TAG = "udp_audio";
 // 一个音频块固定 804B(4B 块头 + 800B 4bit 数据),见 apps/voice/adpcm.h
 #define ADPCM_BLOCK_MAX 804
 // 上行缓冲:[type 1B][payload];最大 payload = 2B 帧头 + 804B 块
+#include "companion_voice_auth.h"
 #define TX_BUF_MAX (1 + 2 + ADPCM_BLOCK_MAX)
 // 下行接收缓冲:最大 payload = 513B(EVENT),留余量以识别异常大包
 #define RX_BUF_MAX 640
@@ -113,13 +114,29 @@ static int tx_send_parts(uint8_t type, const uint8_t *head, size_t head_len,
         s_tx_buf[0] = type;
         if (head_len > 0) memcpy(s_tx_buf + 1, head, head_len);
         if (len > 0) memcpy(s_tx_buf + 1 + head_len, payload, len);
-        len += head_len;
-        ssize_t n = sendto(s_sock, s_tx_buf, len + 1, 0,
-                           (const struct sockaddr *)&peer, sizeof(peer));
-        if (n == (ssize_t)(len + 1)) {
-            rc = 0;
-        } else {
-            ESP_LOGW(TAG, "sendto 失败: rc=%d errno=%d", (int)n, errno);
+        size_t wire = voice_auth_seal(peer.sin_addr.s_addr, esp_timer_get_time()/1000,
+                                      s_tx_buf, 1 + head_len + len, TX_BUF_MAX + VOICE_AUTH_TRAILER);
+        if (!wire) {
+            xSemaphoreGive(s_tx_mux);
+            return -1;
+        }
+        // Wi-Fi TX queue full while the radio dozes -> lwIP fails fast with
+        // ENOMEM (measured 2-5% of 100 ms audio blocks). Retry briefly instead
+        // of dropping speech; <=14 ms total, well inside the 200 ms capture ring.
+        static const uint8_t backoff_ms[] = {2, 4, 8};
+        for (size_t attempt = 0;; ++attempt) {
+            ssize_t n = sendto(s_sock, s_tx_buf, wire, 0,
+                               (const struct sockaddr *)&peer, sizeof(peer));
+            if (n == (ssize_t)wire) {
+                rc = 0;
+                break;
+            }
+            int err = errno;
+            if (attempt >= sizeof(backoff_ms) || (err != ENOMEM && err != ENOBUFS && err != EAGAIN)) {
+                ESP_LOGW(TAG, "sendto 失败: rc=%d errno=%d tries=%u", (int)n, err, (unsigned)(attempt + 1));
+                break;
+            }
+            vTaskDelay(pdMS_TO_TICKS(backoff_ms[attempt]));
         }
     }
     xSemaphoreGive(s_tx_mux);
@@ -197,6 +214,7 @@ static void rx_task(void *arg)
         ssize_t n = recvfrom(s_sock, rx, RX_BUF_MAX, 0,
                              (struct sockaddr *)&src, &slen);
         // n <= 0 是 SO_RCVTIMEO(200ms)到期,正常路径 → 直接落到下面的判活节拍
+        if (n > 0) n = (ssize_t)voice_auth_open(src.sin_addr.s_addr, esp_timer_get_time()/1000, rx, (size_t)n);
         if (n > 0) {
             const uint8_t type = rx[0];
             if (type == VOICE_UDP_T_BEACON) {
@@ -270,7 +288,7 @@ int udp_audio_init(void)
     }
 
     if (s_tx_buf == NULL) {
-        uint8_t *tx = malloc(TX_BUF_MAX);
+        uint8_t *tx = malloc(TX_BUF_MAX + VOICE_AUTH_TRAILER);
         if (tx == NULL) {
             ESP_LOGE(TAG, "TX 缓冲分配失败");
             return -1;

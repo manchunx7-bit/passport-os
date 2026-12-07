@@ -8,6 +8,10 @@ idf_component_register(
     EMBED_FILES "apps/home/cities.json.gz"
     SRCS
         "main.cc"
+        "companion_api.cc"
+        "companion_auth.cc"
+        "companion_auth_port.cc"
+        "companion_bg_mic.cc"
         "device_control.cc"
         "device_control_mcp.cc"
         "voice_intent.cc"
@@ -125,6 +129,7 @@ idf_component_register(
         esp_codec_dev
         esp_audio_codec
         esp_timer
+        esp_app_format
         esp_pm
         spi_flash
         esp_driver_usb_serial_jtag

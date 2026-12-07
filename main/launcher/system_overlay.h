@@ -11,6 +11,8 @@ extern "C" {
 // Takes the (recursive) LVGL lock itself; callers may already hold it.
 void system_overlay_show(const char *text, uint32_t ms);
 void system_overlay_hide(void);
+// Returns false when the LVGL lock was busy and the badge was not updated (caller retries).
+bool system_overlay_mic_badge(bool active, bool hw_ptt);
 
 #ifdef __cplusplus
 }

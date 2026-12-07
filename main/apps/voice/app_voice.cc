@@ -13,6 +13,7 @@
 #include "bsp_audio.h"
 #include "bsp_display.h"
 #include "bsp_button.h"
+#include "launcher/settings.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_system.h"
@@ -147,6 +148,7 @@ void voice_worker_task(void *arg) {
         bool had_event = false;
         if (xQueueReceive((QueueHandle_t)app_events_queue(), &ev, pdMS_TO_TICKS(50)) == pdTRUE) {
             uint64_t now_ms = esp_timer_get_time() / 1000;
+            s_voice_state.tap_mode = settings_get_voice_tap();
             app_state_reduce(&s_voice_state, &ev, now_ms, acts, &act_n);
             if (act_n > 0) {
                 run_voice_actions(acts, act_n);
@@ -191,6 +193,7 @@ void voice_worker_task(void *arg) {
             last_render_ms = now_ms;
             last_state = s_voice_state.state;
 
+            s_voice_state.tap_mode = settings_get_voice_tap();
             app_ui_snapshot_t snap;
             app_state_snapshot(&s_voice_state, now_ms, &snap);
 
@@ -374,7 +377,7 @@ const passport_app_t g_voice_app = {
     .id = APP_ID_VOICE,
     .name = "随身 AI 语音",
     .en_name = "VOICE",
-    .desc = "按住上键说话\n文字输入到电脑光标处",
+    .desc = "上键录音\n文字输入到电脑光标处",
     .tag = "需电脑",
     .theme_color = 0x4ED39A,
     .init = voice_app_init,

@@ -151,6 +151,28 @@ void ui_capture_dump_hex(void) {
     ESP_LOGI(TAG, "capture done: %u lines", (unsigned)line_idx);
 }
 
+bool ui_capture_render_band(int32_t y0, int32_t rows, uint8_t *out_rgb565, void **expected_scr) {
+    if (!out_rgb565 || rows <= 0 || y0 < 0 || y0 + rows > SHOT_H) return false;
+    lv_display_t *disp = lv_display_get_default();
+    if (!disp) return false;
+    lv_obj_t *scr = lv_screen_active();
+    if (!scr) return false;
+    if (expected_scr) {
+        if (y0 == 0) *expected_scr = scr;
+        else if (*expected_scr != scr) return false;
+    }
+    if (y0 == 0) lv_obj_update_layout(scr);
+    const size_t stride = (size_t)SHOT_W * 2u;
+    memset(out_rgb565, 0, stride * (size_t)rows);
+    lv_draw_buf_t db;
+    if (lv_draw_buf_init(&db, (uint32_t)SHOT_W, (uint32_t)rows, LV_COLOR_FORMAT_RGB565,
+                         (uint32_t)stride, out_rgb565, (uint32_t)(stride * (size_t)rows)) != LV_RESULT_OK) {
+        return false;
+    }
+    render_band(disp, scr, &db, y0, rows);
+    return true;
+}
+
 static int64_t s_probe_mark, s_probe_flush_us, s_probe_wait_us;
 static unsigned s_probe_flushes;
 static void probe_event(lv_event_t *e) {
