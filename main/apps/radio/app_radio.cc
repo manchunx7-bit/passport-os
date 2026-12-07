@@ -68,7 +68,8 @@ bool catalog_cancelled() { return s_catalog_cancel.load() || !s_radio_active.loa
 // First station whose name contains the spoken keywords, else the top one.
 std::size_t voice_station(const RadioStation *stations, std::size_t count, const char *keywords) {
     if (keywords && keywords[0])
-        for (std::size_t i = 0; i < count; ++i) if (std::strstr(stations[i].name, keywords)) return i;
+        for (std::size_t i = 0; i < count; ++i)
+            if (radio_catalog_station_matches(stations[i].name, keywords)) return i;
     return 0;
 }
 
@@ -101,23 +102,30 @@ void catalog_worker(void *arg) {
         return;
     }
     voice_intent::Request *voice = s_voice.exchange(nullptr);
+    const bool station_search = voice && voice->radio_station_only;
     RadioLocation preferred = {}, loc = {};
-    if (voice) {
-        // A spoken city replaces the profile city for this session only.
-        // The tool limits the name to this field; preferred is zero-filled.
-        std::memcpy(preferred.city, voice->name,
-                    std::min(std::strlen(voice->name), sizeof(preferred.city) - 1));
-        std::snprintf(preferred.country_code, sizeof(preferred.country_code), "CN");
+    std::size_t found = 0;
+    if (station_search) {
+        found = radio_catalog_search_station(voice->detail, stations, kDiscoveryCapacity,
+                                             &loc, catalog_cancelled);
     } else {
-        home_profile_t profile;
-        home_profile_get(&profile);
-        std::snprintf(preferred.city, sizeof(preferred.city), "%s", profile.city);
-        std::snprintf(preferred.region, sizeof(preferred.region), "%s", profile.region);
-        std::snprintf(preferred.search_city, sizeof(preferred.search_city), "%s", profile.radio_city);
-        std::snprintf(preferred.country_code, sizeof(preferred.country_code), "%s", profile.country_code);
+        if (voice) {
+            // A spoken city replaces the profile city for this session only.
+            // The tool limits the name to this field; preferred is zero-filled.
+            std::memcpy(preferred.city, voice->name,
+                        std::min(std::strlen(voice->name), sizeof(preferred.city) - 1));
+            std::snprintf(preferred.country_code, sizeof(preferred.country_code), "CN");
+        } else {
+            home_profile_t profile;
+            home_profile_get(&profile);
+            std::snprintf(preferred.city, sizeof(preferred.city), "%s", profile.city);
+            std::snprintf(preferred.region, sizeof(preferred.region), "%s", profile.region);
+            std::snprintf(preferred.search_city, sizeof(preferred.search_city), "%s", profile.radio_city);
+            std::snprintf(preferred.country_code, sizeof(preferred.country_code), "%s", profile.country_code);
+        }
+        found = radio_catalog_discover_location(preferred, stations, kDiscoveryCapacity,
+                                                &loc, catalog_cancelled, voice ? voice->detail : nullptr);
     }
-    std::size_t found = radio_catalog_discover_location(preferred, stations, kDiscoveryCapacity,
-                                                       &loc, catalog_cancelled, voice ? voice->detail : nullptr);
     // Serialize installation/start with stop; no late playback in the next app.
     xSemaphoreTake(s_catalog_commit, portMAX_DELAY);
     const bool alive = !catalog_cancelled() && s_ui_alive.load();
@@ -132,7 +140,9 @@ void catalog_worker(void *arg) {
     std::free(stations);
     if (alive) {
         // Start the MP3 decoder only after directory HTTP/cJSON is released.
-        radio_player_set_playing(true);
+        if (found > 0) radio_player_set_playing(true);
+        else if (station_search) radio_ui_set_playback(RadioPlaybackState::Error, "没有找到匹配的电台");
+        else radio_player_set_playing(true);
     }
     xSemaphoreGive(s_catalog_commit);
     s_catalog_running.store(false);
@@ -244,6 +254,9 @@ void radio_app_start(void) {
     s_catalog_installed.store(false); // stations were reset to presets above
     s_radio_active.store(true);
     s_ui_alive.store(true);
+    // Continuous radio playback is latency-sensitive. Keep the Wi-Fi modem
+    // awake for the radio session so HLS segment reads do not wait for DTIM.
+    WifiManager::GetInstance().SetPowerSaveLevel(WifiPowerSaveLevel::PERFORMANCE);
     radio_player_set_playing(false);
 
     // 2. 挂接全局 Wi-Fi 事件回调
@@ -322,7 +335,10 @@ void radio_app_stop(void) {
         if (radio_player_deinit(5000)) s_player_ready.store(false);
     }
 
-    // 5. 隐藏 Radio UI 并暂停高频定时器
+    // 5. Restore the app-wide balanced setting after the stream owner exits.
+    WifiManager::GetInstance().SetPowerSaveLevel(WifiPowerSaveLevel::BALANCED);
+
+    // 6. 隐藏 Radio UI 并暂停高频定时器
     radio_ui_hide();
 
     ESP_LOGI(TAG, "Radio App stopped. free=%u largest=%u",

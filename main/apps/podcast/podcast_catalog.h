@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <ctime>
 
 namespace podcast {
 
@@ -43,6 +44,7 @@ struct ProgramList {
 };
 
 bool discover(Discovery source, const char *query, const std::atomic<bool> &cancel, ProgramList &result);
+unsigned daily_start_page(Discovery source, std::time_t now);
 const char *recommended_theme_name();
 // Returns count when no title matches. Exact matches take precedence.
 unsigned match_program(const ProgramList &list, const char *query);

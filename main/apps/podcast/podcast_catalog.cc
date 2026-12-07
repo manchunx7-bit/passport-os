@@ -197,15 +197,32 @@ bool fetch_page(uint32_t album, unsigned page, const std::atomic<bool> &cancel, 
 }
 
 namespace {
+constexpr unsigned kDiscoveryPages = 12;
+constexpr std::time_t kValidEpoch = 1700000000;
+constexpr int64_t kBeijingOffsetSec = 8 * 3600;
+
+uint32_t beijing_day(std::time_t now) {
+    return now >= kValidEpoch
+        ? static_cast<uint32_t>((static_cast<int64_t>(now) + kBeijingOffsetSec) / 86400)
+        : 0;
+}
+
 unsigned theme_index() {
-    const std::time_t now = std::time(nullptr);
-    return now > 0 ? static_cast<unsigned>((static_cast<uint64_t>(now) / 86400) % 4) : 0;
+    return static_cast<unsigned>(beijing_day(std::time(nullptr)) % 8u);
 }
 } // namespace
 
 const char *recommended_theme_name() {
-    static constexpr const char *kThemes[]{"访谈", "科技", "故事", "商业"};
+    static constexpr const char *kThemes[]{
+        "访谈", "科技", "故事", "商业", "电影", "历史", "科学", "读书"
+    };
     return kThemes[theme_index()];
+}
+
+unsigned daily_start_page(Discovery source, std::time_t now) {
+    const uint32_t day = beijing_day(now);
+    if (source == Discovery::Search || day == 0) return 1u;
+    return 1u + ((day + static_cast<unsigned>(source) * 3u) % kDiscoveryPages);
 }
 
 namespace {
@@ -215,7 +232,7 @@ void sort_by_plays(ProgramList &list) {
     });
 }
 
-bool search_albums(const char *query, const std::atomic<bool> &cancel, ProgramList &result) {
+bool search_albums(const char *query, unsigned page, const std::atomic<bool> &cancel, ProgramList &result) {
     result = {};
     char encoded[190];  // up to 63 bytes when every byte needs escaping
     const auto size = query ? std::strlen(query) : 0;
@@ -233,8 +250,8 @@ bool search_albums(const char *query, const std::atomic<bool> &cancel, ProgramLi
     }
     encoded[used] = '\0';
     char url[288];
-    std::snprintf(url, sizeof(url), "http://search.ximalaya.com/front/v1?kw=%s&core=album&page=1&rows=%u",
-                  encoded, kDiscoveryLimit);
+    std::snprintf(url, sizeof(url), "http://search.ximalaya.com/front/v1?kw=%s&core=album&page=%u&rows=%u",
+                  encoded, page, kDiscoveryLimit);
     auto reader = std::unique_ptr<CatalogReader>(new (std::nothrow) CatalogReader(result));
     return fetch_json(url, cancel, reader.get());
 }
@@ -243,7 +260,10 @@ bool search_albums(const char *query, const std::atomic<bool> &cancel, ProgramLi
 bool discover(Discovery source, const char *query, const std::atomic<bool> &cancel, ProgramList &result) {
     if (source == Discovery::Hot) query = "播客";
     else if (source == Discovery::Recommended) {
-        static constexpr const char *kThemes[]{"播客 访谈", "播客 科技", "播客 故事", "播客 商业"};
+        static constexpr const char *kThemes[]{
+            "播客 访谈", "播客 科技", "播客 故事", "播客 商业",
+            "播客 电影", "播客 历史", "播客 科学", "播客 读书"
+        };
         query = kThemes[theme_index()];
     } else if (source == Discovery::Business) {
         query = "商业 财经";
@@ -260,13 +280,42 @@ bool discover(Discovery source, const char *query, const std::atomic<bool> &canc
     } else if (source == Discovery::BookClassics) {
         query = "世界名著";
     }
-    if (!search_albums(query, cancel, result)) return false;
+    // One discovery worker at a time. Offset the starting page by Beijing date
+    // so each day surfaces fresh catalogs without flash writes, while keeping
+    // per-channel refresh cursors across visits on the same day.
+    static uint8_t step[static_cast<unsigned>(Discovery::BookClassics) + 1]{};
+    static uint32_t step_day[static_cast<unsigned>(Discovery::BookClassics) + 1]{};
+    const std::time_t now = std::time(nullptr);
+    const uint32_t day = beijing_day(now);
+    const auto idx = static_cast<unsigned>(source);
+    unsigned start = 1u;
+    unsigned page = 1u;
+    if (source != Discovery::Search) {
+        if (day != step_day[idx]) {
+            step[idx] = 0;
+            step_day[idx] = day;
+        }
+        start = daily_start_page(source, now);
+        page = 1u + ((start - 1u + step[idx]) % kDiscoveryPages);
+    }
+    if (!search_albums(query, page, cancel, result)) return false;
+    if (!result.count && page > 1) {
+        page = 1u;
+        if (!search_albums(query, page, cancel, result)) return false;
+    }
+    if (source != Discovery::Search && result.count) {
+        step[idx] = static_cast<uint8_t>((page - start + kDiscoveryPages + 1u) % kDiscoveryPages);
+    }
+    if (result.count) {
+        ESP_LOGI("podcast", "Discover src=%u page=%u count=%u",
+                 static_cast<unsigned>(source), page, result.count);
+    }
     if (source == Discovery::Search) return true;
     sort_by_plays(result);
     if (source != Discovery::BookClassics) return true;
     // Half world classics, half science fiction, each in popularity order.
     std::unique_ptr<ProgramList> fiction(new (std::nothrow) ProgramList{});
-    if (!fiction || !search_albums("科幻 有声书", cancel, *fiction)) return !cancel.load() && result.count;
+    if (!fiction || !search_albums("科幻 有声书", page, cancel, *fiction)) return !cancel.load() && result.count;
     sort_by_plays(*fiction);
     result.count = std::min(result.count, kDiscoveryLimit / 2);
     for (unsigned i = 0; i < fiction->count && result.count < kDiscoveryLimit; ++i) {

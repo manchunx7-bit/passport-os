@@ -2,6 +2,7 @@
 #include "radio_player.h"
 #include "radio_stream_buffer.h"
 #include "radio_source.h"
+#include "radio_hls.h"
 
 #include "bsp_audio.h"
 #include "audio_workspace.h"
@@ -34,11 +35,25 @@
 namespace {
 
 constexpr char kTag[] = "radio_player";
-constexpr std::size_t kStreamStackBytes = 7168;
-constexpr std::size_t kInputSize = 1024;
+constexpr std::size_t kStreamStackBytes = 6144;
+constexpr std::size_t kInputSize = 4096;
+constexpr std::size_t kReaderReadSize = 1024;
 constexpr std::size_t kOutputSize = 8192;
-constexpr std::size_t kReaderStackBytes = 6144;
-static_assert(kStreamStackBytes + kInputSize + kOutputSize + kReaderStackBytes <= audio_workspace::kRealtimeBytes);
+constexpr std::size_t kReaderStackBytes = 4096;
+static_assert(kStreamStackBytes + kOutputSize + kReaderStackBytes + kInputSize <= audio_workspace::kRealtimeBytes);
+// The simple decoder can return without consuming or producing while its
+// parser advances internal state; the vendor sample simply calls it again.
+constexpr unsigned kMaxIdleDecodeCalls = 8;
+// Optional heap block appended to the reserved 16 KiB compressed FIFO. A
+// 230 kbps HLS stream drains 16 KiB in about half a second, shorter than a
+// typical segment switch. Kept at 8 KiB: once the FIFO is full the TCP window
+// and Wi-Fi RX buffers also fill, and 16 KiB left only ~9 KiB of heap.
+constexpr std::size_t kFifoExtensionBytes = 8 * 1024;
+// Free heap required before taking the extension; TS defers ~45 KiB inner-AAC
+// allocation until the first packet, whereas AAC/MP3 already claimed it in
+// open_decoder().
+constexpr std::size_t kFifoExtensionMinFreeTs = 64 * 1024;
+constexpr std::size_t kFifoExtensionMinFreeReady = 32 * 1024;
 StaticTask_t s_stream_tcb;
 StaticTask_t s_reader_tcb;
 constexpr std::size_t kLevelCount = 18;
@@ -259,9 +274,9 @@ struct StreamReader {
     uint32_t generation;
     std::atomic<bool> stop{false}, finished{false};
     std::atomic<uint32_t> max_read_ms{0}, network_bytes{0};
-    StreamReader(uint8_t *storage, std::size_t capacity, uint32_t interval,
-                 RadioSource &http, std::size_t index, uint32_t version)
-        : buffer(storage, capacity), icy(interval), source(http), station(index), generation(version) {}
+    StreamReader(uint8_t *storage, std::size_t bytes, uint8_t *extension, std::size_t extension_bytes,
+                 uint32_t interval, RadioSource &http, std::size_t index, uint32_t version)
+        : buffer(storage, bytes, extension, extension_bytes), icy(interval), source(http), station(index), generation(version) {}
 };
 
 void stream_reader_task(void *arg) {
@@ -275,10 +290,15 @@ void stream_reader_task(void *arg) {
             vTaskDelay(pdMS_TO_TICKS(5));
             continue;
         }
+        const std::size_t queued_before = reader.buffer.available();
         const int64_t begin = esp_timer_get_time();
-        const int received = reader.source.read(target, std::min<std::size_t>(room, kInputSize));
+        const int received = reader.source.read(target, std::min<std::size_t>(room, kReaderReadSize));
         const auto elapsed = static_cast<uint32_t>((esp_timer_get_time() - begin) / 1000);
         reader.max_read_ms.store(std::max(reader.max_read_ms.load(), elapsed));
+        if (elapsed >= 1500) {
+            ESP_LOGW(kTag, "Read stalled %u ms (queued before=%u now=%u)", (unsigned)elapsed,
+                     (unsigned)queued_before, (unsigned)reader.buffer.available());
+        }
         if (received < 0) {
             ESP_LOGW(kTag, "Stream read error: %d", received);
             break;
@@ -320,13 +340,32 @@ StreamResult stream_station(std::size_t station, uint32_t generation) {
     uint32_t stream_offset = s_finite_stream ? s_episode_offset.load() : 0;
     bool out_of_memory = false;
     esp_audio_simple_dec_handle_t decoder = nullptr;
-    uint8_t *input = nullptr;
-    uint8_t *output = nullptr;
+    uint8_t *output = audio_workspace::storage + kStreamStackBytes;
+    uint8_t *input = output + kOutputSize + kReaderStackBytes;
     uint8_t *compressed = nullptr;
+    uint8_t *extension = nullptr;
     if (s_finite_stream) clear_episode_levels();
 
+    // QingTing channels play from their HLS mirror; if that returns an HTTP
+    // unavailable status (e.g. 404/403/410), remember that URL and fall back
+    // immediately to the original MP3 URL.
+    static char s_qingting_no_hls_url[64] = "";
+    char hls_url[64];
+    const bool qingting = !s_finite_stream &&
+                          radio_hls::qingting_hls(preset.url, hls_url, sizeof(hls_url)) &&
+                          std::strcmp(hls_url, s_qingting_no_hls_url) != 0;
     do {
-        if (!request_still_current(generation, station) || !source.open(preset.url, stream_offset)) {
+        bool opened = request_still_current(generation, station) &&
+                      source.open(qingting ? hls_url : preset.url, qingting ? 0 : stream_offset);
+        if (!opened && qingting && !source.oom() && request_still_current(generation, station)) {
+            const int http_status = source.status();
+            if (http_status == 404 || http_status == 403 || http_status == 410) {
+                ESP_LOGW(kTag, "QingTing HLS unavailable (HTTP %d), falling back to MP3", http_status);
+                std::snprintf(s_qingting_no_hls_url, sizeof(s_qingting_no_hls_url), "%s", hls_url);
+                opened = source.open(preset.url, 0);
+            }
+        }
+        if (!opened) {
             out_of_memory = source.oom();
             break;
         }
@@ -336,28 +375,43 @@ StreamResult stream_station(std::size_t station, uint32_t generation) {
             const auto length = source.content_length();
             s_episode_total.store(length && length <= UINT32_MAX - stream_offset ? stream_offset + length : 0);
         }
-        decoder = open_decoder(s_finite_stream ? ESP_AUDIO_SIMPLE_DEC_TYPE_MP3 : source.type(), &out_of_memory);
+        const esp_audio_simple_dec_type_t dec_type = s_finite_stream ? ESP_AUDIO_SIMPLE_DEC_TYPE_MP3 : source.type();
+        decoder = open_decoder(dec_type, &out_of_memory);
         if (!decoder) break;
-        input = audio_workspace::storage + kStreamStackBytes;
-        output = input + kInputSize;
 
         // The foreground owner already reserved this contiguous FIFO. Do not
         // allocate a 16 KiB heap block after HTTP/MP3 have fragmented the heap.
-        constexpr std::size_t capacity = audio_workspace::radio::kCompressedBytes;
-        static_assert(capacity <= audio_workspace::kAuxBytes);
+        constexpr std::size_t reserved = audio_workspace::radio::kCompressedBytes;
+        static_assert(reserved <= audio_workspace::kAuxBytes);
         compressed = audio_workspace::aux();
-        StreamReader reader(compressed, capacity, source.icy_interval(), source, station, generation);
+        // Taken after the decoder so its large init block comes first; falls
+        // back to the reserved 16 KiB alone when the heap is tight.
+        const std::size_t min_free = dec_type == ESP_AUDIO_SIMPLE_DEC_TYPE_TS
+                                         ? kFifoExtensionMinFreeTs
+                                         : kFifoExtensionMinFreeReady;
+        if (esp_get_free_heap_size() >= min_free &&
+            heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) >= kFifoExtensionBytes + 4096) {
+            extension = static_cast<uint8_t *>(
+                heap_caps_malloc(kFifoExtensionBytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+        }
+        StreamReader reader(compressed, reserved, extension, extension ? kFifoExtensionBytes : 0,
+                            source.icy_interval(), source, station, generation);
+        const std::size_t capacity = reader.buffer.capacity();
+        // Priority 7, above the decoder (6): the reader only copies bytes, and draining
+        // the socket promptly keeps lwIP from dropping a live stream's small segments.
         TaskHandle_t reader_task = xTaskCreateStatic(stream_reader_task, "radio_http", kReaderStackBytes,
-            &reader, 5, reinterpret_cast<StackType_t *>(output + kOutputSize), &s_reader_tcb);
+            &reader, 7, reinterpret_cast<StackType_t *>(output + kOutputSize), &s_reader_tcb);
         if (!reader_task) break;
         ESP_LOGI(kTag, "Radio buffer: %u bytes, prefill=%u, icy=%u, free=%u",
-            (unsigned)capacity, (unsigned)(capacity / 2), (unsigned)source.icy_interval(),
+            (unsigned)capacity, (unsigned)radio_stream::resume_bytes(capacity, !s_finite_stream && source.hls()),
+            (unsigned)source.icy_interval(),
             (unsigned)esp_get_free_heap_size());
 
         report_playback(RadioPlaybackState::Buffering, "正在缓冲");
         bool decode_failed = false;
         bool format_ready = false;
         bool showing_playing = false;
+        std::size_t pending_input = 0;
         uint8_t source_channels = 1;
         uint32_t sample_rate = 0;
         // High-pass + limiter: at 100% the codec curve adds +6 dB, so loud
@@ -373,15 +427,22 @@ StreamResult stream_station(std::size_t station, uint32_t generation) {
                 reached_end = reader.source.complete();
                 break;
             }
-            // Begin at the normal refill watermark (8 KiB), retaining the full
-            // 16 KiB FIFO and the same recovery reserve after an underrun.
-            const auto resume_at = capacity / 2;
+            // Live HLS can spend several hundred milliseconds opening the next
+            // segment. Keep the larger reserve for first tune-in and every
+            // recovery so playback does not resume into the same short gap.
+            const auto resume_at = radio_stream::resume_bytes(capacity, !s_finite_stream && reader.source.hls());
             if (buffering && available < resume_at && !finished) {
                 vTaskDelay(pdMS_TO_TICKS(10));
                 continue;
             }
             buffering = false;
-            const auto received = reader.buffer.read(input, kInputSize);
+            const std::size_t input_room = kInputSize - pending_input;
+            if (!input_room) {
+                ESP_LOGE(kTag, "Decoder input carry is full: pending=%u", (unsigned)pending_input);
+                decode_failed = true;
+                break;
+            }
+            const auto received = reader.buffer.read(input + pending_input, input_room);
             if (!received) {
                 buffering = true;
                 if (s_finite_stream) clear_episode_levels();
@@ -394,11 +455,13 @@ StreamResult stream_station(std::size_t station, uint32_t generation) {
             if (s_finite_stream) stream_offset += received;
             esp_audio_simple_dec_raw_t raw = {
                 .buffer = input,
-                .len = static_cast<uint32_t>(received),
+                .len = static_cast<uint32_t>(pending_input + received),
                 .eos = false,
                 .consumed = 0,
                 .frame_recover = ESP_AUDIO_SIMPLE_DEC_RECOVERY_NONE,
             };
+            pending_input = 0;
+            unsigned idle_calls = 0;
             while (raw.len > 0 && request_still_current(generation, station)) {
                 esp_audio_simple_dec_out_t frame = {
                     .buffer = output,
@@ -406,7 +469,6 @@ StreamResult stream_station(std::size_t station, uint32_t generation) {
                     .needed_size = 0,
                     .decoded_size = 0,
                 };
-                const uint32_t before = raw.len;
                 const esp_audio_err_t result =
                     esp_audio_simple_dec_process(decoder, &raw, &frame);
                 if (result == ESP_AUDIO_ERR_BUFF_NOT_ENOUGH) {
@@ -484,11 +546,20 @@ StreamResult stream_station(std::size_t station, uint32_t generation) {
                     }
                 }
 
-                if (raw.len == before || raw.consumed == 0) {
-                    // The parser may cache a short incomplete tail. A fresh network
-                    // block is required; keeping this block would spin forever.
-                    break;
+                if (raw.consumed == 0 && frame.decoded_size == 0) {
+                    // Call again like the vendor sample; only a parser that
+                    // stays idle keeps its tail for the next network block.
+                    if (++idle_calls >= kMaxIdleDecodeCalls) break;
+                } else {
+                    idle_calls = 0;
                 }
+            }
+            if (raw.len > 0) {
+                // The simple decoder may cache an incomplete frame and leave
+                // its input tail unconsumed. Keep that tail at the front so a
+                // later network read cannot overwrite the decoder's frame.
+                std::memmove(input, raw.buffer, raw.len);
+                pending_input = raw.len;
             }
             if (out_of_memory || decode_failed) break;
             if (esp_timer_get_time() - stats_at >= 10000000) {
@@ -512,6 +583,7 @@ StreamResult stream_station(std::size_t station, uint32_t generation) {
     // compressed belongs to the shared workspace until the player is stopped.
     if (s_finite_stream) clear_episode_levels();
     if (decoder) esp_audio_simple_dec_close(decoder);
+    heap_caps_free(extension);
     out_of_memory |= source.oom();
     if (s_finite_stream && reached_end && played_audio) return StreamResult::Finished;
     if (played_audio) return StreamResult::Played;
@@ -588,7 +660,7 @@ void player_task(void *) {
             auto_skips = 0;
             report_playback(RadioPlaybackState::Reconnecting,
                                   "信号中断，正在重连");
-            for (unsigned i = 0; i < 12 && !s_shutdown_requested.load(); ++i) {
+            for (unsigned i = 0; i < 6 && request_still_current(generation, station); ++i) {
                 vTaskDelay(pdMS_TO_TICKS(100));
             }
             continue;
@@ -759,7 +831,7 @@ bool radio_player_deinit(uint32_t timeout_ms) {
 }
 
 void radio_player_set_network(bool connected) {
-    s_network_connected.store(connected, std::memory_order_release);
+    if (s_network_connected.exchange(connected) == connected) return;
     s_generation.fetch_add(1, std::memory_order_acq_rel);
 }
 

@@ -64,7 +64,7 @@ CONFIG_HTTPD_MAX_URI_LEN=256
 
 # Wi-Fi Memory Tuning
 CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=3
-CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=8
+CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=12
 CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM=8
 CONFIG_ESP_WIFI_RX_BA_WIN=4
 CONFIG_ESP_WIFI_TX_BA_WIN=4
@@ -74,6 +74,12 @@ CONFIG_ESP_WIFI_ENABLE_WPA3_SAE=y
 CONFIG_ESP_WIFI_IRAM_OPT=n
 CONFIG_ESP_WIFI_RX_IRAM_OPT=n
 CONFIG_LWIP_TCPIP_RECVMBOX_SIZE=16
+# Live MP3 CDNs (e.g. QingTing) send many small segments. With the default 6
+# slots a busy reader made lwIP refuse and silently drop data, which the server
+# only recovered after doubling retransmission timeouts (1.5 s, 3.5 s, 6.5 s).
+# 12 slots cost 24 B per TCP socket; pbuf memory stays bounded by TCP_WND.
+CONFIG_LWIP_TCP_RECVMBOX_SIZE=12
+CONFIG_LWIP_TCP_SACK_OUT=y
 CONFIG_FREERTOS_IDLE_TASK_STACKSIZE=768
 
 # Bluetooth LE (NimBLE)

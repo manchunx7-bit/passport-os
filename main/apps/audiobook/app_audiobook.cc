@@ -2,6 +2,7 @@
 // resume, continuous playback across pages and a bedtime timer. Shares the
 // podcast catalog parser and the finite-stream mode of the radio player.
 #include "apps/podcast/podcast_catalog.h"
+#include "apps/podcast/media_visuals.h"
 #include "apps/audiobook/audiobook_shelf.h"
 #include "apps/app_base.h"
 #include "apps/radio/radio_player.h"
@@ -14,6 +15,7 @@
 #include "esp_timer.h"
 #include "nvs.h"
 #include "ssid_text.h"
+#include "ui/pixel_scene.h"
 #include "ui_pixel.h"
 #include "voice_intent.h"
 #include "wifi_manager.h"
@@ -135,9 +137,21 @@ lv_obj_t *list_group = nullptr;
 lv_obj_t *player_group = nullptr;
 
 lv_obj_t *menu_count_label = nullptr;
-lv_obj_t *menu_rows[kMenuSlots]{};
-lv_obj_t *menu_bars[kMenuSlots]{};
-lv_obj_t *menu_labels[kMenuSlots]{};
+lv_obj_t *menu_hero = nullptr;
+lv_obj_t *menu_hero_tag = nullptr;
+lv_obj_t *menu_hero_meta = nullptr;
+lv_obj_t *menu_hero_title = nullptr;
+lv_obj_t *menu_tiles[4]{};
+lv_obj_t *menu_tile_labels[4]{};
+lv_obj_t *menu_tile_subs[4]{};
+lv_obj_t *menu_shelf_row = nullptr;
+lv_obj_t *menu_shelf_label = nullptr;
+lv_obj_t *menu_shelf_arrow = nullptr;
+bool menu_hero_active = false;
+bool menu_hero_has_book = false;
+uint8_t menu_hero_progress = 0;
+bool menu_tile_active[4]{};
+bool menu_shelf_active = false;
 
 lv_obj_t *list_heading = nullptr;
 lv_obj_t *list_counter = nullptr;
@@ -145,17 +159,28 @@ lv_obj_t *list_cards[kListSlots]{};
 lv_obj_t *list_bars[kListSlots]{};
 lv_obj_t *list_titles[kListSlots]{};
 lv_obj_t *list_metas[kListSlots]{};
+lv_obj_t *list_scroll = nullptr;
 lv_obj_t *list_empty = nullptr;
+unsigned scroll_first = 0;
+unsigned scroll_visible = 0;
+unsigned scroll_total = 0;
 
+lv_obj_t *player_art = nullptr;
 lv_obj_t *player_book = nullptr;
+lv_obj_t *player_status_box = nullptr;
 lv_obj_t *player_status = nullptr;
+lv_obj_t *player_sleep_pill = nullptr;
+lv_obj_t *player_sleep_label = nullptr;
+lv_obj_t *player_chapter_num = nullptr;
 lv_obj_t *player_title = nullptr;
 lv_obj_t *player_note = nullptr;
 lv_obj_t *player_meter = nullptr;
-lv_obj_t *player_bar_fill = nullptr;
+lv_obj_t *player_progress = nullptr;
 lv_obj_t *player_time = nullptr;
 lv_obj_t *player_quality = nullptr;
 uint8_t meter_value[kEpisodeMeterBars]{};
+uint32_t status_dot_color = 0;
+int progress_px = 1;
 
 std::string shown(const char *raw) {
     return passport::ssid_display(passport::fold_display_text(raw ? raw : ""), &buddy_font_16);
@@ -430,7 +455,7 @@ bool finish_fetch(Session &v) {
     if (done->cancel.load()) { delete done; return false; }
     if (!done->album) {
         if (v.view != View::Books) { delete done; return true; }
-        if (!done->ok) v.message = "书目获取失败，按确定重试";
+        if (!done->ok || (!done->books.count && v.books.count)) v.message = v.books.count ? "刷新失败 · 长按上键重试" : "书目获取失败，按确定重试";
         else {
             v.books = done->books;
             v.book_index = 0;
@@ -459,7 +484,10 @@ bool finish_fetch(Session &v) {
         v.page_data = done->result;
         v.selected = 0;
         v.message = nullptr;
-    } else v.message = fetched ? "此页没有章节" : "章节获取失败，按确定重试";
+    } else if (fetched) v.message = "此页没有章节";
+    else if (v.view == View::Chapters && v.page_data.count && page != v.page) {
+        v.message = page > v.page ? "翻页失败 · 长按下键重试" : "翻页失败 · 长按上键重试";
+    } else v.message = "章节获取失败，按确定重试";
     delete done;
 
     if (v.advancing) {
@@ -597,11 +625,9 @@ void format_chapter_meta(const Session &v, unsigned index, char *out, std::size_
 
 unsigned menu_entries(const Session &v, Entry *out) {
     unsigned count = 0;
-    if (v.shelf.count) {
-        out[count++] = Entry::Resume;
-        out[count++] = Entry::Shelf;
-    }
+    if (v.shelf.count) out[count++] = Entry::Resume;
     for (Entry e : {Entry::Hot, Entry::Mystery, Entry::History, Entry::Classics}) out[count++] = e;
+    if (v.shelf.count) out[count++] = Entry::Shelf;
     return count;
 }
 
@@ -628,6 +654,63 @@ void update_status_bar(bool force) {
                            ok ? UI_TEXT : UI_TEXT_DIM);
 }
 
+void draw_menu_hero(lv_event_t *event) {
+    pixel_scene::Ink ink(event);
+    const bool studio = ui_theme_is_studio();
+    const uint32_t spine = studio ? UI_TERTIARY : UI_ACCENT;
+    const uint32_t ribbon = studio ? UI_WARNING : UI_ACCENT;
+    if (menu_hero_active) media_visuals::draw_active_bar(ink, 66, spine);
+    media_visuals::draw_mini_book(ink, 12, 18, spine, ribbon);
+    if (menu_hero_has_book) {
+        ink.rbox(46, 54, 156, 4, UI_BORDER, studio ? 2 : 0);
+        if (menu_hero_progress > 0) {
+            const int fill_w = std::max(4, 156 * int(menu_hero_progress) / 100);
+            ink.rbox(46, 54, fill_w, 4, spine, studio ? 2 : 0);
+        }
+    }
+}
+
+void draw_menu_tile(lv_event_t *event) {
+    const auto idx = static_cast<unsigned>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(event)));
+    if (idx >= 4) return;
+    if (!menu_tile_active[idx]) return;
+    pixel_scene::Ink ink(event);
+    media_visuals::draw_active_bar(ink, 48, ui_theme_is_studio() ? UI_TERTIARY : UI_ACCENT);
+}
+
+void draw_menu_shelf(lv_event_t *event) {
+    pixel_scene::Ink ink(event);
+    const bool studio = ui_theme_is_studio();
+    if (menu_shelf_active) {
+        media_visuals::draw_active_bar(ink, 30, studio ? UI_TERTIARY : UI_ACCENT);
+    }
+    media_visuals::draw_bitmap(ink, 11, 9, media_visuals::kIconShelf,
+                               studio ? UI_TERTIARY : UI_ACCENT, 1);
+}
+
+void draw_list_scroll(lv_event_t *event) {
+    pixel_scene::Ink ink(event);
+    media_visuals::draw_scrollbar(ink, 198, scroll_first, scroll_visible, scroll_total, UI_ACCENT);
+}
+
+void draw_player_art(lv_event_t *event) {
+    pixel_scene::Ink ink(event);
+    const bool studio = ui_theme_is_studio();
+    media_visuals::draw_hero_book(ink, 0, 0, studio ? UI_TERTIARY : UI_ACCENT,
+                                  studio ? UI_WARNING : UI_ACCENT);
+}
+
+void draw_status_badge(lv_event_t *event) {
+    pixel_scene::Ink ink(event);
+    media_visuals::draw_status_dot(ink, 6, 8, status_dot_color ? status_dot_color : UI_TEXT_DIM);
+}
+
+void draw_player_progress(lv_event_t *event) {
+    pixel_scene::Ink ink(event);
+    const bool studio = ui_theme_is_studio();
+    media_visuals::draw_progress_bar(ink, 216, 10, progress_px, studio ? UI_TERTIARY : UI_ACCENT);
+}
+
 void draw_meter(lv_event_t *event) {
     lv_area_t area;
     lv_obj_get_coords(player_meter, &area);
@@ -638,7 +721,7 @@ void draw_meter(lv_event_t *event) {
     if (studio) ink.radius = 2;
     for (std::size_t i = 0; i < kEpisodeMeterBars; ++i) {
         const uint8_t value = meter_value[i];
-        const int height = 2 + value * 22 / 100;
+        const int height = 2 + value * 28 / 100;
         ink.bg_color = lv_color_hex(studio
             ? ui_studio_meter_color(static_cast<unsigned>(i), static_cast<unsigned>(kEpisodeMeterBars), value)
             : (value > 85 ? UI_RED : value > 62 ? UI_AMBER : value ? UI_GRASS : UI_BORDER));
@@ -670,9 +753,13 @@ void show_group(lv_obj_t *active) {
     for (lv_obj_t *g : {menu_group, list_group, player_group}) set_visible(g, g == active);
 }
 
+void style_card_box(lv_obj_t *box, bool active) {
+    ui_pixel_bg_color(box, active ? UI_SURFACE_ALT : UI_SURFACE);
+    set_border_color(box, active ? (ui_theme_is_studio() ? UI_ACCENT : UI_AMBER) : UI_BORDER);
+}
+
 void style_row(lv_obj_t *row, lv_obj_t *bar, bool active) {
-    ui_pixel_bg_color(row, active ? UI_SURFACE_ALT : UI_SURFACE);
-    set_border_color(row, active ? (ui_theme_is_studio() ? UI_ACCENT : UI_AMBER) : UI_BORDER);
+    style_card_box(row, active);
     set_visible(bar, active);
 }
 
@@ -684,27 +771,75 @@ void refresh_menu(Session &v) {
     char counter[16];
     std::snprintf(counter, sizeof(counter), "%02u / %02u", v.menu + 1, count);
     ui_pixel_label_set_text(menu_count_label, counter);
-    for (std::size_t i = 0; i < kMenuSlots; ++i) {
-        if (i >= count) { set_visible(menu_rows[i], false); continue; }
-        set_visible(menu_rows[i], true);
-        const bool active = i == v.menu;
-        style_row(menu_rows[i], menu_bars[i], active);
-        const Entry entry = entries[i];
-        ui_pixel_text_color(menu_labels[i], active ? UI_TEXT : entry == Entry::Resume ? UI_ACCENT : UI_TEXT_DIM);
-        char text[64];
-        switch (entry) {
-            case Entry::Resume:
-                ui_pixel_label_set_text(menu_labels[i], ("继续 · " + shown(v.shelf.books[0].title)).c_str());
-                continue;
-            case Entry::Shelf:
-                std::snprintf(text, sizeof(text), "我的书架 (%u)", unsigned(v.shelf.count));
-                break;
-            case Entry::Hot: std::snprintf(text, sizeof(text), "%s", feed_name(Feed::Hot)); break;
-            case Entry::Mystery: std::snprintf(text, sizeof(text), "%s", feed_name(Feed::Mystery)); break;
-            case Entry::History: std::snprintf(text, sizeof(text), "%s", feed_name(Feed::History)); break;
-            case Entry::Classics: std::snprintf(text, sizeof(text), "%s", feed_name(Feed::Classics)); break;
+
+    const bool has_shelf = v.shelf.count > 0;
+    const Entry active_entry = entries[v.menu];
+    const bool hero_active = has_shelf && active_entry == Entry::Resume;
+    uint8_t hero_prog = 0;
+    if (has_shelf) {
+        const Book &b = v.shelf.books[0];
+        if (b.offset == kFinished) hero_prog = 100;
+        else if (b.tracks && b.chapter) hero_prog = static_cast<uint8_t>(std::clamp<unsigned>(b.chapter * 100 / b.tracks, 6, 100));
+        else if (b.chapter) hero_prog = 15;
+    }
+    style_card_box(menu_hero, hero_active);
+    if (hero_active != menu_hero_active || has_shelf != menu_hero_has_book || hero_prog != menu_hero_progress) {
+        menu_hero_active = hero_active;
+        menu_hero_has_book = has_shelf;
+        menu_hero_progress = hero_prog;
+        lv_obj_invalidate(menu_hero);
+    }
+    if (has_shelf) {
+        const Book &b = v.shelf.books[0];
+        ui_pixel_label_set_text(menu_hero_tag, "继续收听");
+        ui_pixel_text_color(menu_hero_tag, hero_active ? UI_ACCENT : UI_TERTIARY);
+        char meta[28] = "";
+        if (b.tracks && b.chapter) {
+            std::snprintf(meta, sizeof(meta), "%lu/%lu",
+                          static_cast<unsigned long>(b.chapter),
+                          static_cast<unsigned long>(b.tracks));
+        } else if (b.chapter) {
+            std::snprintf(meta, sizeof(meta), "CH %lu", static_cast<unsigned long>(b.chapter));
         }
-        ui_pixel_label_set_text(menu_labels[i], text);
+        ui_pixel_label_set_text(menu_hero_meta, meta);
+        ui_pixel_label_set_text(menu_hero_title, shown(b.title).c_str());
+        ui_pixel_text_color(menu_hero_title, hero_active ? UI_TEXT : UI_TEXT_DIM);
+    } else {
+        ui_pixel_label_set_text(menu_hero_tag, "口袋书架");
+        ui_pixel_text_color(menu_hero_tag, UI_ACCENT);
+        ui_pixel_label_set_text(menu_hero_meta, "");
+        ui_pixel_label_set_text(menu_hero_title, "选分类或双击小智点书");
+        ui_pixel_text_color(menu_hero_title, UI_TEXT_DIM);
+    }
+
+    static constexpr Entry kTileEntries[4] = {Entry::Hot, Entry::Mystery, Entry::History, Entry::Classics};
+    static constexpr const char *kTileTitles[4] = {"热播有声书", "悬疑推理", "历史评书", "名著科幻"};
+    static constexpr const char *kTileSubs[4] = {"热门榜", "烧脑精选", "说书江湖", "经典必听"};
+    for (unsigned t = 0; t < 4; ++t) {
+        const bool active = active_entry == kTileEntries[t];
+        style_card_box(menu_tiles[t], active);
+        if (active != menu_tile_active[t]) {
+            menu_tile_active[t] = active;
+            lv_obj_invalidate(menu_tiles[t]);
+        }
+        ui_pixel_label_set_text(menu_tile_labels[t], kTileTitles[t]);
+        ui_pixel_text_color(menu_tile_labels[t], active ? UI_TEXT : UI_TEXT_DIM);
+        ui_pixel_label_set_text(menu_tile_subs[t], kTileSubs[t]);
+    }
+
+    set_visible(menu_shelf_row, has_shelf);
+    if (has_shelf) {
+        const bool shelf_active = active_entry == Entry::Shelf;
+        style_card_box(menu_shelf_row, shelf_active);
+        if (shelf_active != menu_shelf_active) {
+            menu_shelf_active = shelf_active;
+            lv_obj_invalidate(menu_shelf_row);
+        }
+        char shelf_text[32];
+        std::snprintf(shelf_text, sizeof(shelf_text), "我的书架 (%u)", unsigned(v.shelf.count));
+        ui_pixel_label_set_text(menu_shelf_label, shelf_text);
+        ui_pixel_text_color(menu_shelf_label, shelf_active ? UI_TEXT : UI_TEXT_DIM);
+        ui_pixel_text_color(menu_shelf_arrow, shelf_active ? UI_ACCENT : UI_TEXT_DIM);
     }
     set_footer(v.message ? v.message : "上下选择 · 确定打开", "双击小智点书 · 长按返回");
 }
@@ -762,13 +897,20 @@ void refresh_list(Session &v) {
         ui_pixel_label_set_text(list_titles[r], shown(title).c_str());
         ui_pixel_label_set_text(list_metas[r], meta);
     }
+    set_visible(list_scroll, total > kListSlots);
+    if (first != scroll_first || visible != scroll_visible || total != scroll_total) {
+        scroll_first = first;
+        scroll_visible = visible;
+        scroll_total = total;
+        if (list_scroll) lv_obj_invalidate(list_scroll);
+    }
     set_visible(list_empty, visible == 0);
     if (!visible) {
         ui_pixel_label_set_text(list_empty, v.message ? v.message
             : v.view == View::Shelf ? "书架还是空的" : "暂无内容");
     }
     if (v.view == View::Shelf) set_footer(v.message ? v.message : "确定续听 · 长按上移出", "长按确定返回");
-    else if (v.view == View::Books) set_footer(v.message ? v.message : "上下选择 · 确定选章", "长按确定返回");
+    else if (v.view == View::Books) set_footer(v.message ? v.message : "上下选择 · 确定选章", "长按上刷新 · 长按确定返回");
     else set_footer(v.message ? v.message : "上下选章 · 长按上下翻页", "长按确定返回");
 }
 
@@ -776,39 +918,80 @@ void refresh_player(Session &v) {
     show_group(player_group);
     const auto playback = v.player_ready ? radio_player_episode() : EpisodePlayback{};
     const auto &ep = v.page_data.episodes[std::min<unsigned>(v.selected, kPageSize - 1)];
-    ui_pixel_label_set_text(player_book, shown(v.book.title).c_str());
-    char chapter_title[sizeof(ep.title) + 24];
-    std::snprintf(chapter_title, sizeof(chapter_title), "第%lu集  %s",
-                  static_cast<unsigned long>(chapter_number(v, v.selected)), ep.title);
-    ui_pixel_label_set_text(player_title, shown(chapter_title).c_str());
+    const uint32_t ch = chapter_number(v, v.selected);
 
+    char ch_digits[16];
+    if (ch < 1000) std::snprintf(ch_digits, sizeof(ch_digits), "%03lu", static_cast<unsigned long>(ch));
+    else std::snprintf(ch_digits, sizeof(ch_digits), "%lu", static_cast<unsigned long>(ch));
+    ui_pixel_label_set_text(player_chapter_num, ch_digits);
+
+    if (v.book.tracks) {
+        char book_line[128];
+        std::snprintf(book_line, sizeof(book_line), "%s · %lu集",
+                      shown(v.book.title).c_str(), static_cast<unsigned long>(v.book.tracks));
+        ui_pixel_label_set_text(player_book, book_line);
+    } else {
+        ui_pixel_label_set_text(player_book, shown(v.book.title).c_str());
+    }
+
+    const std::string ep_shown = shown(ep.title);
+    if (!ep_shown.empty()) {
+        ui_pixel_label_set_text(player_title, ep_shown.c_str());
+    } else {
+        char fallback[24];
+        std::snprintf(fallback, sizeof(fallback), "第%lu集", static_cast<unsigned long>(ch));
+        ui_pixel_label_set_text(player_title, fallback);
+    }
+
+    uint32_t dot_col = UI_TEXT_DIM;
+    bool vol_showing = false;
     if (v.volume_notice && static_cast<int32_t>(lv_tick_get() - v.volume_until_ms) < 0) {
+        vol_showing = true;
         char vol[24];
         std::snprintf(vol, sizeof(vol), "音量 %u%%", unsigned(radio_player_volume()));
         ui_pixel_label_set_text(player_status, vol);
         ui_pixel_text_color(player_status, UI_AMBER);
+        dot_col = UI_AMBER;
     } else {
         v.volume_notice = false;
-        ui_pixel_label_set_text(player_status, v.started || v.player_ready ? status_text(playback.state) : "");
-        ui_pixel_text_color(player_status, status_color(playback.state));
+        ui_pixel_label_set_text(player_status, v.started || v.player_ready ? status_text(playback.state) : "准备中");
+        dot_col = v.started || v.player_ready ? status_color(playback.state) : UI_TEXT_DIM;
+        ui_pixel_text_color(player_status, dot_col);
+    }
+    lv_obj_set_width(player_status_box, vol_showing ? 110 : 82);
+    lv_obj_set_width(player_status, vol_showing ? 90 : 62);
+    if (dot_col != status_dot_color) {
+        status_dot_color = dot_col;
+        lv_obj_invalidate(player_status_box);
     }
 
-    char sleep_note[40];
-    const char *note = v.message;
-    uint32_t note_color = UI_WARNING;
-    if (!note && v.started && playback.state == RadioPlaybackState::Error) note = "播放中断，按确定重试";
-    if (!note && v.sleep_chapter) { note = "本章播完后关机"; note_color = UI_ACCENT; }
-    if (!note && v.sleep_deadline) {
-        const int64_t left = std::max<int64_t>(0, v.sleep_deadline - esp_timer_get_time()) / 1000000;
-        std::snprintf(sleep_note, sizeof(sleep_note), "定时 %02u:%02u 后关机",
-                      unsigned(left / 60), unsigned(left % 60));
-        note = sleep_note;
-        note_color = UI_ACCENT;
+    const bool has_sleep = !vol_showing && (v.sleep_chapter || v.sleep_deadline != 0);
+    set_visible(player_sleep_pill, has_sleep);
+    if (has_sleep) {
+        if (v.sleep_chapter) {
+            lv_obj_set_style_text_font(player_sleep_label, &buddy_font_16, 0);
+            lv_obj_set_pos(player_sleep_label, 4, 0);
+            lv_obj_set_height(player_sleep_label, 20);
+            ui_pixel_label_set_text(player_sleep_label, "本章停");
+            ui_pixel_text_color(player_sleep_label, UI_ACCENT);
+        } else {
+            const int64_t left = std::max<int64_t>(0, v.sleep_deadline - esp_timer_get_time()) / 1000000;
+            char sb[16];
+            std::snprintf(sb, sizeof(sb), "%02u:%02u", unsigned(left / 60), unsigned(left % 60));
+            lv_obj_set_style_text_font(player_sleep_label, &lv_font_montserrat_14, 0);
+            lv_obj_set_pos(player_sleep_label, 4, 3);
+            lv_obj_set_height(player_sleep_label, 18);
+            ui_pixel_label_set_text(player_sleep_label, sb);
+            ui_pixel_text_color(player_sleep_label, ui_theme_is_studio() ? UI_SECONDARY : UI_ACCENT);
+        }
     }
+
+    const char *note = v.message;
+    if (!note && v.started && playback.state == RadioPlaybackState::Error) note = "播放中断，按确定重试";
     set_visible(player_note, note != nullptr);
     if (note) {
         ui_pixel_label_set_text(player_note, note);
-        ui_pixel_text_color(player_note, note_color);
+        ui_pixel_text_color(player_note, UI_WARNING);
     }
 
     char time_buf[32];
@@ -826,7 +1009,10 @@ void refresh_player(Session &v) {
     } else {
         std::snprintf(time_buf, sizeof(time_buf), "00:00 / --:--");
     }
-    lv_obj_set_width(player_bar_fill, bar_w);
+    if (bar_w != progress_px) {
+        progress_px = bar_w;
+        lv_obj_invalidate(player_progress);
+    }
     ui_pixel_label_set_text(player_time, time_buf);
     ui_pixel_label_set_text(player_quality, v.backup_active ? "32K" : "64K");
     set_footer("确定暂停 · 上下音量", "长按上定时 · 长按下切章");
@@ -970,22 +1156,65 @@ void build_ui() {
     lv_obj_align(name, LV_ALIGN_LEFT_MID, 42, 0);
     battery = ui_pixel_battery_create(top, UI_STATUS_BATTERY_X, 6, UI_TEXT, &lv_font_montserrat_14);
 
+    const bool studio = ui_theme_is_studio();
+
     menu_group = make_group(screen);
-    make_label(menu_group, "喜马拉雅有声书", 12, 34, 144, 20, UI_TEXT_DIM);
-    menu_count_label = make_label(menu_group, "", 160, 36, 68, 18, UI_TEXT_DIM,
+    make_label(menu_group, "喜马拉雅 · 口袋书架", 12, 32, 160, 20, UI_TEXT_DIM);
+    menu_count_label = make_label(menu_group, "", 174, 34, 54, 18, UI_TEXT_DIM,
                                   &lv_font_montserrat_14, LV_TEXT_ALIGN_RIGHT);
-    for (std::size_t i = 0; i < kMenuSlots; ++i) {
-        const int y = 58 + static_cast<int>(i) * 33;
-        menu_rows[i] = make_box(menu_group, 12, y, 216, 30, UI_SURFACE);
-        lv_obj_set_style_border_width(menu_rows[i], 1, 0);
-        lv_obj_set_style_border_color(menu_rows[i], lv_color_hex(UI_BORDER), 0);
-        if (ui_theme_is_studio()) lv_obj_set_style_radius(menu_rows[i], 6, 0);
-        menu_bars[i] = make_accent_bar(menu_rows[i], 30);
-        menu_labels[i] = ui_pixel_label(menu_rows[i], "", &buddy_font_16, UI_TEXT_DIM);
-        lv_obj_set_pos(menu_labels[i], 10, 5);
-        lv_obj_set_size(menu_labels[i], 196, 20);
-        lv_label_set_long_mode(menu_labels[i], LV_LABEL_LONG_DOT);
+    menu_hero_active = menu_hero_has_book = menu_shelf_active = false;
+    menu_hero_progress = 0;
+    for (bool &a : menu_tile_active) a = false;
+
+    menu_hero = make_box(menu_group, 12, 54, 216, 66, UI_SURFACE);
+    lv_obj_set_style_border_width(menu_hero, 1, 0);
+    lv_obj_set_style_border_color(menu_hero, lv_color_hex(UI_BORDER), 0);
+    if (studio) lv_obj_set_style_radius(menu_hero, 8, 0);
+    lv_obj_add_event_cb(menu_hero, draw_menu_hero, LV_EVENT_DRAW_MAIN_END, nullptr);
+    menu_hero_tag = ui_pixel_label(menu_hero, "", &buddy_font_16, UI_ACCENT);
+    lv_obj_set_pos(menu_hero_tag, 46, 6);
+    lv_obj_set_size(menu_hero_tag, 80, 20);
+    menu_hero_meta = ui_pixel_label(menu_hero, "", &lv_font_montserrat_14, UI_TEXT_DIM);
+    lv_obj_set_pos(menu_hero_meta, 128, 8);
+    lv_obj_set_size(menu_hero_meta, 76, 18);
+    lv_obj_set_style_text_align(menu_hero_meta, LV_TEXT_ALIGN_RIGHT, 0);
+    menu_hero_title = ui_pixel_label(menu_hero, "", &buddy_font_16, UI_TEXT);
+    lv_obj_set_pos(menu_hero_title, 46, 28);
+    lv_obj_set_size(menu_hero_title, 160, 22);
+    lv_label_set_long_mode(menu_hero_title, LV_LABEL_LONG_DOT);
+
+    for (unsigned t = 0; t < 4; ++t) {
+        const int gx = 12 + static_cast<int>(t % 2) * 112;
+        const int gy = 126 + static_cast<int>(t / 2) * 52;
+        menu_tiles[t] = make_box(menu_group, gx, gy, 104, 48, UI_SURFACE);
+        lv_obj_set_style_border_width(menu_tiles[t], 1, 0);
+        lv_obj_set_style_border_color(menu_tiles[t], lv_color_hex(UI_BORDER), 0);
+        if (studio) lv_obj_set_style_radius(menu_tiles[t], 8, 0);
+        lv_obj_add_event_cb(menu_tiles[t], draw_menu_tile, LV_EVENT_DRAW_MAIN_END,
+                            reinterpret_cast<void *>(static_cast<uintptr_t>(t)));
+        menu_tile_labels[t] = ui_pixel_label(menu_tiles[t], "", &buddy_font_16, UI_TEXT_DIM);
+        lv_obj_set_pos(menu_tile_labels[t], 12, 4);
+        lv_obj_set_size(menu_tile_labels[t], 84, 20);
+        lv_label_set_long_mode(menu_tile_labels[t], LV_LABEL_LONG_DOT);
+        menu_tile_subs[t] = ui_pixel_label(menu_tiles[t], "", &buddy_font_16, UI_TEXT_DIM);
+        lv_obj_set_pos(menu_tile_subs[t], 12, 24);
+        lv_obj_set_size(menu_tile_subs[t], 84, 20);
+        lv_label_set_long_mode(menu_tile_subs[t], LV_LABEL_LONG_DOT);
+        lv_obj_set_style_text_opa(menu_tile_subs[t], LV_OPA_70, 0);
     }
+
+    menu_shelf_row = make_box(menu_group, 12, 234, 216, 30, UI_SURFACE);
+    lv_obj_set_style_border_width(menu_shelf_row, 1, 0);
+    lv_obj_set_style_border_color(menu_shelf_row, lv_color_hex(UI_BORDER), 0);
+    if (studio) lv_obj_set_style_radius(menu_shelf_row, 6, 0);
+    lv_obj_add_event_cb(menu_shelf_row, draw_menu_shelf, LV_EVENT_DRAW_MAIN_END, nullptr);
+    menu_shelf_label = ui_pixel_label(menu_shelf_row, "", &buddy_font_16, UI_TEXT_DIM);
+    lv_obj_set_pos(menu_shelf_label, 28, 5);
+    lv_obj_set_size(menu_shelf_label, 148, 20);
+    menu_shelf_arrow = ui_pixel_label(menu_shelf_row, ">", &lv_font_montserrat_14, UI_TEXT_DIM);
+    lv_obj_set_pos(menu_shelf_arrow, 182, 7);
+    lv_obj_set_size(menu_shelf_arrow, 22, 18);
+    lv_obj_set_style_text_align(menu_shelf_arrow, LV_TEXT_ALIGN_RIGHT, 0);
 
     list_group = make_group(screen);
     list_heading = make_label(list_group, "", 12, 34, 136, 20, UI_ACCENT);
@@ -993,55 +1222,81 @@ void build_ui() {
                               &buddy_font_16, LV_TEXT_ALIGN_RIGHT);
     for (std::size_t r = 0; r < kListSlots; ++r) {
         const int y = 60 + static_cast<int>(r) * 68;
-        list_cards[r] = make_box(list_group, 12, y, 216, 62, UI_SURFACE);
+        list_cards[r] = make_box(list_group, 12, y, 212, 62, UI_SURFACE);
         lv_obj_set_style_border_width(list_cards[r], 1, 0);
         lv_obj_set_style_border_color(list_cards[r], lv_color_hex(UI_BORDER), 0);
-        if (ui_theme_is_studio()) lv_obj_set_style_radius(list_cards[r], 8, 0);
+        if (studio) lv_obj_set_style_radius(list_cards[r], 8, 0);
         list_bars[r] = make_accent_bar(list_cards[r], 62);
         list_titles[r] = ui_pixel_label(list_cards[r], "", &buddy_font_16, UI_TEXT_DIM);
         lv_obj_set_pos(list_titles[r], 10, 7);
-        lv_obj_set_size(list_titles[r], 196, 22);
+        lv_obj_set_size(list_titles[r], 192, 22);
         lv_label_set_long_mode(list_titles[r], LV_LABEL_LONG_DOT);
         list_metas[r] = ui_pixel_label(list_cards[r], "", &buddy_font_16, UI_TEXT_DIM);
         lv_obj_set_pos(list_metas[r], 10, 35);
-        lv_obj_set_size(list_metas[r], 196, 20);
+        lv_obj_set_size(list_metas[r], 192, 20);
         lv_label_set_long_mode(list_metas[r], LV_LABEL_LONG_DOT);
     }
+    scroll_first = scroll_visible = scroll_total = 0;
+    list_scroll = make_box(list_group, 230, 60, 3, 198, UI_BG);
+    lv_obj_set_style_bg_opa(list_scroll, LV_OPA_TRANSP, 0);
+    lv_obj_add_event_cb(list_scroll, draw_list_scroll, LV_EVENT_DRAW_MAIN, nullptr);
     list_empty = make_label(list_group, "", 12, 132, 216, 48, UI_TEXT_DIM,
                             &buddy_font_16, LV_TEXT_ALIGN_CENTER, LV_LABEL_LONG_WRAP);
 
     player_group = make_group(screen);
-    player_book = make_label(player_group, "", 12, 36, 124, 20, UI_TEXT_DIM);
-    player_status = make_label(player_group, "", 140, 36, 88, 20, UI_TEXT_DIM,
-                               &buddy_font_16, LV_TEXT_ALIGN_RIGHT);
-    lv_obj_t *title_card = make_box(player_group, 12, 64, 216, 96, UI_SURFACE);
+    player_art = make_box(player_group, 12, 34, 64, 74, UI_BG);
+    lv_obj_set_style_bg_opa(player_art, LV_OPA_TRANSP, 0);
+    lv_obj_add_event_cb(player_art, draw_player_art, LV_EVENT_DRAW_MAIN, nullptr);
+
+    status_dot_color = 0;
+    player_status_box = make_box(player_group, 86, 33, 82, 22, UI_SURFACE_ALT);
+    lv_obj_set_style_border_width(player_status_box, 1, 0);
+    lv_obj_set_style_border_color(player_status_box, lv_color_hex(UI_BORDER), 0);
+    if (studio) lv_obj_set_style_radius(player_status_box, 4, 0);
+    lv_obj_add_event_cb(player_status_box, draw_status_badge, LV_EVENT_DRAW_MAIN, nullptr);
+    player_status = ui_pixel_label(player_status_box, "", &buddy_font_16, UI_TEXT_DIM);
+    lv_obj_set_pos(player_status, 15, 0);
+    lv_obj_set_size(player_status, 62, 20);
+
+    player_sleep_pill = make_box(player_group, 172, 33, 56, 22, UI_SURFACE);
+    lv_obj_set_style_border_width(player_sleep_pill, 1, 0);
+    lv_obj_set_style_border_color(player_sleep_pill, lv_color_hex(UI_BORDER), 0);
+    if (studio) lv_obj_set_style_radius(player_sleep_pill, 4, 0);
+    lv_obj_add_flag(player_sleep_pill, LV_OBJ_FLAG_HIDDEN);
+    player_sleep_label = ui_pixel_label(player_sleep_pill, "", &lv_font_montserrat_14, UI_ACCENT);
+    lv_obj_set_pos(player_sleep_label, 4, 3);
+    lv_obj_set_size(player_sleep_label, 48, 18);
+    lv_obj_set_style_text_align(player_sleep_label, LV_TEXT_ALIGN_CENTER, 0);
+
+    make_label(player_group, "CH", 86, 68, 24, 18, UI_TEXT_DIM, &lv_font_montserrat_14);
+    player_chapter_num = make_label(player_group, "001", 112, 56, 116, 34, UI_TEXT, &ui_digits_32);
+    player_book = make_label(player_group, "", 86, 92, 142, 20, UI_TEXT_DIM);
+
+    lv_obj_t *title_card = make_box(player_group, 12, 116, 216, 54, UI_SURFACE);
     lv_obj_set_style_border_width(title_card, 1, 0);
     lv_obj_set_style_border_color(title_card, lv_color_hex(UI_BORDER), 0);
-    if (ui_theme_is_studio()) lv_obj_set_style_radius(title_card, 8, 0);
-    make_accent_bar(title_card, 18);
+    if (studio) lv_obj_set_style_radius(title_card, 8, 0);
+    make_accent_bar(title_card, 54);
     player_title = ui_pixel_label(title_card, "", &buddy_font_16, UI_TEXT);
-    lv_obj_set_pos(player_title, 12, 10);
-    lv_obj_set_size(player_title, 192, 76);
+    lv_obj_set_pos(player_title, 12, 6);
+    lv_obj_set_size(player_title, 192, 42);
     lv_label_set_long_mode(player_title, LV_LABEL_LONG_WRAP);
-    lv_obj_set_style_text_line_space(player_title, 4, 0);
+    lv_obj_set_style_text_line_space(player_title, 2, 0);
 
-    player_note = make_label(player_group, "", 12, 166, 216, 20, UI_WARNING,
+    player_note = make_label(player_group, "", 12, 172, 216, 20, UI_WARNING,
                              &buddy_font_16, LV_TEXT_ALIGN_CENTER);
-    player_meter = make_box(player_group, 12, 194, 216, 24, UI_BG);
+    player_meter = make_box(player_group, 12, 194, 216, 30, UI_BG);
     std::memset(meter_value, 0, sizeof(meter_value));
     lv_obj_add_event_cb(player_meter, draw_meter, LV_EVENT_DRAW_MAIN, nullptr);
 
-    const bool studio = ui_theme_is_studio();
-    lv_obj_t *track = make_box(player_group, 12, 228, 216, studio ? 4 : 3,
-                               studio ? UI_SURFACE_ALT : UI_BORDER);
-    player_bar_fill = make_box(player_group, 12, 228, 1, studio ? 4 : 3, UI_ACCENT);
-    if (studio) {
-        lv_obj_set_style_radius(track, 2, 0);
-        lv_obj_set_style_radius(player_bar_fill, 2, 0);
-    }
-    player_time = make_label(player_group, "", 12, 238, 146, 20, UI_TEXT_DIM,
+    progress_px = 1;
+    player_progress = make_box(player_group, 12, 231, 216, 10, UI_BG);
+    lv_obj_set_style_bg_opa(player_progress, LV_OPA_TRANSP, 0);
+    lv_obj_add_event_cb(player_progress, draw_player_progress, LV_EVENT_DRAW_MAIN, nullptr);
+
+    player_time = make_label(player_group, "", 12, 245, 142, 20, UI_TEXT_DIM,
                              &lv_font_montserrat_14, LV_TEXT_ALIGN_LEFT);
-    player_quality = make_label(player_group, "", 160, 238, 68, 20, UI_TEXT_DIM,
+    player_quality = make_label(player_group, "", 158, 245, 70, 20, UI_TEXT_DIM,
                                 &lv_font_montserrat_14, LV_TEXT_ALIGN_RIGHT);
 
     footer_primary = ui_pixel_footer(screen, "", "", &buddy_font_16);
@@ -1116,12 +1371,21 @@ void stop() {
     if (screen) { lv_obj_delete(screen); screen = nullptr; }
     menu_group = list_group = player_group = nullptr;
     footer_primary = footer_secondary = nullptr;
-    menu_count_label = list_heading = list_counter = list_empty = nullptr;
-    player_book = player_status = player_title = player_note = nullptr;
-    player_meter = player_bar_fill = player_time = player_quality = nullptr;
+    menu_count_label = list_heading = list_counter = list_scroll = list_empty = nullptr;
+    menu_hero = menu_hero_tag = menu_hero_meta = menu_hero_title = nullptr;
+    menu_shelf_row = menu_shelf_label = menu_shelf_arrow = nullptr;
+    for (std::size_t i = 0; i < 4; ++i) menu_tiles[i] = menu_tile_labels[i] = menu_tile_subs[i] = nullptr;
+    menu_hero_active = menu_hero_has_book = menu_shelf_active = false;
+    menu_hero_progress = 0;
+    for (bool &a : menu_tile_active) a = false;
+    scroll_first = scroll_visible = scroll_total = 0;
+    player_art = player_book = player_status_box = player_status = nullptr;
+    player_sleep_pill = player_sleep_label = player_chapter_num = nullptr;
+    player_title = player_note = player_meter = player_progress = player_time = player_quality = nullptr;
+    status_dot_color = 0;
+    progress_px = 1;
     for (auto &bar : wifi_bars) bar = nullptr;
     battery = {};
-    for (std::size_t i = 0; i < kMenuSlots; ++i) menu_rows[i] = menu_bars[i] = menu_labels[i] = nullptr;
     for (std::size_t i = 0; i < kListSlots; ++i) list_cards[i] = list_bars[i] = list_titles[i] = list_metas[i] = nullptr;
     std::memset(meter_value, 0, sizeof(meter_value));
     delete session;
@@ -1190,8 +1454,8 @@ void on_key(uint8_t button, app_btn_event_t event, uint16_t) {
         else if (button == BSP_BTN_OK) resume_book(v, v.shelf_index, View::Shelf);
     } else if (v.view == View::Books && !request) {
         if (event == BTN_EVT_CLICK) {
-            if (button == BSP_BTN_UP && v.book_index) --v.book_index;
-            if (button == BSP_BTN_DOWN && v.book_index + 1 < v.books.count) ++v.book_index;
+            if (button == BSP_BTN_UP && v.book_index) { --v.book_index; v.message = nullptr; }
+            if (button == BSP_BTN_DOWN && v.book_index + 1 < v.books.count) { ++v.book_index; v.message = nullptr; }
             if (button == BSP_BTN_OK) {
                 if (v.books.count) open_book(v, book_from_listing(v, v.books.items[v.book_index]), View::Books);
                 else fetch(v, false);
@@ -1203,8 +1467,8 @@ void on_key(uint8_t button, app_btn_event_t event, uint16_t) {
         if (event == BTN_EVT_LONG) {
             if (button == BSP_BTN_UP && v.page > 1) fetch(v, true, v.page - 1);
             if (button == BSP_BTN_DOWN && has_more_pages(v)) fetch(v, true, v.page + 1);
-        } else if (button == BSP_BTN_UP && v.selected) --v.selected;
-        else if (button == BSP_BTN_DOWN && v.selected + 1 < v.page_data.count) ++v.selected;
+        } else if (button == BSP_BTN_UP && v.selected) { --v.selected; v.message = nullptr; }
+        else if (button == BSP_BTN_DOWN && v.selected + 1 < v.page_data.count) { ++v.selected; v.message = nullptr; }
         else if (button == BSP_BTN_OK) {
             if (!v.page_data.count) fetch(v, true, v.page);
             else if (v.page_data.episodes[v.selected].paid) v.message = "此章节需要付费";

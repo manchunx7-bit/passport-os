@@ -14,6 +14,25 @@ constexpr size_t kSegments = 6;
 inline bool starts(const char *s, const char *prefix) {
     return std::strncmp(s, prefix, std::strlen(prefix)) == 0;
 }
+// QingTing's long-lived paced MP3 endpoint (lhttp.*/live/<id>/64k.mp3) stalls on
+// the device with doubling retransmission gaps; the same channel's 64 kbps AAC
+// HLS (short segment fetches, the path CNR uses) plays steadily. Rewrites to
+// http://ls.qingting.fm/live/<id>.m3u8?bitrate=64, or returns false.
+inline bool qingting_hls(const char *url, char *out, size_t cap) {
+    const char *p = url;
+    if (starts(p, "http://")) p += 7;
+    else if (starts(p, "https://")) p += 8;
+    else return false;
+    const char *id = nullptr;
+    if (starts(p, "lhttp.qtfm.cn/live/")) id = p + 19;
+    else if (starts(p, "lhttp.qingting.fm/live/")) id = p + 23;
+    else return false;
+    const char *end = id;
+    while (*end >= '0' && *end <= '9') ++end;
+    if (end == id || end - id > 12 || std::strcmp(end, "/64k.mp3") != 0) return false;
+    const int n = std::snprintf(out, cap, "http://ls.qingting.fm/live/%.*s.m3u8?bitrate=64", int(end - id), id);
+    return n > 0 && size_t(n) < cap;
+}
 inline bool resolve(const char *base, const char *ref, char *out, size_t cap) {
     if (!ref[0] || std::strchr(ref, '\r') || std::strchr(ref, '\n')) return false;
     int n = -1;
@@ -73,11 +92,14 @@ struct Playlist {
             // First release only admits explicitly audio-only AAC/MP3 variants.
             const char *bw = std::strstr(s, "BANDWIDTH=");
             bandwidth = bw ? unsigned(std::strtoul(bw + 10, nullptr, 10)) : 0;
-            pending_variant = bandwidth > 0 && bandwidth <= 192000 &&
+            // CNR's verified audio-only master omits CODECS and includes TS overhead.
+            const bool cnr_audio = !std::strcmp(base, "http://satellitepull.cnr.cn/live/wxzgzs/playlist.m3u8") &&
+                !std::strstr(s, "CODECS=") && bandwidth <= 320000;
+            pending_variant = bandwidth > 0 && (cnr_audio || bandwidth <= 192000) &&
                 !std::strstr(s, "RESOLUTION=") && !std::strstr(s, "avc") &&
                 !std::strstr(s, "hvc") && !std::strstr(s, "hev") &&
                 !std::strstr(s, "av01") && !std::strstr(s, "vp09") &&
-                (std::strstr(s, "mp4a.") || std::strstr(s, "mp3"));
+                (cnr_audio || std::strstr(s, "mp4a.") || std::strstr(s, "mp3"));
         } else if (starts(s, "#EXTINF:")) { pending_segment = true; media = true; }
         else if (std::strcmp(s, "#EXT-X-DISCONTINUITY") == 0) discontinuity = true;
         else if (std::strcmp(s, "#EXT-X-ENDLIST") == 0) ended = true;

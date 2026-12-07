@@ -98,6 +98,14 @@ bool contains(const char *text, const char *needle) {
     return text && needle && std::strstr(text, needle) != nullptr;
 }
 
+bool station_matches(const char *station_name, const char *query) {
+    if (!station_name || !station_name[0] || !query || !query[0]) return false;
+    if (contains(station_name, query) || contains(query, station_name)) return true;
+    const bool china_voice_alias = contains(query, "中国之声") || contains(query, "央广") ||
+                                   contains(query, "中央人民广播电台");
+    return china_voice_alias && contains(station_name, kChinaVoice.name);
+}
+
 bool http_get(const char *url, char *response, std::size_t capacity,
               std::size_t *response_size, RadioCatalogCancelled stop) {
     if (!url || !response || capacity < 2) return false;
@@ -477,6 +485,12 @@ std::size_t discover_for_location(RadioStation *stations, std::size_t capacity,
                         stations, capacity, count, stop);
     }
     if (cancelled(stop)) return 0;
+    // Keep the verified national station selectable even in a full local directory.
+    size_t national = 0;
+    while (national < count && !std::strstr(stations[national].name, kChinaVoice.name) &&
+           std::strcmp(stations[national].url, kChinaVoice.url)) ++national;
+    if (national == count && count < capacity) ++count;
+    stations[std::min(national, capacity - 1)] = kChinaVoice;
     for (const auto &preset : kRadioPresets) {
         if (count >= capacity) break;
         if (!duplicate_url(stations, count, preset.url)) stations[count++] = preset;
@@ -487,7 +501,7 @@ std::size_t discover_for_location(RadioStation *stations, std::size_t capacity,
 
 #ifdef ESP_PLATFORM
 struct CatalogCache {
-    static constexpr uint32_t kMagic = 0x52434154;  // "RCAT"
+    static constexpr uint32_t kMagic = 0x52434155;  // "RCAT"
     static constexpr std::size_t kMaxStations = 8;
     static constexpr int64_t kTtlUs = 30LL * 60 * 1000 * 1000;
     uint32_t magic;
@@ -607,6 +621,34 @@ std::size_t radio_catalog_discover_location(const RadioLocation &preferred,
 
 bool radio_catalog_known_place(const char *name) {
     return name && name[0] && (find_city(name, "") || find_province(name));
+}
+
+bool radio_catalog_station_matches(const char *station_name, const char *query) {
+    return station_matches(station_name, query);
+}
+
+std::size_t radio_catalog_search_station(const char *query, RadioStation *stations,
+                                         std::size_t capacity, RadioLocation *location,
+                                         RadioCatalogCancelled stop) {
+    if (!query || !query[0] || !stations || !capacity || !location || cancelled(stop)) return 0;
+    *location = {};
+    copy_text(location->country_code, sizeof(location->country_code), "CN");
+    copy_text(location->city, sizeof(location->city), "电台搜索");
+    std::size_t count = 0;
+    for (const auto &preset : kRadioPresets) {
+        if (station_matches(preset.name, query) && !duplicate_url(stations, count, preset.url)) {
+            stations[count++] = preset;
+            if (count >= capacity) return count;
+        }
+    }
+    // Verified presets should start immediately and must not wait on a directory
+    // that may be slow or unavailable.
+    if (count) return count;
+    const DirectoryServers servers = directory_servers(stop);
+    query_directory(servers, *location, "name", query, "名称搜索 · 网络直播",
+                    stations, capacity, count, stop);
+    ESP_LOGI(kTag, "Station search %s: %u stations", query, (unsigned)count);
+    return cancelled(stop) ? 0 : count;
 }
 
 std::size_t radio_catalog_discover_city(const char *city, RadioStation *stations,

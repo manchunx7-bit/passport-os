@@ -24,6 +24,16 @@ std::size_t radio_catalog_discover(RadioStation *stations, std::size_t capacity,
 // the directory search understands; used to validate voice requests.
 bool radio_catalog_known_place(const char *name);
 
+// True when a station name contains the spoken station query. Known national
+// station aliases are handled here so voice selection and catalog search agree.
+bool radio_catalog_station_matches(const char *station_name, const char *query);
+
+// Searches playable Chinese stations by station name without requiring a city.
+// Curated presets are returned before the public directory results.
+std::size_t radio_catalog_search_station(const char *query, RadioStation *stations,
+                                         std::size_t capacity, RadioLocation *location,
+                                         RadioCatalogCancelled cancelled = nullptr);
+
 // Loads the most popular playable stations for a user-selected Chinese city.
 // This skips IP geolocation and is used by the on-device city selector.
 std::size_t radio_catalog_discover_city(const char *city, RadioStation *stations,

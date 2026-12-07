@@ -1,4 +1,5 @@
 #include "podcast_catalog.h"
+#include "apps/podcast/media_visuals.h"
 #include "apps/app_base.h"
 #include "apps/radio/radio_player.h"
 #include "launcher/app_registry.h"
@@ -9,6 +10,7 @@
 #include "esp_timer.h"
 #include "nvs.h"
 #include "ssid_text.h"
+#include "ui/pixel_scene.h"
 #include "ui_pixel.h"
 #include "voice_intent.h"
 #include "wifi_manager.h"
@@ -28,7 +30,7 @@ namespace {
 enum class View { Menu, Programs, Episodes, Player };
 enum class Feed : uint8_t { Hot, Recommended, Business, Story, Crosstalk, Search, Resume };
 
-constexpr std::size_t kMenuSlots = 6;
+constexpr std::size_t kMenuChannels = 5;
 constexpr std::size_t kListSlots = 3;
 // The top bit distinguishes the 32 kbps file without changing the stored layout.
 // Earlier builds stored ordinary offsets with this bit clear.
@@ -105,9 +107,15 @@ lv_obj_t *list_group = nullptr;
 lv_obj_t *player_group = nullptr;
 
 lv_obj_t *menu_count_label = nullptr;
-lv_obj_t *menu_rows[kMenuSlots]{};
-lv_obj_t *menu_bars[kMenuSlots]{};
-lv_obj_t *menu_labels[kMenuSlots]{};
+lv_obj_t *menu_hero = nullptr;
+lv_obj_t *menu_hero_tag = nullptr;
+lv_obj_t *menu_hero_title = nullptr;
+lv_obj_t *menu_hero_sub = nullptr;
+lv_obj_t *menu_rows[kMenuChannels]{};
+lv_obj_t *menu_labels[kMenuChannels]{};
+lv_obj_t *menu_tags[kMenuChannels]{};
+bool menu_hero_active = false;
+bool menu_row_active[kMenuChannels]{};
 
 lv_obj_t *list_heading = nullptr;
 lv_obj_t *list_counter = nullptr;
@@ -115,17 +123,29 @@ lv_obj_t *list_cards[kListSlots]{};
 lv_obj_t *list_bars[kListSlots]{};
 lv_obj_t *list_titles[kListSlots]{};
 lv_obj_t *list_metas[kListSlots]{};
+lv_obj_t *list_scroll = nullptr;
 lv_obj_t *list_empty = nullptr;
+unsigned scroll_first = 0;
+unsigned scroll_visible = 0;
+unsigned scroll_total = 0;
 
 lv_obj_t *player_program = nullptr;
+lv_obj_t *player_status_box = nullptr;
 lv_obj_t *player_status = nullptr;
+lv_obj_t *player_deck = nullptr;
 lv_obj_t *player_title = nullptr;
 lv_obj_t *player_note = nullptr;
 lv_obj_t *player_meter = nullptr;
-lv_obj_t *player_bar_fill = nullptr;
+lv_obj_t *player_progress = nullptr;
 lv_obj_t *player_time = nullptr;
 lv_obj_t *player_quality = nullptr;
 uint8_t meter_value[kEpisodeMeterBars]{};
+uint32_t status_dot_color = 0;
+uint8_t deck_progress_pct = 0;
+uint8_t deck_reel_phase = 0;
+uint8_t deck_tick_div = 0;
+bool deck_playing = false;
+int progress_px = 1;
 
 std::string shown(const char *raw) {
     return passport::ssid_display(passport::fold_display_text(raw ? raw : ""), &buddy_font_16);
@@ -341,7 +361,7 @@ bool finish_fetch(Session &v) {
     request = nullptr;
     if (done->cancel.load()) { delete done; return false; }
     if (v.view == View::Programs && !done->program) {
-        if (!done->ok) v.message = "节目获取失败，按确定重试";
+        if (!done->ok || (!done->programs.count && v.programs.count)) v.message = v.programs.count ? "刷新失败 · 长按上键重试" : "节目获取失败，按确定重试";
         else {
             v.programs = done->programs;
             v.program = 0;
@@ -370,7 +390,10 @@ bool finish_fetch(Session &v) {
         v.page_data = done->result;
         v.selected = 0;
         v.message = nullptr;
-    } else v.message = fetched ? "此页没有可显示的单集" : "列表获取失败，按确定重试";
+    } else if (fetched) v.message = "此页没有可显示的单集";
+    else if (v.view == View::Episodes && v.page_data.count && page != v.page) {
+        v.message = page > v.page ? "翻页失败 · 长按下键重试" : "翻页失败 · 长按上键重试";
+    } else v.message = "列表获取失败，按确定重试";
     delete done;
 
     unsigned bookmarked = v.page_data.count;
@@ -487,6 +510,60 @@ void update_status_bar(bool force) {
                            ok ? UI_TEXT : UI_TEXT_DIM);
 }
 
+void draw_menu_hero(lv_event_t *event) {
+    pixel_scene::Ink ink(event);
+    const bool studio = ui_theme_is_studio();
+    const uint32_t bar_col = studio ? UI_WARNING : UI_ACCENT;
+    if (menu_hero_active) media_visuals::draw_active_bar(ink, 52, bar_col);
+    media_visuals::draw_mini_cassette(ink, 10, 16, UI_ACCENT,
+                                      studio ? UI_SECONDARY : UI_ACCENT);
+}
+
+void draw_menu_channel(lv_event_t *event) {
+    const auto idx = static_cast<unsigned>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(event)));
+    if (idx >= kMenuChannels) return;
+    static const uint16_t *const kChannelIcons[kMenuChannels] = {
+        media_visuals::kIconFire,
+        media_visuals::kIconSpark,
+        media_visuals::kIconChart,
+        media_visuals::kIconMic,
+        media_visuals::kIconFan,
+    };
+    const bool studio = ui_theme_is_studio();
+    const uint32_t colors[kMenuChannels] = {
+        UI_ACCENT,
+        studio ? UI_SECONDARY : UI_ACCENT,
+        UI_SUCCESS,
+        studio ? UI_TERTIARY : UI_ACCENT,
+        UI_WARNING,
+    };
+    pixel_scene::Ink ink(event);
+    if (menu_row_active[idx]) {
+        media_visuals::draw_active_bar(ink, 28, studio ? UI_WARNING : UI_ACCENT);
+    }
+    media_visuals::draw_bitmap(ink, 10, 8, kChannelIcons[idx], colors[idx], 1);
+}
+
+void draw_list_scroll(lv_event_t *event) {
+    pixel_scene::Ink ink(event);
+    media_visuals::draw_scrollbar(ink, 198, scroll_first, scroll_visible, scroll_total, UI_ACCENT);
+}
+
+void draw_status_badge(lv_event_t *event) {
+    pixel_scene::Ink ink(event);
+    media_visuals::draw_status_dot(ink, 6, 8, status_dot_color ? status_dot_color : UI_TEXT_DIM);
+}
+
+void draw_cassette(lv_event_t *event) {
+    pixel_scene::Ink ink(event);
+    media_visuals::draw_cassette_deck(ink, 216, 76, deck_progress_pct, deck_reel_phase, deck_playing);
+}
+
+void draw_player_progress(lv_event_t *event) {
+    pixel_scene::Ink ink(event);
+    media_visuals::draw_progress_bar(ink, 216, 10, progress_px, UI_ACCENT);
+}
+
 void draw_meter(lv_event_t *event) {
     lv_area_t area;
     lv_obj_get_coords(player_meter, &area);
@@ -497,7 +574,7 @@ void draw_meter(lv_event_t *event) {
     if (studio) ink.radius = 2;
     for (std::size_t i = 0; i < kEpisodeMeterBars; ++i) {
         const uint8_t value = meter_value[i];
-        const int height = 2 + value * 22 / 100;
+        const int height = 2 + value * 24 / 100;
         ink.bg_color = lv_color_hex(studio
             ? ui_studio_meter_color(static_cast<unsigned>(i), static_cast<unsigned>(kEpisodeMeterBars), value)
             : (value > 85 ? UI_RED : value > 62 ? UI_AMBER : value ? UI_GRASS : UI_BORDER));
@@ -549,27 +626,54 @@ void refresh() {
         std::snprintf(counter, sizeof(counter), "%02u / %02u", v.menu + 1, count);
         ui_pixel_label_set_text(menu_count_label, counter);
 
-        const std::string theme_line = std::string("今日主题 · ") + recommended_theme_name();
         const bool has_resume = v.recent.program != 0;
-        const std::string resume_line = has_resume ? std::string("继续 · ") + shown(v.recent.title) : "";
-        for (std::size_t i = 0; i < kMenuSlots; ++i) {
-            if (i >= count) { set_visible(menu_rows[i], false); continue; }
-            set_visible(menu_rows[i], true);
-            const bool active = i == v.menu;
-            const bool is_resume = has_resume && i == 0;
+        const bool hero_active = has_resume && v.menu == 0;
+        ui_pixel_bg_color(menu_hero, hero_active ? UI_SURFACE_ALT : UI_SURFACE);
+        set_border_color(menu_hero, hero_active ? (ui_theme_is_studio() ? UI_ACCENT : UI_AMBER) : UI_BORDER);
+        if (hero_active != menu_hero_active) {
+            menu_hero_active = hero_active;
+            lv_obj_invalidate(menu_hero);
+        }
+        if (has_resume) {
+            ui_pixel_label_set_text(menu_hero_tag, "继续");
+            ui_pixel_text_color(menu_hero_tag, hero_active ? UI_ACCENT : UI_WARNING);
+            ui_pixel_label_set_text(menu_hero_title, shown(v.recent.title).c_str());
+            ui_pixel_text_color(menu_hero_title, hero_active ? UI_TEXT : UI_TEXT_DIM);
+            char sub[40];
+            if (v.recent.duration) {
+                std::snprintf(sub, sizeof(sub), "上次单集 %02u:%02u",
+                              unsigned(v.recent.duration / 60), unsigned(v.recent.duration % 60));
+            } else {
+                std::snprintf(sub, sizeof(sub), "按确定继续上次收听");
+            }
+            ui_pixel_label_set_text(menu_hero_sub, sub);
+        } else {
+            ui_pixel_label_set_text(menu_hero_tag, "卡座");
+            ui_pixel_text_color(menu_hero_tag, UI_ACCENT);
+            ui_pixel_label_set_text(menu_hero_title, "随身播客卡座");
+            ui_pixel_text_color(menu_hero_title, UI_TEXT_DIM);
+            ui_pixel_label_set_text(menu_hero_sub, "选频道或双击小智点播");
+        }
+
+        static constexpr const char *kChannelTitles[kMenuChannels]{
+            "热门播客", "今日主题", "商业资讯", "故事人文", "相声评书",
+        };
+        const char *const kChannelTags[kMenuChannels]{
+            "精选热榜", recommended_theme_name(), "财经洞察", "纪实叙事", "传统曲艺",
+        };
+        for (std::size_t i = 0; i < kMenuChannels; ++i) {
+            const unsigned focus_idx = has_resume ? static_cast<unsigned>(i + 1) : static_cast<unsigned>(i);
+            const bool active = focus_idx == v.menu;
             ui_pixel_bg_color(menu_rows[i], active ? UI_SURFACE_ALT : UI_SURFACE);
             set_border_color(menu_rows[i], active ? (ui_theme_is_studio() ? UI_ACCENT : UI_AMBER) : UI_BORDER);
-            set_visible(menu_bars[i], active);
-            ui_pixel_text_color(menu_labels[i], active ? UI_TEXT : is_resume ? UI_ACCENT : UI_TEXT_DIM);
-
-            const char *item_text = nullptr;
-            if (is_resume) item_text = resume_line.c_str();
-            else {
-                const std::size_t base = has_resume ? i - 1 : i;
-                static constexpr const char *kBaseLabels[]{"热门播客", nullptr, "商业资讯", "故事人文", "相声评书"};
-                item_text = base == 1 ? theme_line.c_str() : kBaseLabels[base];
+            if (active != menu_row_active[i]) {
+                menu_row_active[i] = active;
+                lv_obj_invalidate(menu_rows[i]);
             }
-            ui_pixel_label_set_text(menu_labels[i], item_text);
+            ui_pixel_label_set_text(menu_labels[i], kChannelTitles[i]);
+            ui_pixel_text_color(menu_labels[i], active ? UI_TEXT : UI_TEXT_DIM);
+            ui_pixel_label_set_text(menu_tags[i], kChannelTags[i]);
+            ui_pixel_text_color(menu_tags[i], i == 1 ? (ui_theme_is_studio() ? UI_SECONDARY : UI_ACCENT) : UI_TEXT_DIM);
         }
         set_footer("上下选择 · 确定打开", "双击小智点播 · 长按返回");
         return;
@@ -626,12 +730,19 @@ void refresh() {
                 ui_pixel_label_set_text(list_metas[r], meta);
             }
         }
+        set_visible(list_scroll, total > kListSlots);
+        if (first != scroll_first || visible != scroll_visible || total != scroll_total) {
+            scroll_first = first;
+            scroll_visible = visible;
+            scroll_total = total;
+            if (list_scroll) lv_obj_invalidate(list_scroll);
+        }
         set_visible(list_empty, visible == 0);
         if (visible == 0) {
             ui_pixel_label_set_text(list_empty, v.message ? v.message : "暂无内容");
         }
         if (is_programs) {
-            set_footer(v.message ? v.message : "上下选择 · 确定选期", "长按确定返回");
+            set_footer(v.message ? v.message : "上下选择 · 确定选期", "长按上刷新 · 长按确定返回");
         } else {
             set_footer(v.message ? v.message : "上下选期 · 长按上下翻页", "长按确定返回");
         }
@@ -646,15 +757,28 @@ void refresh() {
     ui_pixel_label_set_text(player_program, prog_title.c_str());
     ui_pixel_label_set_text(player_title, shown(ep.title).c_str());
 
+    uint32_t dot_col = UI_TEXT_DIM;
+    bool vol_showing = false;
     if (v.volume_notice && static_cast<int32_t>(lv_tick_get() - v.volume_until_ms) < 0) {
+        vol_showing = true;
         char vol[24];
         std::snprintf(vol, sizeof(vol), "音量 %u%%", unsigned(radio_player_volume()));
         ui_pixel_label_set_text(player_status, vol);
         ui_pixel_text_color(player_status, UI_AMBER);
+        dot_col = UI_AMBER;
     } else {
         v.volume_notice = false;
         ui_pixel_label_set_text(player_status, status_text(playback.state));
-        ui_pixel_text_color(player_status, status_color(playback.state));
+        dot_col = status_color(playback.state);
+        ui_pixel_text_color(player_status, dot_col);
+    }
+    lv_obj_set_width(player_program, vol_showing ? 104 : 134);
+    lv_obj_set_pos(player_status_box, vol_showing ? 120 : 150, 32 - 27);
+    lv_obj_set_width(player_status_box, vol_showing ? 108 : 78);
+    lv_obj_set_width(player_status, vol_showing ? 88 : 58);
+    if (dot_col != status_dot_color) {
+        status_dot_color = dot_col;
+        lv_obj_invalidate(player_status_box);
     }
 
     char sleep_note[40];
@@ -677,6 +801,7 @@ void refresh() {
 
     char time_buf[32];
     int bar_w = 1;
+    uint8_t pct = 0;
     if (playback.total && ep.duration) {
         const auto elapsed = std::min(ep.duration,
             static_cast<uint32_t>(uint64_t(playback.offset) * ep.duration / playback.total));
@@ -684,13 +809,23 @@ void refresh() {
                       unsigned(elapsed / 60), unsigned(elapsed % 60),
                       unsigned(ep.duration / 60), unsigned(ep.duration % 60));
         bar_w = std::max(1, static_cast<int>(216ULL * elapsed / ep.duration));
+        pct = static_cast<uint8_t>(std::min<uint32_t>(100, elapsed * 100 / ep.duration));
     } else if (ep.duration) {
         std::snprintf(time_buf, sizeof(time_buf), "--:-- / %02u:%02u",
                       unsigned(ep.duration / 60), unsigned(ep.duration % 60));
     } else {
         std::snprintf(time_buf, sizeof(time_buf), "00:00 / --:--");
     }
-    lv_obj_set_width(player_bar_fill, bar_w);
+    if (bar_w != progress_px) {
+        progress_px = bar_w;
+        lv_obj_invalidate(player_progress);
+    }
+    const bool playing = v.started && playback.state == RadioPlaybackState::Playing;
+    if (pct != deck_progress_pct || playing != deck_playing) {
+        deck_progress_pct = pct;
+        deck_playing = playing;
+        lv_obj_invalidate(player_deck);
+    }
     ui_pixel_label_set_text(player_time, time_buf);
     ui_pixel_label_set_text(player_quality, v.backup_active ? "32K" : "64K");
     set_footer("确定播放/暂停 · 上下音量", "长按确定返回单集");
@@ -785,7 +920,33 @@ void tick(lv_timer_t *t) {
     }
     if (!screen_on) return;
     update_status_bar(false);
-    if (v.view == View::Player) render_meter(v);
+    if (v.view == View::Player) {
+        render_meter(v);
+        const auto pb = v.player_ready ? radio_player_episode() : EpisodePlayback{};
+        const bool playing = v.started && pb.state == RadioPlaybackState::Playing;
+        uint8_t pct = deck_progress_pct;
+        if (playing || pb.total) {
+            const auto &ep = v.page_data.episodes[v.selected];
+            if (pb.total && ep.duration) {
+                const auto elapsed = std::min(ep.duration,
+                    static_cast<uint32_t>(uint64_t(pb.offset) * ep.duration / pb.total));
+                pct = static_cast<uint8_t>(std::min<uint32_t>(100, elapsed * 100 / ep.duration));
+            } else if (pb.total) {
+                pct = static_cast<uint8_t>(std::min<uint32_t>(100, uint64_t(pb.offset) * 100 / pb.total));
+            }
+        }
+        bool deck_dirty = (playing != deck_playing) || (pct != deck_progress_pct);
+        if (playing && ++deck_tick_div >= 3) {
+            deck_tick_div = 0;
+            deck_reel_phase = (deck_reel_phase + 1) & 7u;
+            deck_dirty = true;
+        } else if (!playing) {
+            deck_tick_div = 0;
+        }
+        deck_playing = playing;
+        deck_progress_pct = pct;
+        if (deck_dirty && player_deck) lv_obj_invalidate(player_deck);
+    }
     const uint32_t now = lv_tick_get();
     if (dirty || !last_refresh_ms || now - last_refresh_ms >= 250) {
         last_refresh_ms = now ? now : 1;
@@ -806,27 +967,47 @@ void build_ui() {
 
     // 1. Home menu group
     menu_group = make_group(screen);
-    make_label(menu_group, "喜马拉雅随身听", 12, 34, 144, 20, UI_TEXT_DIM);
-    menu_count_label = make_label(menu_group, "", 160, 36, 68, 18, UI_TEXT_DIM,
+    make_label(menu_group, "随身听 · 喜马拉雅", 12, 32, 160, 20, UI_TEXT_DIM);
+    menu_count_label = make_label(menu_group, "", 174, 34, 54, 18, UI_TEXT_DIM,
                                   &lv_font_montserrat_14, LV_TEXT_ALIGN_RIGHT);
     const bool studio = ui_theme_is_studio();
-    for (std::size_t i = 0; i < kMenuSlots; ++i) {
-        const int y = 58 + static_cast<int>(i) * 33;
-        menu_rows[i] = make_box(menu_group, 12, y, 216, 30, UI_SURFACE);
+    menu_hero_active = false;
+    for (bool &a : menu_row_active) a = false;
+
+    menu_hero = make_box(menu_group, 12, 54, 216, 52, UI_SURFACE);
+    lv_obj_set_style_border_width(menu_hero, 1, 0);
+    lv_obj_set_style_border_color(menu_hero, lv_color_hex(UI_BORDER), 0);
+    if (studio) lv_obj_set_style_radius(menu_hero, 8, 0);
+    lv_obj_add_event_cb(menu_hero, draw_menu_hero, LV_EVENT_DRAW_MAIN_END, nullptr);
+    menu_hero_tag = ui_pixel_label(menu_hero, "", &buddy_font_16, UI_ACCENT);
+    lv_obj_set_pos(menu_hero_tag, 46, 5);
+    lv_obj_set_size(menu_hero_tag, 38, 20);
+    menu_hero_title = ui_pixel_label(menu_hero, "", &buddy_font_16, UI_TEXT);
+    lv_obj_set_pos(menu_hero_title, 86, 5);
+    lv_obj_set_size(menu_hero_title, 120, 20);
+    lv_label_set_long_mode(menu_hero_title, LV_LABEL_LONG_DOT);
+    menu_hero_sub = ui_pixel_label(menu_hero, "", &buddy_font_16, UI_TEXT_DIM);
+    lv_obj_set_pos(menu_hero_sub, 46, 26);
+    lv_obj_set_size(menu_hero_sub, 160, 20);
+    lv_label_set_long_mode(menu_hero_sub, LV_LABEL_LONG_DOT);
+
+    for (std::size_t i = 0; i < kMenuChannels; ++i) {
+        const int y = 112 + static_cast<int>(i) * 31;
+        menu_rows[i] = make_box(menu_group, 12, y, 216, 28, UI_SURFACE);
         lv_obj_set_style_border_width(menu_rows[i], 1, 0);
         lv_obj_set_style_border_color(menu_rows[i], lv_color_hex(UI_BORDER), 0);
         if (studio) lv_obj_set_style_radius(menu_rows[i], 6, 0);
-        menu_bars[i] = lv_obj_create(menu_rows[i]);
-        lv_obj_remove_style_all(menu_bars[i]);
-        lv_obj_set_pos(menu_bars[i], 0, studio ? 6 : 0);
-        lv_obj_set_size(menu_bars[i], 3, studio ? 18 : 30);
-        if (studio) lv_obj_set_style_radius(menu_bars[i], 2, 0);
-        lv_obj_set_style_bg_opa(menu_bars[i], LV_OPA_COVER, 0);
-        lv_obj_set_style_bg_color(menu_bars[i], lv_color_hex(studio ? UI_WARNING : UI_ACCENT), 0);
+        lv_obj_add_event_cb(menu_rows[i], draw_menu_channel, LV_EVENT_DRAW_MAIN_END,
+                            reinterpret_cast<void *>(static_cast<uintptr_t>(i)));
         menu_labels[i] = ui_pixel_label(menu_rows[i], "", &buddy_font_16, UI_TEXT_DIM);
-        lv_obj_set_pos(menu_labels[i], 10, 5);
-        lv_obj_set_size(menu_labels[i], 196, 20);
+        lv_obj_set_pos(menu_labels[i], 28, 3);
+        lv_obj_set_size(menu_labels[i], 110, 20);
         lv_label_set_long_mode(menu_labels[i], LV_LABEL_LONG_DOT);
+        menu_tags[i] = ui_pixel_label(menu_rows[i], "", &buddy_font_16, UI_TEXT_DIM);
+        lv_obj_set_pos(menu_tags[i], 140, 3);
+        lv_obj_set_size(menu_tags[i], 66, 20);
+        lv_obj_set_style_text_align(menu_tags[i], LV_TEXT_ALIGN_RIGHT, 0);
+        lv_label_set_long_mode(menu_tags[i], LV_LABEL_LONG_DOT);
     }
 
     // 2. Programs & Episodes list group
@@ -836,7 +1017,7 @@ void build_ui() {
                               &buddy_font_16, LV_TEXT_ALIGN_RIGHT);
     for (std::size_t r = 0; r < kListSlots; ++r) {
         const int y = 60 + static_cast<int>(r) * 68;
-        list_cards[r] = make_box(list_group, 12, y, 216, 62, UI_SURFACE);
+        list_cards[r] = make_box(list_group, 12, y, 212, 62, UI_SURFACE);
         lv_obj_set_style_border_width(list_cards[r], 1, 0);
         lv_obj_set_style_border_color(list_cards[r], lv_color_hex(UI_BORDER), 0);
         if (studio) lv_obj_set_style_radius(list_cards[r], 8, 0);
@@ -849,54 +1030,61 @@ void build_ui() {
         lv_obj_set_style_bg_color(list_bars[r], lv_color_hex(studio ? UI_WARNING : UI_ACCENT), 0);
         list_titles[r] = ui_pixel_label(list_cards[r], "", &buddy_font_16, UI_TEXT_DIM);
         lv_obj_set_pos(list_titles[r], 10, 7);
-        lv_obj_set_size(list_titles[r], 196, 22);
+        lv_obj_set_size(list_titles[r], 192, 22);
         lv_label_set_long_mode(list_titles[r], LV_LABEL_LONG_DOT);
         list_metas[r] = ui_pixel_label(list_cards[r], "", &buddy_font_16, UI_TEXT_DIM);
         lv_obj_set_pos(list_metas[r], 10, 35);
-        lv_obj_set_size(list_metas[r], 196, 20);
+        lv_obj_set_size(list_metas[r], 192, 20);
         lv_label_set_long_mode(list_metas[r], LV_LABEL_LONG_DOT);
     }
+    scroll_first = scroll_visible = scroll_total = 0;
+    list_scroll = make_box(list_group, 230, 60, 3, 198, UI_BG);
+    lv_obj_set_style_bg_opa(list_scroll, LV_OPA_TRANSP, 0);
+    lv_obj_add_event_cb(list_scroll, draw_list_scroll, LV_EVENT_DRAW_MAIN, nullptr);
     list_empty = make_label(list_group, "", 12, 132, 216, 48, UI_TEXT_DIM,
                             &buddy_font_16, LV_TEXT_ALIGN_CENTER, LV_LABEL_LONG_WRAP);
 
-    // 3. Dedicated Player group
+    // 3. Dedicated Player group (Animated Walkman cassette deck)
     player_group = make_group(screen);
-    player_program = make_label(player_group, "", 12, 36, 124, 20, UI_TEXT_DIM);
-    player_status = make_label(player_group, "", 140, 36, 88, 20, UI_TEXT_DIM,
-                               &buddy_font_16, LV_TEXT_ALIGN_RIGHT);
-    lv_obj_t *title_card = make_box(player_group, 12, 64, 216, 96, UI_SURFACE);
-    lv_obj_set_style_border_width(title_card, 1, 0);
-    lv_obj_set_style_border_color(title_card, lv_color_hex(UI_BORDER), 0);
-    if (studio) lv_obj_set_style_radius(title_card, 8, 0);
-    lv_obj_t *corner = lv_obj_create(title_card);
-    lv_obj_remove_style_all(corner);
-    lv_obj_set_pos(corner, 0, studio ? 10 : 0);
-    lv_obj_set_size(corner, 3, studio ? 20 : 18);
-    if (studio) lv_obj_set_style_radius(corner, 2, 0);
-    lv_obj_set_style_bg_opa(corner, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(corner, lv_color_hex(studio ? UI_WARNING : UI_ACCENT), 0);
-    player_title = ui_pixel_label(title_card, "", &buddy_font_16, UI_TEXT);
-    lv_obj_set_pos(player_title, 12, 10);
-    lv_obj_set_size(player_title, 192, 76);
-    lv_label_set_long_mode(player_title, LV_LABEL_LONG_WRAP);
-    lv_obj_set_style_text_line_space(player_title, 4, 0);
+    player_program = make_label(player_group, "", 12, 33, 134, 20, UI_TEXT);
+    status_dot_color = 0;
+    player_status_box = make_box(player_group, 150, 32, 78, 22, UI_SURFACE_ALT);
+    lv_obj_set_style_border_width(player_status_box, 1, 0);
+    lv_obj_set_style_border_color(player_status_box, lv_color_hex(UI_BORDER), 0);
+    if (studio) lv_obj_set_style_radius(player_status_box, 4, 0);
+    lv_obj_add_event_cb(player_status_box, draw_status_badge, LV_EVENT_DRAW_MAIN, nullptr);
+    player_status = ui_pixel_label(player_status_box, "", &buddy_font_16, UI_TEXT_DIM);
+    lv_obj_set_pos(player_status, 15, 0);
+    lv_obj_set_size(player_status, 58, 20);
 
-    player_note = make_label(player_group, "", 12, 166, 216, 20, UI_WARNING,
+    deck_progress_pct = deck_reel_phase = deck_tick_div = 0;
+    deck_playing = false;
+    player_deck = make_box(player_group, 12, 56, 216, 76, UI_BG);
+    lv_obj_set_style_bg_opa(player_deck, LV_OPA_TRANSP, 0);
+    lv_obj_add_event_cb(player_deck, draw_cassette, LV_EVENT_DRAW_MAIN, nullptr);
+    lv_obj_t *side_label = ui_pixel_label(player_deck, "SIDE A", &lv_font_montserrat_14, UI_TEXT_DIM);
+    lv_obj_set_pos(side_label, 146, 5);
+    lv_obj_set_size(side_label, 56, 16);
+    lv_obj_set_style_text_align(side_label, LV_TEXT_ALIGN_RIGHT, 0);
+
+    player_title = make_label(player_group, "", 12, 136, 216, 42, UI_TEXT,
+                              &buddy_font_16, LV_TEXT_ALIGN_LEFT, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_line_space(player_title, 2, 0);
+
+    player_note = make_label(player_group, "", 12, 178, 216, 20, UI_WARNING,
                              &buddy_font_16, LV_TEXT_ALIGN_CENTER);
-    player_meter = make_box(player_group, 12, 194, 216, 24, UI_BG);
+    player_meter = make_box(player_group, 12, 198, 216, 26, UI_BG);
     std::memset(meter_value, 0, sizeof(meter_value));
     lv_obj_add_event_cb(player_meter, draw_meter, LV_EVENT_DRAW_MAIN, nullptr);
 
-    lv_obj_t *track = make_box(player_group, 12, 228, 216, studio ? 4 : 3,
-                               studio ? UI_SURFACE_ALT : UI_BORDER);
-    player_bar_fill = make_box(player_group, 12, 228, 1, studio ? 4 : 3, UI_ACCENT);
-    if (studio) {
-        lv_obj_set_style_radius(track, 2, 0);
-        lv_obj_set_style_radius(player_bar_fill, 2, 0);
-    }
-    player_time = make_label(player_group, "", 12, 238, 146, 20, UI_TEXT_DIM,
+    progress_px = 1;
+    player_progress = make_box(player_group, 12, 231, 216, 10, UI_BG);
+    lv_obj_set_style_bg_opa(player_progress, LV_OPA_TRANSP, 0);
+    lv_obj_add_event_cb(player_progress, draw_player_progress, LV_EVENT_DRAW_MAIN, nullptr);
+
+    player_time = make_label(player_group, "", 12, 245, 142, 20, UI_TEXT_DIM,
                              &lv_font_montserrat_14, LV_TEXT_ALIGN_LEFT);
-    player_quality = make_label(player_group, "", 160, 238, 68, 20, UI_TEXT_DIM,
+    player_quality = make_label(player_group, "", 158, 245, 70, 20, UI_TEXT_DIM,
                                 &lv_font_montserrat_14, LV_TEXT_ALIGN_RIGHT);
 
     footer_primary = ui_pixel_footer(screen, "", "", &buddy_font_16);
@@ -962,12 +1150,22 @@ void stop() {
     if (screen) { lv_obj_delete(screen); screen = nullptr; }
     menu_group = list_group = player_group = nullptr;
     footer_primary = footer_secondary = nullptr;
-    menu_count_label = list_heading = list_counter = list_empty = nullptr;
-    player_program = player_status = player_title = player_note = nullptr;
-    player_meter = player_bar_fill = player_time = player_quality = nullptr;
+    menu_count_label = list_heading = list_counter = list_scroll = list_empty = nullptr;
+    menu_hero = menu_hero_tag = menu_hero_title = menu_hero_sub = nullptr;
+    menu_hero_active = false;
+    for (std::size_t i = 0; i < kMenuChannels; ++i) {
+        menu_rows[i] = menu_labels[i] = menu_tags[i] = nullptr;
+        menu_row_active[i] = false;
+    }
+    scroll_first = scroll_visible = scroll_total = 0;
+    player_program = player_status_box = player_status = player_deck = nullptr;
+    player_title = player_note = player_meter = player_progress = player_time = player_quality = nullptr;
+    status_dot_color = 0;
+    deck_progress_pct = deck_reel_phase = deck_tick_div = 0;
+    deck_playing = false;
+    progress_px = 1;
     for (auto &bar : wifi_bars) bar = nullptr;
     battery = {};
-    for (std::size_t i = 0; i < kMenuSlots; ++i) menu_rows[i] = menu_bars[i] = menu_labels[i] = nullptr;
     for (std::size_t i = 0; i < kListSlots; ++i) list_cards[i] = list_bars[i] = list_titles[i] = list_metas[i] = nullptr;
     std::memset(meter_value, 0, sizeof(meter_value));
     delete session;
@@ -1018,8 +1216,8 @@ void on_key(uint8_t button, app_btn_event_t event, uint16_t) {
         }
     } else if (v.view == View::Programs && !request) {
         if (event == BTN_EVT_CLICK) {
-            if (button == BSP_BTN_UP && v.program) --v.program;
-            if (button == BSP_BTN_DOWN && v.program + 1 < v.programs.count) ++v.program;
+            if (button == BSP_BTN_UP && v.program) { --v.program; v.message = nullptr; }
+            if (button == BSP_BTN_DOWN && v.program + 1 < v.programs.count) { ++v.program; v.message = nullptr; }
             if (button == BSP_BTN_OK) {
                 v.latest = false;
                 if (v.programs.count) open_program(v);
@@ -1033,8 +1231,8 @@ void on_key(uint8_t button, app_btn_event_t event, uint16_t) {
             if (button == BSP_BTN_UP && v.page > 1) fetch(v, v.page - 1);
             if (button == BSP_BTN_DOWN && v.page < 100000 && (v.page_data.total ?
                 v.page * kPageSize < v.page_data.total : v.page_data.count == kPageSize)) fetch(v, v.page + 1);
-        } else if (button == BSP_BTN_UP && v.selected) --v.selected;
-        else if (button == BSP_BTN_DOWN && v.selected + 1 < v.page_data.count) ++v.selected;
+        } else if (button == BSP_BTN_UP && v.selected) { --v.selected; v.message = nullptr; }
+        else if (button == BSP_BTN_DOWN && v.selected + 1 < v.page_data.count) { ++v.selected; v.message = nullptr; }
         else if (button == BSP_BTN_OK) {
             if (!v.page_data.count) fetch(v, v.page);
             else {
