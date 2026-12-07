@@ -1,6 +1,7 @@
 #pragma once
 
 #include "apps/app_base.h"
+#include "alert_volume.h"
 #include "ui/ui_palette.h"
 
 #ifdef __cplusplus
@@ -24,6 +25,8 @@ uint8_t settings_get_brightness(void);
 uint16_t settings_get_timeout(void);
 ui_theme_t settings_get_theme(void);
 bool settings_get_key_sound(void);
+bool settings_get_voice_tap(void);
+bool settings_save_voice_tap(bool tap);
 
 extern const passport_app_t g_settings_app;
 

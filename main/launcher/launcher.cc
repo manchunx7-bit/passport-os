@@ -441,6 +441,7 @@ void draw_app_icon(passport_app_id_t id, uint32_t color) {
 }
 
 void update_card_content() {
+    if (s_selected_index >= app_registry_get_count()) s_selected_index = app_registry_get_count() - 1;
     const passport_app_t *app = app_registry_get_by_index(s_selected_index);
     if (!app) return;
     lv_obj_set_style_text_font(s_app_title, &ui_font_20, 0);
@@ -578,6 +579,12 @@ void launcher_ui_show(void) {
     update_card_content();
     launcher_ui_update_status();
     lv_scr_load(s_screen);
+    bsp_lvgl_unlock();
+}
+
+void launcher_ui_refresh_apps(void) {
+    bsp_lvgl_lock(-1);
+    if (s_screen) update_card_content();
     bsp_lvgl_unlock();
 }
 

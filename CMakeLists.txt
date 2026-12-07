@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-set(PROJECT_VER "0.2.0-rc.62")
+set(PROJECT_VER "0.2.0-rc.63")
 option(PASSPORT_RADIO_HLS_TEST "Use curated HLS/global radio test stations" OFF)
 option(PASSPORT_PUBLIC_RELEASE "Build with distribution-safe defaults and no personal configuration" OFF)
 option(PASSPORT_MUSE_USE_JOLLYBOT "Build Muse with the official Jollybot artwork" ON)
@@ -12,6 +12,14 @@ include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 idf_build_set_property(COMPILE_DEFINITIONS "LV_ASSERT_HANDLER=while((__builtin_trap(),1)){}" APPEND)
 project(passport-os)
 include(tools/esp_tls_workaround.cmake)
+
+# Untrusted JSON (LAN UDP before authentication, the phone setup page, cloud
+# replies) must never recurse deep enough to overflow a task stack. cJSON's
+# default limit is 1000 levels and each level costs ~80 B (parse_value on
+# RISC-V -Os), so ~1.5 KB of "[[[[" crashed the 9 KiB input task. Real payloads
+# nest at most ~6 levels (Xiaozhi MCP); 20 levels is ~1.6 KB of stack.
+idf_component_get_property(passport_cjson_lib json COMPONENT_LIB)
+target_compile_definitions(${passport_cjson_lib} PRIVATE CJSON_NESTING_LIMIT=20)
 
 # These are memory-safety requirements, not optional tuning. A generated root
 # sdkconfig can silently retain old values after sdkconfig.defaults changes;

@@ -50,7 +50,8 @@ void wifi_setup_start(void) {
     auto *name=ui_pixel_label(top,"手机设置",&buddy_font_16,UI_TEXT);lv_obj_align(name,LV_ALIGN_LEFT_MID,12,0);
     s_battery=ui_pixel_battery_create(top,UI_STATUS_BATTERY_X,6,UI_TEXT,&lv_font_montserrat_14);
     ui_pixel_battery_set(&s_battery,bsp_battery_soc());s_battery_tick=lv_tick_get();
-    auto *welcome = line(s_required?"欢迎使用 AI Passport OS":"用手机完成设置",44,UI_TEXT,&ui_font_20);
+    const bool from_settings = app_registry_setup_back_target() == APP_ID_SETTINGS;
+    auto *welcome = line(s_required && !from_settings ? "欢迎使用 AI Passport OS" : "用手机完成设置",44,UI_TEXT,&ui_font_20);
     // The complete product name needs slightly more than the usual 216px row.
     lv_obj_set_pos(welcome, 8, 44);
     lv_obj_set_width(welcome, 224);
@@ -62,7 +63,9 @@ void wifi_setup_start(void) {
     line("192.168.4.1",190,UI_ACCENT,&ui_digits_32);
     s_status=line(err==ESP_OK?"提示无互联网时选保留":"服务未启动，确定重试",242,UI_TEXT_DIM);
     lv_obj_set_height(s_status,22);lv_label_set_long_mode(s_status,LV_LABEL_LONG_DOT);
-    ui_pixel_footer(s_screen,"配网、资料、名片一起设置",s_required?"长按确定跳过配网":"长按确定返回首页",&buddy_font_16);
+    const char *back_hint = from_settings ? "长按确定返回设置" :
+                            s_required ? "长按确定跳过配网" : "长按确定返回首页";
+    ui_pixel_footer(s_screen,"配网、资料、名片一起设置",back_hint,&buddy_font_16);
     lv_screen_load(s_screen);
     bsp_lvgl_unlock();
     app_registry_keep_awake();

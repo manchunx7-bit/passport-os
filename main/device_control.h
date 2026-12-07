@@ -8,12 +8,13 @@
 struct cJSON;
 
 namespace device_control {
-enum class Action { Status, Volume, Brightness, Settings, Profile, Open, Pomodoro, Handover };
-enum class Error { None, Busy, Inactive, Storage, Timeout, Invalid, UnknownApp, AlreadyOpen, Alarm, TimerConflict, TimerInvalid };
+enum class Action { Status, Volume, PomodoroVolume, ReminderVolume, Brightness, Settings, Profile, Open, AppEnabled, Pomodoro, Handover };
+enum class Error { None, Busy, Inactive, Storage, Timeout, Invalid, UnknownApp, AppDisabled, AlreadyOpen, Alarm, TimerConflict, TimerInvalid };
 struct Request {
     Action action = Action::Status;
     int value = 0;
     bool relative = false;
+    bool enabled = false;
     bool has_theme = false, has_timeout = false, has_key_sound = false, key_sound = true;
     uint8_t theme = 0;
     uint16_t timeout = 60;
@@ -28,7 +29,7 @@ struct Request {
 };
 struct Result {
     Error error = Error::None;
-    uint8_t volume = 0, brightness = 0;
+    uint8_t volume = 0, brightness = 0, pomodoro_volume = 0, reminder_volume = 0;
     uint8_t applied_brightness = 0;  // below brightness while the battery is low
     int8_t battery = -1;
     uint8_t theme = 0;

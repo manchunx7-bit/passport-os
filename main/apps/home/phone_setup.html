@@ -25,7 +25,7 @@ label,.field-title{display:block;font-size:12px;font-weight:650;color:var(--mute
 .optional{font-weight:400;margin-left:6px;opacity:.85}
 input[type=text],input[type=password],input[type=number],input:not([type]),select,textarea{width:100%;min-height:42px;border:1px solid transparent;border-radius:10px;padding:9px 12px;background:var(--field);color:var(--ink);font:inherit;line-height:1.35;-webkit-appearance:none;appearance:none;transition:border-color .15s,background .15s}
 input:focus,select:focus,textarea:focus{border-color:var(--green);background:#fff;outline:none}
-input::placeholder,textarea::placeholder{color:#9ca39c}textarea{resize:vertical}
+input::placeholder,textarea::placeholder{color:#606861;opacity:1}textarea{resize:vertical}
 select{padding-right:36px;text-overflow:ellipsis;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%2368707a' stroke-width='2'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 14px center}
 .row{display:flex;align-items:center;justify-content:space-between;gap:10px}.row label{margin:0}
 .pair{display:grid;grid-template-columns:2fr 3fr;gap:8px}.pair.even{grid-template-columns:1fr 1fr}.pair.proxy{grid-template-columns:minmax(0,1fr) 84px}.pair.proxy input{min-width:0}.proxy-settings{padding-top:2px}.stack>*+*{margin-top:7px}
@@ -92,9 +92,10 @@ input::file-selector-button{min-height:34px;border:0;background:var(--green);col
 </head>
 <body><main class="shell">
 <header class="brand"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="#1f5c3f" d="M3 1h10v1h1v12h-1v1H3v-1H2V2h1z"/><path fill="#e6efe6" d="M5 4h6v1h1v4h-1v1H5V9H4V5h1z"/><path fill="#1f5c3f" d="M6 6h1v1H6zm3 0h1v1H9zM5 12h6v1H5z"/></svg>AI 护照
-<ol class="steps" aria-label="设置进度"><li id="progress1" aria-current="step">1 连接网络</li><li id="progress2">2 个人资料</li><li id="progress3">3 完成</li></ol></header>
+<ol class="steps" aria-label="设置进度"><li id="progress1">1 连接网络</li><li id="progress2">2 个人资料</li><li id="progress3">3 完成</li></ol></header>
 
-<section id="step1" aria-labelledby="title1">
+<div id="setupLoad"><p id="loadStatus" class="status" role="status">正在读取设备设置…</p><button id="retryLoad" class="secondary" type="button" hidden>重新读取</button></div>
+<section id="step1" aria-labelledby="title1" hidden>
 <h1 id="title1" tabindex="-1">连接 Wi-Fi</h1>
 <p class="intro">仅支持 2.4 GHz · iPhone 热点请开启“最大兼容性”</p>
 <div class="card">
@@ -105,13 +106,14 @@ input::file-selector-button{min-height:34px;border:0;background:var(--green);col
 <div class="field" id="savedField" hidden><label for="savedNetwork">已保存的 Wi-Fi</label><select id="savedNetwork"><option value="">自动选择附近已保存的网络</option></select></div>
 </div>
 <button class="text-button" id="manualToggle" type="button" aria-expanded="false">找不到网络？手动输入</button>
-<div id="networkStatus" class="status" role="status" aria-live="polite">正在读取设备状态…</div>
-<div class="actions"><button id="connect" class="primary" type="button" disabled>连接并继续</button><button id="reuse" class="secondary" type="button" hidden>连接已保存的 Wi-Fi</button><button id="keepSaved" class="text-button center" type="button" hidden>暂不联网，只修改资料</button></div>
+<div id="networkStatus" class="status" role="status" aria-live="polite"></div>
+<div class="actions"><button id="connect" class="primary" type="button" disabled>连接并继续</button><button id="reuse" class="secondary" type="button" hidden>连接已保存的 Wi-Fi</button><button id="keepSaved" class="text-button center" type="button" hidden>返回个人资料</button></div>
 <p class="note">手机提示“无互联网”时，选择继续使用此网络</p>
 </section>
 
 <section id="step2" aria-labelledby="title2" hidden>
-<div class="page-head"><h1 id="title2" tabindex="-1">个人资料</h1><div class="connection"><svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="10" cy="10" r="8" stroke="currentColor" stroke-width="1.8"/><path d="m6 10 3 3 5-6" stroke="currentColor" stroke-width="1.8"/></svg><span id="connectionSummary">网络已就绪</span></div></div>
+<div class="page-head"><h1 id="title2" tabindex="-1">个人资料</h1><button id="back" class="text-button" type="button">Wi-Fi 设置</button></div>
+<p id="connectionSummary" class="intro"></p>
 <p class="intro">以下均可选填，以后也能修改</p>
 <div class="card">
 <div class="field"><label for="name">名字</label><input id="name" type="text" maxlength="9" autocomplete="nickname" placeholder="显示在首页"></div>
@@ -171,7 +173,7 @@ input::file-selector-button{min-height:34px;border:0;background:var(--green);col
 </div>
 
 <div id="saveStatus" class="status" role="status" aria-live="polite"></div>
-<div class="actions"><button id="save" class="primary" type="button">保存并完成</button><button id="back" class="text-button center" type="button">返回网络设置</button></div>
+<div class="actions"><button id="save" class="primary" type="button">保存并完成</button></div>
 </section>
 
 <section id="step3" class="complete" aria-labelledby="title3" hidden>
@@ -188,7 +190,7 @@ if(!window.__T)window.__T=(document.cookie.match(/(?:^|;\s*)pt=(\d+)/)||[])[1]||
 const $=id=>document.getElementById(id);
 const say=(id,text,error=false)=>{const el=$(id);el.textContent=text;el.dataset.error=String(error)};
 const bytes=s=>new TextEncoder().encode(s).length;
-let page=1,manual=false,busy=false,hasSaved=false,verified=false,pollTimer=null,polls=0;
+let page=0,manual=false,busy=false,hasSaved=false,verified=false,pollTimer=null,polls=0;
 let scanTimer=null,scanRound=0,scanning=false;
 // Directory is served from this device, including while the phone has no Internet.
 let cities=[],loadedProfile={},cityCatalogLoaded=false;
@@ -224,8 +226,11 @@ async function api(path,body){
  let r,j={};
  try{
   r=await fetch(path+(path.includes('?')?'&':'?')+'t='+encodeURIComponent(window.__T||''),options);
-  try{j=await r.json()}catch(e){if(controller.signal.aborted)throw e}
- }catch(e){e.path=path;throw e}finally{clearTimeout(timer)}
+  try{j=await r.json()}catch(e){if(r.ok||controller.signal.aborted)throw e}
+ }catch{
+  const error=new Error('未收到设备响应。请确认手机仍连接设备热点。');
+  error.path=path;throw error;
+ }finally{clearTimeout(timer)}
  if(!r.ok){
   const errors={
    unauthorized:'设置页面已失效，请刷新后重试。',saved_not_found:'附近暂未发现可用的已保存网络。请选择指定网络重试，或只修改个人资料。',
@@ -239,9 +244,17 @@ async function api(path,body){
  }
  return j;
 }
-function step(n){page=n;if(n!==1)clearTimeout(scanTimer);for(let i=1;i<=3;i++){ $('step'+i).hidden=i!==n;const p=$('progress'+i);if(i===n)p.setAttribute('aria-current','step');else p.removeAttribute('aria-current');p.classList.toggle('done',i<n)}$('title'+n).focus({preventScroll:true});window.scrollTo(0,0)}
+function step(n){page=n;$('setupLoad').hidden=true;if(n!==1)clearTimeout(scanTimer);for(let i=1;i<=3;i++){ $('step'+i).hidden=i!==n;const p=$('progress'+i);if(i===n)p.setAttribute('aria-current','step');else p.removeAttribute('aria-current');p.classList.toggle('done',i<n)}$('title'+n).focus({preventScroll:true});window.scrollTo(0,0)}
 function lockNetwork(lock){busy=lock;if(lock)clearTimeout(scanTimer);for(const id of ['connect','reuse','keepSaved','refresh','network','savedNetwork','ssid','password','manualToggle'])$(id).disabled=lock;$('network').disabled=lock||manual;$('connect').textContent=lock?'正在连接…':'连接并继续'}
-function networkReady(text){verified=true;lockNetwork(false);$('password').value='';$('connectionSummary').textContent=text;step(2)}
+function showProfile(){
+ if(!verified&&!hasSaved)return;
+ if(!verified)$('connectionSummary').textContent='保留已保存的 Wi-Fi，完成后自动重连。';
+ step(2);
+}
+function networkReady(text){
+ verified=true;lockNetwork(false);$('password').value='';$('keepSaved').hidden=false;
+ $('connectionSummary').textContent=text;say('networkStatus',text);showProfile();
+}
 async function scan(reset=true){
  if(scanning||busy||page!==1)return;
  clearTimeout(scanTimer);if(reset)scanRound=0;scanRound++;scanning=true;
@@ -276,9 +289,30 @@ $('refresh').onclick=()=>scan();
 $('manualToggle').onclick=()=>{manual=!manual;$('manualField').hidden=!manual;$('manualToggle').setAttribute('aria-expanded',String(manual));$('manualToggle').textContent=manual?'返回附近的网络':'找不到网络？手动输入';$('network').disabled=manual;if(manual)$('ssid').focus()};
 $('network').onchange=()=>{const open=$('network').selectedOptions[0]?.dataset.secure==='false';$('passwordHelp').textContent=open?'开放网络，无需密码':'';if(open)$('password').value=''};
 $('showPassword').onclick=()=>{const visible=$('password').type==='password';$('password').type=visible?'text':'password';$('showPassword').textContent=visible?'隐藏':'显示';$('showPassword').setAttribute('aria-label',visible?'隐藏 Wi-Fi 密码':'显示 Wi-Fi 密码')};
-async function poll(){polls++;try{const state=await api('/api/setup');if(state.finishing){step(3);return}if(state.state==='connected'){networkReady('已连接 '+state.ssid);return}if(state.state==='failed'){lockNetwork(false);say('networkStatus','连接未成功。请检查密码、路由器是否开启，以及是否为 2.4 GHz 网络，然后重试。',true);return}say('networkStatus','正在连接'+(state.ssid?' '+state.ssid:' Wi-Fi')+'，请保持连接设备热点。')}catch(e){say('networkStatus','连接过程中热点可能短暂断开。请重新连接设备热点，此页面会继续检查。',true)}if(polls<180)pollTimer=setTimeout(poll,1500);else{lockNetwork(false);say('networkStatus','暂时联系不到设备。请连接设备热点后刷新页面，查看连接结果。',true)}}
-async function connect(saved=false){const ssid=manual?$('ssid').value:$('network').value,password=$('password').value;if(!saved){if(!ssid||bytes(ssid)>32){say('networkStatus','请选择 Wi-Fi，或输入不超过 32 字节的网络名称。',true);return}const n=bytes(password);if(n!==0&&(n<8||n>63)&&!/^[0-9a-fA-F]{64}$/.test(password)){say('networkStatus','Wi-Fi 密码通常为 8–63 字节，请检查后重试。',true);return}}clearTimeout(pollTimer);polls=0;verified=false;lockNetwork(true);say('networkStatus','正在连接，稍后会自动进入个人资料。');try{await api('/api/connect',{...(saved?{saved:true,ssid:$('savedNetwork').value}:{ssid,password}),epoch:Math.floor(Date.now()/1000),tz_minutes:-new Date().getTimezoneOffset()});}catch(e){if(e.code&&e.code!=='busy'){lockNetwork(false);say('networkStatus',e.message,true);return}say('networkStatus','正在确认设备是否已收到请求，请保持热点连接。')}pollTimer=setTimeout(poll,1000)}
-$('connect').onclick=()=>connect();$('reuse').onclick=()=>connect(true);$('keepSaved').onclick=()=>{$('connectionSummary').textContent='仅修改资料，完成后自动重连已保存网络';step(2)};$('back').onclick=()=>step(1);
+const connectionFailed='连接未成功。请检查密码、路由器是否开启，以及是否为 2.4 GHz 网络，然后重试。';
+async function poll(){
+ polls++;
+ try{
+  const state=await api('/api/setup');
+  if(state.finishing){step(3);return}
+  if(state.state==='connected'){networkReady('已连接 '+state.ssid);return}
+  if(state.state==='failed'||state.state==='idle'){
+   lockNetwork(false);
+   say('networkStatus',state.state==='failed'?connectionFailed:'设备尚未开始连接。请确认手机连着设备热点，再点连接。',true);
+   return;
+  }
+  say('networkStatus','正在连接'+(state.ssid?' '+state.ssid:' Wi-Fi')+'，请保持连接设备热点。');
+ }catch{say('networkStatus','连接过程中热点可能短暂断开。请重新连接设备热点，此页面会继续检查。',true)}
+ if(polls<180)pollTimer=setTimeout(poll,1500);
+ else{lockNetwork(false);say('networkStatus','暂时联系不到设备。请连接设备热点后刷新页面，查看连接结果。',true)}
+}
+async function connect(saved=false){const ssid=manual?$('ssid').value:$('network').value,password=$('password').value;if(!saved){if(!ssid||bytes(ssid)>32){say('networkStatus','请选择 Wi-Fi，或输入不超过 32 字节的网络名称。',true);return}const n=bytes(password);if(n!==0&&(n<8||n>63)&&!/^[0-9a-fA-F]{64}$/.test(password)){say('networkStatus','Wi-Fi 密码通常为 8–63 字节，请检查后重试。',true);return}}clearTimeout(pollTimer);polls=0;verified=false;$('keepSaved').hidden=!hasSaved;lockNetwork(true);say('networkStatus','正在连接，稍后会自动进入个人资料。');try{await api('/api/connect',{...(saved?{saved:true,ssid:$('savedNetwork').value}:{ssid,password}),epoch:Math.floor(Date.now()/1000),tz_minutes:-new Date().getTimezoneOffset()});}catch(e){if(e.code&&e.code!=='busy'){lockNetwork(false);say('networkStatus',e.message,true);return}say('networkStatus','正在确认设备是否已收到请求，请保持热点连接。')}pollTimer=setTimeout(poll,1000)}
+$('connect').onclick=()=>connect();$('reuse').onclick=()=>connect(true);$('keepSaved').onclick=showProfile;
+$('back').onclick=()=>{
+ cancelLocation();step(1);
+ say('networkStatus',verified?$('connectionSummary').textContent:'');
+ return scan();
+};
 let museConfigured=false,musePaired=false,museSaving=false,museLoaded=false,museLoading=null,museProxyEdited=false;
 let savedMuseHost='',savedMusePort=0;
 function lockMuse(){for(const id of ['saveMuse','useSavedMuse','retryMuse','museToken','museProxyHost','museProxyPort'])$(id).disabled=museSaving||!!museLoading}
@@ -574,9 +608,48 @@ async function shareBlob(){
  }
  throw new Error('名片图片过于复杂，压缩后仍较大，请换一张图片。');
 }
-async function save(){if(imageLoading||cardBusy){say('saveStatus','图片还在读取，请稍等。',true);return}if(!verified&&!hasSaved){step(1);say('networkStatus','请先连接 Wi-Fi。',true);return}let selected;try{selected=selectedCityProfile()}catch(e){say('saveStatus',e.message,true);return}const profile={name:$('name').value,signature:$('sig').value,address:loadedProfile.address||'',...selected};for(const [key,max] of [['name',31],['signature',95],['address',127],['city',47],['region',31],['radio_city',47],['lat',15],['lon',15]])if(bytes(profile[key])>max){say('saveStatus','有一项内容过长，请缩短后再保存。',true);return}$('save').disabled=true;$('back').disabled=true;try{renderCards();if(pendingMuseConfig()){say('saveStatus','正在保存 Muse 配置…');await saveMuseConfig(true)}say('saveStatus','正在保存个人资料…');await api('/api/profile',profile);if(portrait){say('saveStatus','正在保存人像…');await api('/api/avatar',portraitPacked())}await saveCards();say('saveStatus','正在完成设置…');await api('/api/finish',{});$('doneName').textContent=profile.name||'AI 护照';$('doneSummary').textContent='个人资料'+(portrait?'、人像':'')+(cards.length?'、'+cards.length+' 张彩色名片':'')+'已保存';step(3)}catch(e){say('saveStatus',e.message+' 尚未完成的内容可再次保存。',true)}finally{$('save').disabled=false;$('back').disabled=false;renderCards()}}
+async function save(){if(imageLoading||cardBusy){say('saveStatus','图片还在读取，请稍等。',true);return}if(!verified&&!hasSaved){step(1);say('networkStatus','请先连接 Wi-Fi。',true);return}let selected;try{selected=selectedCityProfile()}catch(e){say('saveStatus',e.message,true);return}const profile={name:$('name').value,signature:$('sig').value,address:loadedProfile.address||'',...selected};for(const [key,max] of [['name',31],['signature',95],['address',127],['city',47],['region',31],['radio_city',47],['lat',15],['lon',15]])if(bytes(profile[key])>max){say('saveStatus','有一项内容过长，请缩短后再保存。',true);return}$('save').disabled=true;$('back').disabled=true;try{renderCards();if(pendingMuseConfig()){say('saveStatus','正在保存 Muse 配置…');await saveMuseConfig(true)}say('saveStatus','正在保存个人资料…');await api('/api/profile',profile);if(portrait){say('saveStatus','正在保存人像…');await api('/api/avatar',portraitPacked())}await saveCards();say('saveStatus','正在完成设置…');await api('/api/finish',{});$('doneName').textContent=profile.name||'AI 护照';$('doneSummary').textContent='个人资料'+(portrait?'、人像':'')+(cards.length?'、'+cards.length+' 张彩色名片':'')+'已保存';step(3)}catch(e){
+ const message=e.path==='/api/finish'&&!e.code
+  ? '未收到完成确认。如果设备已回到首页，请查看资料。如果仍在手机设置页，请重连设备热点后再保存。'
+  : e.message+' 尚未完成的内容可再次保存。';
+ say('saveStatus',message,true);
+}finally{$('save').disabled=false;$('back').disabled=false;renderCards()}}
 $('save').onclick=()=>{cancelLocation();return save()};
-async function load(){try{const [profile,state]=await Promise.all([api('/api/profile'),api('/api/setup')]);await loadCities();for(const [id,key] of [['name','name'],['sig','signature']])$(id).value=profile[key]||'';if(Array.isArray(profile.portrait_palette)&&profile.portrait_palette.length===4)portraitPalette=profile.portrait_palette;if(Array.isArray(profile.portrait_styles)){portraitStyles=profile.portrait_styles.filter(style=>style&&Number.isInteger(style.id)&&style.id>=0&&style.id<16&&typeof style.label==='string'&&style.label&&Array.isArray(style.palette)&&style.palette.length===4&&style.palette.every(Number.isInteger))}renderPortraitStyles();setPortraitStyle(portraitStyle);restoreCity(profile);$('avatarState').textContent=profile.avatar?'已有，可替换':'可稍后上传';await loadCards();hasSaved=state.saved_network;$('reuse').hidden=!hasSaved;$('keepSaved').hidden=!hasSaved;$('savedField').hidden=!hasSaved;const selected=$('savedNetwork').value;$('savedNetwork').replaceChildren(new Option('自动选择附近已保存的网络',''));for(const name of state.saved_networks||[])$('savedNetwork').add(new Option(name,name));if((state.saved_networks||[]).includes(selected))$('savedNetwork').value=selected;$('connect').disabled=false;say('networkStatus','');if(state.finishing){step(3);return}if(state.state==='connected')networkReady('已连接 '+state.ssid);else if(state.state==='connecting'){lockNetwork(true);polls=0;pollTimer=setTimeout(poll,1000)}await scan()}catch(e){say('networkStatus','无法读取设备。请确认手机已连接设备热点，然后刷新页面。',true)}}
+async function load(){
+ $('retryLoad').hidden=true;say('loadStatus','正在读取设备设置…');
+ try{
+  const [profile,state]=await Promise.all([api('/api/profile'),api('/api/setup')]);
+  if(state.finishing){step(3);return}
+  await loadCities();
+  for(const [id,key] of [['name','name'],['sig','signature']])$(id).value=profile[key]||'';
+  if(Array.isArray(profile.portrait_palette)&&profile.portrait_palette.length===4)portraitPalette=profile.portrait_palette;
+  if(Array.isArray(profile.portrait_styles)){
+   portraitStyles=profile.portrait_styles.filter(style=>style&&Number.isInteger(style.id)&&style.id>=0&&style.id<16&&typeof style.label==='string'&&style.label&&Array.isArray(style.palette)&&style.palette.length===4&&style.palette.every(Number.isInteger));
+  }
+  renderPortraitStyles();setPortraitStyle(portraitStyle);restoreCity(profile);
+  $('avatarState').textContent=profile.avatar?'已有，可替换':'可稍后上传';await loadCards();
+  verified=false;hasSaved=state.saved_network;
+  $('reuse').hidden=!hasSaved;$('keepSaved').hidden=!hasSaved;$('savedField').hidden=!hasSaved;
+  const selected=$('savedNetwork').value;
+  $('savedNetwork').replaceChildren(new Option('自动选择附近已保存的网络',''));
+  for(const name of state.saved_networks||[])$('savedNetwork').add(new Option(name,name));
+  if((state.saved_networks||[]).includes(selected))$('savedNetwork').value=selected;
+  lockNetwork(false);say('networkStatus','');
+  if(state.state==='connected'){networkReady('已连接 '+state.ssid);return}
+  if(state.state==='idle'&&hasSaved){showProfile();return}
+  step(1);
+  if(state.state==='connecting'){
+   lockNetwork(true);say('networkStatus','设备正在连接 Wi-Fi，请保持连接设备热点。');
+   polls=0;pollTimer=setTimeout(poll,1000);return;
+  }
+  if(state.state==='failed')say('networkStatus',connectionFailed,true);
+  await scan();
+ }catch(e){
+  say('loadStatus',e.code==='unauthorized'?e.message:'无法读取设备设置。请重新连接设备热点，再点“重新读取”。',true);
+  $('retryLoad').hidden=e.code==='unauthorized';
+ }
+}
+$('retryLoad').onclick=load;
 $('copyVoiceTutorial').onclick=async()=>{
  const link=$('voiceTutorialLink'),url='https://github.com/manchunx7-bit/passport-os';
  let copied=false;

@@ -29,6 +29,7 @@
 //   lv_draw_sw_img.c:233 与 lv_draw_sw_blend_to_rgb565.c。
 #include "apps/home/app_home.h"
 
+#include "companion_bg_mic.h"
 #include "apps/home/band_art.h"
 #include "apps/home/home_clock.h"
 #include "apps/home/home_profile.h"
@@ -1402,13 +1403,23 @@ void home_on_key(uint8_t btn, app_btn_event_t event, uint16_t mv) {
         return;
     }
 
-    // 长按 UP = 切换底部艺术底图。
+    // 长按 UP = 无线麦快捷键说话（最近有伴侣连接时），否则切换底部艺术底图。
     if (btn == BSP_BTN_UP && event == BTN_EVT_LONG) {
         if (s_share_visible) return;
+        if (bg_mic_pc_recent() && bg_mic_start_hw_ptt()) {
+            return;
+        }
         bsp_lvgl_lock(-1);
         band_art_next();
         bsp_lvgl_unlock();
         return;
+    }
+
+    if (btn == BSP_BTN_UP && (event == BTN_EVT_LONG_UP || event == BTN_EVT_RELEASE)) {
+        if (bg_mic_is_hw_ptt()) {
+            bg_mic_stop(true);
+            return;
+        }
     }
 
     if (event != BTN_EVT_CLICK) return;

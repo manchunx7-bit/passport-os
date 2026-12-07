@@ -1,5 +1,6 @@
 #include "launcher/power.h"
 
+#include "companion_bg_mic.h"
 #include "launcher/app_registry.h"
 #include "launcher/battery_guard.h"
 #include "launcher/system_overlay.h"
@@ -84,6 +85,7 @@ void power_off(const char *message) {
     ESP_LOGW(kTag, "Power off: %s", message ? message : "(silent)");
     bsp_audio_set_master_volume(0);
     // Alarms ignore master volume; stop any ringing before shutting down.
+    bg_mic_stop(false);
     reminders::dismiss_for_navigation();
     ui_sfx_cancel_alarm();
     if (message) {

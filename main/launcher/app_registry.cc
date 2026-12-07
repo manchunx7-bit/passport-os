@@ -1,4 +1,6 @@
 #include "launcher/app_registry.h"
+#include "launcher/alert_volume.h"
+#include "companion_bg_mic.h"
 #include "launcher/timer_resume.h"
 #include "bsp_memory.h"
 #include "bsp_memory.h"
@@ -24,6 +26,7 @@
 #include "ui_sfx.h"
 #include "apps/reminders/reminder_service.h"
 #include "apps/xiaozhi/app_xiaozhi.h"
+#include "nvs.h"
 #include <atomic>
 #include <vector>
 
@@ -73,11 +76,18 @@ const passport_app_t *s_apps[] = {
 };
 
 constexpr size_t kAppCount = sizeof(s_apps) / sizeof(s_apps[0]);
+static_assert(APP_ID_COUNT < 32);
+std::atomic<uint32_t> s_disabled{0};
+bool disabled(passport_app_id_t id) {
+    return static_cast<unsigned>(id) < APP_ID_COUNT && (s_disabled.load() & (1u << id));
+}
+
 bool feedback_allowed(passport_app_id_t id) {
     return id == APP_ID_HOME || id == APP_ID_LAUNCHER || id == APP_ID_SETTINGS ||
            id == APP_ID_WIFI || id == APP_ID_STOPWATCH || id == APP_ID_POMODORO || id == APP_ID_TETRIS || id == APP_ID_REMINDERS || id == APP_ID_LISTS;
 }
 std::atomic<passport_app_id_t> s_active_id{APP_ID_LAUNCHER};
+std::atomic<passport_app_id_t> s_setup_back_target{APP_ID_HOME};
 wake_gate_t s_wake_gate{};
 bool s_initialized[APP_ID_COUNT] = {};
 
@@ -127,7 +137,8 @@ WifiPowerSaveLevel power_save_level_for(passport_app_id_t id) {
 constexpr uint32_t kCleanLaunchMagic = 0x434c4e31; // "CLN1"
 constexpr uint32_t kCleanTalkMagic = 0x54414c4b; // "TALK", same two RTC words
 RTC_NOINIT_ATTR uint32_t s_clean_launch[2];
-bool s_start_xiaozhi_conversation = false; // lifecycle mutex owns this intent
+constexpr uint32_t kCleanTalkOnceMagic = 0x4f4e4345; // "ONCE"
+std::atomic<xiaozhi_listen_mode_t> s_start_xiaozhi_conversation{XZ_LISTEN_NONE}; // lifecycle mutex
 
 struct HeapNeed {
     size_t largest; // 单块连续需求加余量
@@ -171,8 +182,10 @@ bool needs_clean_launch(passport_app_id_t id, size_t largest, size_t free) {
 void show_clean_launch_notice(passport_app_id_t id);
 
 [[noreturn]] void clean_launch(passport_app_id_t id) {
-    const uint32_t magic = id == APP_ID_XIAOZHI && s_start_xiaozhi_conversation
-        ? kCleanTalkMagic : kCleanLaunchMagic;
+    uint32_t magic = kCleanLaunchMagic;
+    if (id == APP_ID_XIAOZHI && s_start_xiaozhi_conversation != XZ_LISTEN_NONE) {
+        magic = s_start_xiaozhi_conversation == XZ_LISTEN_ONCE ? kCleanTalkOnceMagic : kCleanTalkMagic;
+    }
     s_clean_launch[0] = magic;
     s_clean_launch[1] = static_cast<uint32_t>(id) ^ magic;
     ESP_LOGW(TAG, "Restarting for a defragmented heap: target app=%d", (int)id);
@@ -186,6 +199,17 @@ void show_clean_launch_notice(passport_app_id_t id);
 // 息屏与背光管理
 std::atomic<bool> s_screen_on{true};
 std::atomic<passport_app_id_t> s_pending_target{APP_ID_COUNT};
+
+// Caller holds the lifecycle lock. A pending exit still goes through orderly
+// teardown, while the active app handles a new request without toggling audio.
+void request_xiaozhi_conversation_locked(xiaozhi_listen_mode_t mode) {
+    if (s_active_id == APP_ID_XIAOZHI && s_pending_target == APP_ID_COUNT) {
+        xiaozhi_app_request_conversation(mode);
+        return;
+    }
+    s_start_xiaozhi_conversation = mode;
+    s_pending_target = APP_ID_XIAOZHI;
+}
 esp_pm_lock_handle_t s_display_awake_lock = nullptr;
 std::atomic<int64_t> s_last_activity_us{0};
 std::atomic<uint16_t> s_screen_timeout_seconds{60};
@@ -312,10 +336,21 @@ void show_clean_launch_notice(passport_app_id_t id) {
     if (screen) vTaskDelay(pdMS_TO_TICKS(400));
 }
 
+void load_app_preferences() {
+    nvs_handle_t prefs;
+    uint32_t stored = 0;
+    if (nvs_open("system_prefs", NVS_READONLY, &prefs) == ESP_OK) {
+        nvs_get_u32(prefs, "disabled_apps", &stored);
+        nvs_close(prefs);
+    }
+    s_disabled = stored & app_registry_manageable_mask();
+}
+
 } // namespace
 
 void app_registry_init(void) {
     ESP_LOGI(TAG, "Initializing app registry with %u apps...", (unsigned)kAppCount);
+    load_app_preferences();
     if (!s_switch_mutex) s_switch_mutex = xSemaphoreCreateRecursiveMutex();
     if (esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "display_on", &s_display_awake_lock) == ESP_OK)
         esp_pm_lock_acquire(s_display_awake_lock);
@@ -332,12 +367,14 @@ void app_registry_init(void) {
 }
 
 size_t app_registry_get_count(void) {
-    return kAppCount;
+    return kAppCount - __builtin_popcount(s_disabled.load());
 }
 
 const passport_app_t *app_registry_get_by_index(size_t index) {
-    if (index >= kAppCount) return nullptr;
-    return s_apps[index];
+    for (const auto *app : s_apps) {
+        if (!disabled(app->id) && index-- == 0) return app;
+    }
+    return nullptr;
 }
 
 const passport_app_t *app_registry_get_by_id(passport_app_id_t id) {
@@ -353,15 +390,48 @@ const passport_app_t *app_registry_get_by_id(passport_app_id_t id) {
     return nullptr;
 }
 
+uint32_t app_registry_manageable_mask(void) {
+    uint32_t mask = 0;
+    for (const auto *app : s_apps) {
+        if (app->id != APP_ID_SETTINGS) mask |= 1u << app->id;
+    }
+    return mask;
+}
+
+uint32_t app_registry_disabled_mask(void) { return s_disabled.load(); }
+
+const char *app_registry_set_enabled(passport_app_id_t id, bool enabled) {
+    if (static_cast<unsigned>(id) >= APP_ID_COUNT || !(app_registry_manageable_mask() & (1u << id)))
+        return "unsupported_app";
+    SwitchGuard guard;
+    if (!guard.try_take(0)) return "busy";
+    if (disabled(id) == !enabled) return nullptr;  // Idempotent after a lost UDP reply.
+    if (app_registry_switch_pending() || reminders::alarm_active()) return "busy";
+    const uint32_t bit = 1u << id;
+    const uint32_t mask = enabled ? s_disabled.load() & ~bit : s_disabled.load() | bit;
+    nvs_handle_t prefs;
+    if (nvs_open("system_prefs", NVS_READWRITE, &prefs) != ESP_OK) return "save_failed";
+    auto err = nvs_set_u32(prefs, "disabled_apps", mask);
+    if (err == ESP_OK) err = nvs_commit(prefs);
+    nvs_close(prefs);
+    if (err != ESP_OK) return "save_failed";
+    s_disabled = mask;
+    if (!enabled && s_active_id == id) s_pending_target = APP_ID_HOME;
+    if (s_active_id == APP_ID_LAUNCHER) launcher_ui_refresh_apps();
+    return nullptr;
+}
+
 passport_app_id_t app_registry_take_clean_launch(void) {
     const uint32_t magic = s_clean_launch[0];
     const auto id = static_cast<passport_app_id_t>(s_clean_launch[1] ^ magic);
     s_clean_launch[0] = s_clean_launch[1] = 0; // 一次性:目标应用崩溃时下次开机回首页
-    if ((magic != kCleanLaunchMagic && magic != kCleanTalkMagic) ||
-        esp_reset_reason() != ESP_RST_SW || !heavy_app(id) ||
-        (magic == kCleanTalkMagic && id != APP_ID_XIAOZHI))
+    const bool talk = magic == kCleanTalkMagic || magic == kCleanTalkOnceMagic;
+    if ((magic != kCleanLaunchMagic && !talk) ||
+        esp_reset_reason() != ESP_RST_SW || !heavy_app(id) || disabled(id) ||
+        (talk && id != APP_ID_XIAOZHI))
         return APP_ID_COUNT;
-    s_start_xiaozhi_conversation = magic == kCleanTalkMagic;
+    s_start_xiaozhi_conversation = XZ_LISTEN_NONE;
+    if (talk) s_start_xiaozhi_conversation = magic == kCleanTalkOnceMagic ? XZ_LISTEN_ONCE : XZ_LISTEN_CONTINUOUS;
     s_fresh_heap = true;
     return id;
 }
@@ -383,6 +453,11 @@ void app_registry_switch_to(passport_app_id_t id) {
         return;
     }
 
+    // Hiding Reminders only removes its launcher card: a ringing alarm must still
+    // be able to bring up the alert screen, or every alarm would go silent and be
+    // marked missed after 30 s.
+    if (disabled(id) && !(id == APP_ID_REMINDERS && reminders::alarm_active())) return;
+
     // Another caller may have completed this same switch while we waited.
     // A request for the current app can arrive while it is already stopping
     // for a different destination. Honour that latest request by restarting it
@@ -399,7 +474,10 @@ void app_registry_switch_to(passport_app_id_t id) {
         return;
     }
 
-    if (id != APP_ID_XIAOZHI) s_start_xiaozhi_conversation = false;
+    if (id != APP_ID_XIAOZHI) s_start_xiaozhi_conversation = XZ_LISTEN_NONE;
+    if (bg_mic_active() && !bg_mic_allowed_app(id)) {
+        bg_mic_stop(false);
+    }
     const passport_app_t *current = app_registry_get_by_id(s_active_id);
     if (boot_chime_busy() || (!feedback_allowed(id) && !ui_sfx_prepare_stop()) ||
         (current && current->prepare_stop && !current->prepare_stop())) {
@@ -453,6 +531,8 @@ void app_registry_switch_to(passport_app_id_t id) {
     if (heavy_app(id)) s_failures_at_entry = bsp_memory_failures();
 
     bsp_memory_phase(next ? next->name : "launcher");
+    if (id == APP_ID_WIFI && s_active_id != APP_ID_WIFI)
+        s_setup_back_target = s_active_id == APP_ID_SETTINGS ? APP_ID_SETTINGS : APP_ID_HOME;
     s_active_id = id;
     // manager 未初始化时只记忆档位,StartStation 后自动生效(见 wifi_manager)
     WifiManager::GetInstance().SetPowerSaveLevel(power_save_level_for(id));
@@ -469,8 +549,9 @@ void app_registry_switch_to(passport_app_id_t id) {
         if (next->start) next->start();
     }
     if (id == APP_ID_XIAOZHI && s_start_xiaozhi_conversation) {
-        s_start_xiaozhi_conversation = false;
-        xiaozhi_app_request_conversation();
+        const auto mode = s_start_xiaozhi_conversation.load();
+        s_start_xiaozhi_conversation = XZ_LISTEN_NONE;
+        xiaozhi_app_request_conversation(mode);
     }
     finish_screen_handoff();
     lwip_socket_thread_cleanup();
@@ -479,12 +560,62 @@ void app_registry_switch_to(passport_app_id_t id) {
              (unsigned)esp_get_free_heap_size());
 }
 
+// Caller holds the lifecycle lock so a remote request cannot replace an
+// existing handoff or dispatch while the display is still sleeping.
+static bool prepare_remote_navigation() {
+    if (app_registry_switch_pending() || reminders::alarm_active() || !wifi_setup_can_leave()) return false;
+    if (!app_registry_screen_is_on()) {
+        if (!bsp_lvgl_lock(50)) return false;
+        const bool awake = app_registry_wake_for_notice();
+        bsp_lvgl_unlock();
+        if (!awake) return false;
+    }
+    app_registry_keep_awake();
+    return true;
+}
+
+bool app_registry_request_remote_switch(passport_app_id_t id) {
+    SwitchGuard guard;
+    if (!guard.try_take(0) || disabled(id) || !prepare_remote_navigation()) return false;
+    if (s_active_id != id) s_pending_target = id;
+    return true;
+}
+
+bool app_registry_request_xiaozhi_conversation(void) {
+    SwitchGuard guard;
+    if (!guard.try_take(0) || disabled(APP_ID_XIAOZHI) || !prepare_remote_navigation()) return false;
+    // Let the companion reply before the regular switch poll can trigger a
+    // clean-heap reboot. The TALK marker carries this intent through reboot.
+    request_xiaozhi_conversation_locked(XZ_LISTEN_ONCE);
+    return true;
+}
+
+bool app_registry_end_xiaozhi_conversation(void) {
+    SwitchGuard guard;
+    if (!guard.try_take(0)) return false;
+    s_start_xiaozhi_conversation = XZ_LISTEN_NONE;
+    if (s_active_id == APP_ID_XIAOZHI) xiaozhi_app_request_end_conversation();
+    return true;
+}
+
+const char *app_registry_xiaozhi_status(bool *can_end) {
+    if (s_start_xiaozhi_conversation != XZ_LISTEN_NONE) {
+        *can_end = true;
+        return "connecting";
+    }
+    if (s_active_id == APP_ID_XIAOZHI) return xiaozhi_app_conversation_status(can_end);
+    *can_end = false;
+    return "inactive";
+}
+
 void app_registry_process_pending_switch(void) {
     SwitchGuard guard;
     if (!guard.try_take()) return;
     const auto target = s_pending_target.load();
     if (target != APP_ID_COUNT) app_registry_switch_to(target);
 }
+
+passport_app_id_t app_registry_setup_back_target(void) { return s_setup_back_target.load(); }
 
 void app_registry_complete_setup(void) {
     SwitchGuard guard;
@@ -504,6 +635,7 @@ void app_registry_dispatch_key(uint8_t btn, app_btn_event_t event, uint16_t mv) 
     // DOUBLE is already resolved from two physical short presses. It may
     // include the waking press and must not be swallowed with its tail.
     const bool xiaozhi_shortcut = btn == BSP_BTN_OK && event == BTN_EVT_DOUBLE;
+    if (xiaozhi_shortcut && disabled(APP_ID_XIAOZHI)) return;
     if (xiaozhi_shortcut) s_wake_gate = {};
     if (wake_gate_consume(&s_wake_gate, event == BTN_EVT_PRESS)) return;
 
@@ -536,24 +668,17 @@ void app_registry_dispatch_key(uint8_t btn, app_btn_event_t event, uint16_t mv) 
     if (xiaozhi_shortcut) {
         s_ok_long_triggered = false;
         reminders::dismiss_for_navigation();
-        // Already in Xiaozhi: request listening without toggling an active
-        // conversation. A pending exit still goes through orderly teardown.
-        if (s_active_id == APP_ID_XIAOZHI && s_pending_target == APP_ID_COUNT) {
-            xiaozhi_app_request_conversation();
-            return;
-        }
         // Keep the request even while phone setup is committing data. The
         // input task retries through the same cooperative lifecycle gate.
-        s_start_xiaozhi_conversation = true;
-        s_pending_target = APP_ID_XIAOZHI;
-        app_registry_switch_to(APP_ID_XIAOZHI);
+        request_xiaozhi_conversation_locked(XZ_LISTEN_CONTINUOUS);
+        if (s_pending_target != APP_ID_COUNT) app_registry_switch_to(APP_ID_XIAOZHI);
         return;
     }
 
     if (reminders::intercept_key(btn,event)) return;
     const auto source = s_active_id.load();
     auto feedback = [&](ui_sfx_kind_t kind) {
-        if (s_pending_target == APP_ID_COUNT && !boot_chime_busy() &&
+        if (s_pending_target == APP_ID_COUNT && !boot_chime_busy() && !bg_mic_active() &&
             feedback_allowed(source) && feedback_allowed(s_active_id.load())) ui_sfx_play(kind);
     };
 
@@ -574,7 +699,7 @@ void app_registry_dispatch_key(uint8_t btn, app_btn_event_t event, uint16_t mv) 
             s_ok_long_triggered = true;
             if (wifi_setup_can_leave()) {
                 feedback(UI_SFX_BACK);
-                app_registry_switch_to(APP_ID_HOME);
+                app_registry_switch_to(app_registry_setup_back_target());
             }
             return;
         }
@@ -610,7 +735,8 @@ void app_registry_dispatch_key(uint8_t btn, app_btn_event_t event, uint16_t mv) 
     // Home can defer navigation while its weather worker closes. Acknowledge
     // the gesture now; settings must first apply mute and the feedback toggle.
     if (click && source != APP_ID_SETTINGS) feedback(kind);
-    if (source == APP_ID_HOME && event == BTN_EVT_LONG && btn != BSP_BTN_OK)
+    if (source == APP_ID_HOME && event == BTN_EVT_LONG && btn != BSP_BTN_OK &&
+        !(btn == BSP_BTN_UP && bg_mic_pc_recent()))
         feedback(UI_SFX_CONFIRM);
 
     // 3. 事件分发
@@ -669,7 +795,9 @@ void app_registry_keep_awake(void) {
 }
 
 bool app_registry_sound_notice(void) {
-    if (reminders::alarm_active()) return false;
+    const auto level = settings_get_alert_volume(false);
+    if (!level) return true;
+    if (reminders::alarm_active() || bg_mic_active()) return false;
     SwitchGuard guard;
     // LVGL is already held: a blocking take would invert switch->LVGL order.
     if (!guard.try_take(0) || s_building_target.load() ||
@@ -677,7 +805,7 @@ bool app_registry_sound_notice(void) {
         !feedback_allowed(s_active_id.load())) return false;
     if (esp_get_free_heap_size() < 12288 ||
         heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL) < 6144) return false;
-    return ui_sfx_alarm_tick();
+    return ui_sfx_alarm_tick(level);
 }
 
 bool app_registry_wake_for_notice(void) {
@@ -710,7 +838,8 @@ uint16_t app_registry_get_screen_timeout(void) {
 bool app_registry_screen_is_on(void) { return s_screen_on.load(std::memory_order_acquire); }
 
 bool app_registry_background_idle(void) {
-    return !s_screen_on.load(std::memory_order_acquire) &&
+    return !bg_mic_active() &&
+           !s_screen_on.load(std::memory_order_acquire) &&
            power_save_level_for(s_active_id.load()) == WifiPowerSaveLevel::LOW_POWER;
 }
 

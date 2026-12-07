@@ -12,6 +12,11 @@ void app_registry_init(void);
 // 获取应用数量（不含 Launcher）
 size_t app_registry_get_count(void);
 
+uint32_t app_registry_manageable_mask(void);
+uint32_t app_registry_disabled_mask(void);
+// Returns nullptr on success, otherwise a companion error code.
+const char *app_registry_set_enabled(passport_app_id_t id, bool enabled);
+
 // 获取指定索引的应用描述
 const passport_app_t *app_registry_get_by_index(size_t index);
 
@@ -22,6 +27,11 @@ const passport_app_t *app_registry_get_by_id(passport_app_id_t id);
 passport_app_id_t app_registry_get_active(void);
 // True while another navigation is already retiring or starting an app.
 bool app_registry_switch_pending(void);
+// Accept a companion conversation request. False if navigation is busy.
+bool app_registry_request_xiaozhi_conversation(void);
+bool app_registry_end_xiaozhi_conversation(void);
+const char *app_registry_xiaozhi_status(bool *can_end);
+bool app_registry_request_remote_switch(passport_app_id_t id);
 
 // 开机时调用一次:若上次是为进入重型应用而软重启,返回该应用 ID(否则
 // APP_ID_COUNT)。记录读后即清除。
@@ -31,6 +41,8 @@ passport_app_id_t app_registry_take_clean_launch(void);
 void app_registry_switch_to(passport_app_id_t id);
 // Run from the input task's full-size stack, never from sys_mon or LVGL.
 void app_registry_process_pending_switch(void);
+// Back from manual phone setup returns to its Settings row. First-run setup returns home.
+passport_app_id_t app_registry_setup_back_target(void);
 // Phone setup's background completion must not override a user shortcut.
 void app_registry_complete_setup(void);
 

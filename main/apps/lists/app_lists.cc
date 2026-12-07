@@ -1,100 +1,483 @@
 #include "list_service.h"
 #include "apps/app_base.h"
+#include "apps/podcast/media_visuals.h"
 #include "launcher/app_registry.h"
 #include "bsp_display.h"
 #include "bsp_battery.h"
 #include "app_fonts.h"
 #include "ui_pixel.h"
+#include "ui/pixel_scene.h"
 #include "ui/status_wifi.h"
+#include <algorithm>
 #include <cstdio>
 #include <new>
 
-namespace lists {namespace {
-struct View {Summary lists[kLists]{};List current{};size_t count=0,selected=0;uint32_t list_id=0,item_id=0,revision=UINT32_MAX;bool deleting=false;};
-View *view;
-lv_obj_t *screen,*heading,*body,*footer,*lines[3];lv_timer_t *timer;
+namespace lists {
+namespace {
+
+constexpr size_t kCardSlots = 3;
+
+struct View {
+    Summary lists[kLists]{};
+    List current{};
+    size_t count = 0, selected = 0;
+    uint32_t list_id = 0, item_id = 0, revision = UINT32_MAX;
+    bool deleting = false;
+};
+
+View *view = nullptr;
+lv_obj_t *screen = nullptr, *heading = nullptr, *counter = nullptr, *progress_bar = nullptr;
+lv_obj_t *cards[kCardSlots]{}, *card_titles[kCardSlots]{}, *card_metas[kCardSlots]{}, *card_item_texts[kCardSlots]{};
+lv_obj_t *list_scroll = nullptr;
+lv_obj_t *detail_card = nullptr, *detail_status = nullptr, *detail_body = nullptr;
+lv_obj_t *empty_card = nullptr, *empty_title = nullptr, *empty_prompt = nullptr, *empty_example = nullptr, *empty_note = nullptr;
+lv_obj_t *footer_primary = nullptr, *footer_secondary = nullptr;
+lv_timer_t *timer = nullptr;
 ui_pixel_battery_t battery{};
-lv_obj_t *wifi_bars[3];
-const char *message=nullptr;
-lv_obj_t *label(const char *text,int x,int y,int w,int h,uint32_t color){
-    auto *o=ui_pixel_label(screen,text,&buddy_font_16,color);lv_obj_set_pos(o,x,y);lv_obj_set_size(o,w,h);lv_label_set_long_mode(o,LV_LABEL_LONG_WRAP);return o;
+lv_obj_t *wifi_bars[3]{};
+const char *message = nullptr;
+
+bool card_active[kCardSlots]{};
+bool card_is_item[kCardSlots]{};
+bool card_done[kCardSlots]{};
+unsigned card_done_cnt[kCardSlots]{};
+unsigned card_total_cnt[kCardSlots]{};
+unsigned bar_done = 0, bar_total = 0;
+unsigned scroll_first = 0, scroll_visible = 0, scroll_total = 0;
+
+void set_visible(lv_obj_t *obj, bool visible) {
+    if (!obj) return;
+    if (visible) lv_obj_remove_flag(obj, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(obj, LV_OBJ_FLAG_HIDDEN);
 }
-void refresh(){
-    if(!screen)return;
-    if(!view){ui_pixel_label_set_text(heading,"内存不足");ui_pixel_label_set_text(body,"请退出后重试");return;}
-    auto &v=*view;
-    if(v.revision!=revision()){
-        const char *error=nullptr;
-        if(v.list_id){if(!read(v.list_id,&v.current,&error)){v.list_id=0;v.item_id=0;v.selected=0;message=error;}}
-        if(!v.list_id&&!catalog(v.lists,&v.count,&error))message=error;
-        v.revision=revision();
+
+void set_border_color(lv_obj_t *obj, uint32_t hex) {
+    if (!obj) return;
+    const lv_color_t next = lv_color_hex(hex);
+    if (!lv_color_eq(lv_obj_get_style_border_color(obj, LV_PART_MAIN), next)) {
+        lv_obj_set_style_border_color(obj, next, 0);
     }
-    ui_pixel_battery_set(&battery,bsp_battery_soc());ui_status_wifi_refresh(wifi_bars);
-    for(auto *line:lines)lv_obj_add_flag(line,LV_OBJ_FLAG_HIDDEN);
-    const size_t count=v.list_id?v.current.count:v.count;
-    if(v.selected>=count)v.selected=count?count-1:0;
-    if(v.item_id){
-        Item *item=nullptr;for(unsigned i=0;i<v.current.count;++i)if(v.current.items[i].id==v.item_id)item=&v.current.items[i];
-        if(!item){v.item_id=0;v.deleting=false;}
-        else{
-            ui_pixel_label_set_text(heading,v.deleting?"删除这项内容？":item->done?"已完成":"待完成");
-            ui_pixel_label_set_text(body,item->text);
-            ui_pixel_label_set_text(footer,message?message:v.deleting?"确定删除 · 上键取消\n长按确定返回":item->done?"确定改为待完成 · 下键删除\n长按确定返回":"确定标记完成 · 下键删除\n长按确定返回");return;
+}
+
+lv_obj_t *make_label(lv_obj_t *parent, const char *text, int x, int y, int w, int h,
+                     uint32_t color, const lv_font_t *font = &buddy_font_16,
+                     lv_text_align_t align = LV_TEXT_ALIGN_LEFT,
+                     lv_label_long_mode_t mode = LV_LABEL_LONG_DOT) {
+    auto *o = ui_pixel_label(parent, text, font, color);
+    lv_obj_set_pos(o, x, y);
+    lv_obj_set_size(o, w, h);
+    lv_label_set_long_mode(o, mode);
+    lv_obj_set_style_text_align(o, align, 0);
+    return o;
+}
+
+lv_obj_t *make_card(lv_obj_t *parent, int x, int y, int w, int h, int radius) {
+    auto *c = lv_obj_create(parent);
+    lv_obj_remove_style_all(c);
+    lv_obj_remove_flag(c, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_pos(c, x, y);
+    lv_obj_set_size(c, w, h);
+    lv_obj_set_style_bg_opa(c, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(c, lv_color_hex(UI_SURFACE), 0);
+    lv_obj_set_style_border_width(c, 1, 0);
+    lv_obj_set_style_border_color(c, lv_color_hex(UI_BORDER), 0);
+    if (radius > 0) lv_obj_set_style_radius(c, radius, 0);
+    return c;
+}
+
+void draw_progress(lv_event_t *event) {
+    if (!bar_total) return;
+    pixel_scene::Ink ink(event);
+    const bool studio = ui_theme_is_studio();
+    const int rad = studio ? 2 : 0;
+    ink.rbox(0, 0, 212, 4, UI_BORDER, rad);
+    if (bar_done > 0) {
+        const unsigned clamped = std::min(bar_done, bar_total);
+        const int fill_w = std::max(4, static_cast<int>(212u * clamped / bar_total));
+        ink.rbox(0, 0, fill_w, 4, studio ? UI_SUCCESS : UI_ACCENT, rad);
+    }
+}
+
+void draw_card_deco(lv_event_t *event) {
+    const auto idx = static_cast<unsigned>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(event)));
+    if (idx >= kCardSlots) return;
+    pixel_scene::Ink ink(event);
+    const bool studio = ui_theme_is_studio();
+    const uint32_t bar_col = studio ? UI_SUCCESS : UI_ACCENT;
+    if (card_active[idx]) media_visuals::draw_active_bar(ink, 58, bar_col);
+
+    if (card_is_item[idx]) {
+        const int cx = 12, cy = 23;
+        if (card_done[idx]) {
+            ink.rbox(cx, cy, 12, 12, bar_col, studio ? 3 : 0);
+            const uint32_t tick = UI_ON_ACCENT;
+            ink.box(cx + 2, cy + 6, 2, 2, tick);
+            ink.box(cx + 4, cy + 8, 2, 2, tick);
+            ink.box(cx + 6, cy + 6, 2, 2, tick);
+            ink.box(cx + 8, cy + 4, 2, 2, tick);
+        } else {
+            ink.rbox(cx, cy, 12, 12, UI_BG, studio ? 3 : 0, card_active[idx] ? UI_ACCENT : UI_BORDER, 1);
+        }
+    } else if (card_total_cnt[idx] > 0) {
+        const int mx = 132, my = 39, mw = 68;
+        ink.rbox(mx, my, mw, 4, UI_BORDER, studio ? 2 : 0);
+        if (card_done_cnt[idx] > 0) {
+            const unsigned clamped = std::min(card_done_cnt[idx], card_total_cnt[idx]);
+            const int fill_w = std::max(4, static_cast<int>(unsigned(mw) * clamped / card_total_cnt[idx]));
+            ink.rbox(mx, my, fill_w, 4, bar_col, studio ? 2 : 0);
         }
     }
-    if(!count){
-        ui_pixel_label_set_text(heading,v.list_id?v.current.title:"还没有清单");
-        ui_pixel_label_set_text(body,"对小智说：\n\n帮我整理一份出门清单\n\n也可以添加购物事项");
-        ui_pixel_label_set_text(footer,message?message:"确定打开小智\n长按确定返回");return;
-    }
-    char text[180];std::snprintf(text,sizeof(text),"%s %u/%u",v.list_id?v.current.title:"文字清单",unsigned(v.selected+1),unsigned(count));
-    ui_pixel_label_set_text(heading,text);ui_pixel_label_set_text(body,"");
-    const size_t start=v.selected/3*3;
-    for(size_t i=0;i<3&&start+i<count;++i){
-        if(v.list_id){const auto &item=v.current.items[start+i];std::snprintf(text,sizeof(text),"%s %s",item.done?"[x]":"[ ]",item.text);}
-        else{const auto &s=v.lists[start+i];std::snprintf(text,sizeof(text),"%s\n已完成 %u / %u",s.title,unsigned(s.done),unsigned(s.count));}
-        ui_pixel_label_set_text(lines[i],text);ui_pixel_text_color(lines[i],start+i==v.selected?UI_ON_ACCENT:UI_TEXT);
-        ui_pixel_bg_color(lines[i],start+i==v.selected?UI_ACCENT:UI_SURFACE);lv_obj_remove_flag(lines[i],LV_OBJ_FLAG_HIDDEN);
-    }
-    ui_pixel_label_set_text(footer,message?message:"上下选择 · 确定查看\n长按确定返回");
 }
-void start(){
-    if(!bsp_lvgl_lock(1000))return;
-    view=new(std::nothrow) View;message=nullptr;
-    screen=lv_obj_create(nullptr);ui_pixel_background(screen);auto *top=ui_pixel_top_bar(screen);
-    ui_pixel_wifi_bars_create(top,UI_STATUS_WIFI_X,18,wifi_bars);
-    auto *name=ui_pixel_label(top,"文字清单",&buddy_font_16,UI_TEXT);lv_obj_align(name,LV_ALIGN_LEFT_MID,42,0);
-    battery=ui_pixel_battery_create(top,UI_STATUS_BATTERY_X,6,UI_TEXT,&lv_font_montserrat_14);
-    heading=label("",12,42,216,26,UI_ACCENT);body=label("",12,80,216,168,UI_TEXT);
-    for(unsigned i=0;i<3;++i){lines[i]=label("",12,76+i*60,216,54,UI_TEXT);lv_label_set_long_mode(lines[i],LV_LABEL_LONG_DOT);
-        lv_obj_set_style_bg_opa(lines[i],LV_OPA_COVER,0);lv_obj_set_style_pad_all(lines[i],5,0);}
-    footer=ui_pixel_footer(screen,"","",&buddy_font_16);lv_obj_set_height(footer,42);lv_label_set_long_mode(footer,LV_LABEL_LONG_WRAP);
-    lv_screen_load(screen);refresh();timer=lv_timer_create([](lv_timer_t*){refresh();},1000,nullptr);bsp_lvgl_unlock();
+
+void draw_list_scroll(lv_event_t *event) {
+    pixel_scene::Ink ink(event);
+    media_visuals::draw_scrollbar(ink, 186, scroll_first, scroll_visible, scroll_total, UI_ACCENT);
 }
-void stop(){if(!bsp_lvgl_lock(1000))return;if(timer){lv_timer_delete(timer);timer=nullptr;}if(screen){lv_obj_delete(screen);screen=nullptr;}for(auto *&bar:wifi_bars)bar=nullptr;delete view;view=nullptr;bsp_lvgl_unlock();}
-bool back(){if(!bsp_lvgl_lock(500))return true;bool handled=view&&(view->list_id||view->item_id);
-    if(handled){if(view->item_id){view->item_id=0;view->deleting=false;}else{view->list_id=0;view->selected=0;}view->revision=UINT32_MAX;message=nullptr;refresh();}bsp_lvgl_unlock();return handled;}
-void key(uint8_t btn,app_btn_event_t event,uint16_t){
-    if(event!=BTN_EVT_CLICK||!bsp_lvgl_lock(500))return;
-    bool voice=false,change=false;uint32_t id=0,version=0,item=0;int done=-1;Action action=Action::Set;
-    if(view){auto &v=*view;message=nullptr;
-        const size_t count=v.list_id?v.current.count:v.count;
-        if(v.item_id){
-            if(btn==BSP_BTN_OK){change=true;id=v.list_id;version=v.current.revision;item=v.item_id;action=v.deleting?Action::Remove:Action::Set;
-                for(unsigned i=0;i<v.current.count;++i)if(v.current.items[i].id==item)done=!v.current.items[i].done;
-            }else if(btn==BSP_BTN_DOWN)v.deleting=true;else if(btn==BSP_BTN_UP)v.deleting=false;
-        }else if(!count)voice=btn==BSP_BTN_OK;
-        else if(btn==BSP_BTN_OK){if(v.list_id)v.item_id=v.current.items[v.selected].id;
-            else{v.list_id=v.lists[v.selected].id;v.selected=0;v.revision=UINT32_MAX;}}
-        else if(btn==BSP_BTN_DOWN)v.selected=(v.selected+1)%count;
-        else if(btn==BSP_BTN_UP)v.selected=(v.selected+count-1)%count;
+
+void draw_detail_divider(lv_event_t *event) {
+    pixel_scene::Ink ink(event);
+    ink.box(12, 33, 192, 1, UI_BORDER);
+}
+
+void draw_empty_checklist(lv_event_t *event) {
+    pixel_scene::Ink ink(event);
+    const int x = 100, y = 18;
+    const bool studio = ui_theme_is_studio();
+    ink.rbox(x, y, 16, 18, UI_SURFACE_ALT, studio ? 3 : 0, UI_ACCENT, 1);
+    ink.box(x + 4, y + 5, 8, 2, UI_ACCENT);
+    ink.box(x + 4, y + 9, 8, 2, UI_TEXT_DIM);
+    ink.box(x + 4, y + 13, 6, 2, UI_TEXT_DIM);
+}
+
+void set_footer(const char *first, const char *second) {
+    if (footer_primary) ui_pixel_label_set_text(footer_primary, first);
+    if (footer_secondary) ui_pixel_label_set_text(footer_secondary, second);
+}
+
+void refresh(uint32_t focus_list = 0) {
+    if (!screen) return;
+    for (auto *c : cards) set_visible(c, false);
+    set_visible(progress_bar, false);
+    set_visible(list_scroll, false);
+    set_visible(detail_card, false);
+    set_visible(empty_card, false);
+
+    if (!view) {
+        ui_pixel_label_set_text(heading, "内存不足");
+        ui_pixel_text_color(heading, UI_DANGER);
+        ui_pixel_label_set_text(counter, "");
+        set_visible(empty_card, true);
+        ui_pixel_label_set_text(empty_title, "内存不足");
+        ui_pixel_label_set_text(empty_prompt, "请退出后重试");
+        ui_pixel_label_set_text(empty_example, "");
+        ui_pixel_label_set_text(empty_note, "");
+        set_footer("长按确定返回", "");
+        return;
+    }
+
+    auto &v = *view;
+    if (v.revision != revision()) {
+        const char *error = nullptr;
+        if (v.list_id) {
+            if (!read(v.list_id, &v.current, &error)) {
+                v.list_id = 0;
+                v.item_id = 0;
+                v.deleting = false;
+                v.selected = 0;
+                message = error;
+            }
+        }
+        if (!v.list_id) {
+            if (!catalog(v.lists, &v.count, &error)) message = error;
+            else if (focus_list) {
+                for (size_t i = 0; i < v.count; ++i) {
+                    if (v.lists[i].id == focus_list) { v.selected = i; break; }
+                }
+            }
+        }
+        v.revision = revision();
+    }
+    ui_pixel_battery_set(&battery, bsp_battery_soc());
+    ui_status_wifi_refresh(wifi_bars);
+
+    const size_t count = v.list_id ? v.current.count : v.count;
+    if (v.selected >= count) v.selected = count ? count - 1 : 0;
+
+    if (v.item_id) {
+        Item *item = nullptr;
+        for (unsigned i = 0; i < v.current.count; ++i) {
+            if (v.current.items[i].id == v.item_id) item = &v.current.items[i];
+        }
+        if (!item) {
+            v.item_id = 0;
+            v.deleting = false;
+        } else {
+            ui_pixel_label_set_text(heading, v.current.title);
+            ui_pixel_text_color(heading, UI_ACCENT);
+            ui_pixel_label_set_text(counter, "");
+            set_border_color(detail_card, v.deleting ? UI_DANGER : UI_BORDER);
+            ui_pixel_label_set_text(detail_status, v.deleting ? "删除这项内容？" : item->done ? "已完成" : "待完成");
+            ui_pixel_text_color(detail_status, v.deleting ? UI_DANGER : item->done ? UI_SUCCESS : UI_ACCENT);
+            ui_pixel_label_set_text(detail_body, item->text);
+            set_visible(detail_card, true);
+            set_footer(message ? message : v.deleting ? "确定删除 · 上键取消" : item->done ? "确定改为待完成 · 下键删除" : "确定标记完成 · 下键删除",
+                       message ? "" : "长按确定返回");
+            return;
+        }
+    }
+
+    if (!count) {
+        ui_pixel_label_set_text(heading, v.list_id ? v.current.title : "文字清单");
+        ui_pixel_text_color(heading, UI_ACCENT);
+        ui_pixel_label_set_text(counter, "0 / 0");
+        set_visible(empty_card, true);
+        ui_pixel_label_set_text(empty_title, v.list_id ? "清单还是空的" : "还没有清单");
+        ui_pixel_label_set_text(empty_prompt, "对小智说：");
+        ui_pixel_label_set_text(empty_example, "帮我整理一份出门清单");
+        ui_pixel_label_set_text(empty_note, "也可以添加购物事项");
+        set_footer(message ? message : "确定打开小智", "长按确定返回");
+        return;
+    }
+
+    ui_pixel_label_set_text(heading, v.list_id ? v.current.title : "文字清单");
+    ui_pixel_text_color(heading, UI_ACCENT);
+    char cnt_buf[24];
+    std::snprintf(cnt_buf, sizeof(cnt_buf), "%u / %u", unsigned(v.selected + 1), unsigned(count));
+    ui_pixel_label_set_text(counter, cnt_buf);
+
+    if (v.list_id) {
+        unsigned done_cnt = 0;
+        for (unsigned i = 0; i < v.current.count; ++i) {
+            if (v.current.items[i].done) ++done_cnt;
+        }
+        set_visible(progress_bar, true);
+        if (done_cnt != bar_done || v.current.count != bar_total) {
+            bar_done = done_cnt;
+            bar_total = v.current.count;
+            if (progress_bar) lv_obj_invalidate(progress_bar);
+        }
+    }
+
+    const unsigned first = count <= kCardSlots ? 0u
+        : std::min(v.selected > 1 ? static_cast<unsigned>(v.selected) - 1 : 0u,
+                   static_cast<unsigned>(count) - static_cast<unsigned>(kCardSlots));
+    const unsigned visible = count > first ? std::min<unsigned>(static_cast<unsigned>(count) - first, kCardSlots) : 0u;
+    const bool studio = ui_theme_is_studio();
+
+    for (unsigned i = 0; i < visible; ++i) {
+        const size_t idx = first + i;
+        const bool active = idx == v.selected;
+        const bool is_item = v.list_id != 0;
+        set_visible(cards[i], true);
+        ui_pixel_bg_color(cards[i], active ? UI_SURFACE_ALT : UI_SURFACE);
+        set_border_color(cards[i], active ? (studio ? UI_ACCENT : UI_AMBER) : UI_BORDER);
+
+        set_visible(card_titles[i], !is_item);
+        set_visible(card_metas[i], !is_item);
+        set_visible(card_item_texts[i], is_item);
+
+        bool dirty_card = (active != card_active[i]) || (is_item != card_is_item[i]);
+        card_active[i] = active;
+        card_is_item[i] = is_item;
+
+        if (is_item) {
+            const auto &item = v.current.items[idx];
+            const bool done = item.done != 0;
+            if (done != card_done[i]) {
+                card_done[i] = done;
+                dirty_card = true;
+            }
+            ui_pixel_label_set_text(card_item_texts[i], item.text);
+            ui_pixel_text_color(card_item_texts[i], done ? UI_TEXT_DIM : (active ? UI_TEXT : UI_TEXT_DIM));
+        } else {
+            const auto &s = v.lists[idx];
+            if (s.done != card_done_cnt[i] || s.count != card_total_cnt[i]) {
+                card_done_cnt[i] = s.done;
+                card_total_cnt[i] = s.count;
+                dirty_card = true;
+            }
+            ui_pixel_label_set_text(card_titles[i], s.title);
+            ui_pixel_text_color(card_titles[i], active ? UI_TEXT : UI_TEXT_DIM);
+            char meta[32];
+            std::snprintf(meta, sizeof(meta), "已完成 %u / %u", unsigned(s.done), unsigned(s.count));
+            ui_pixel_label_set_text(card_metas[i], meta);
+            ui_pixel_text_color(card_metas[i], active ? UI_ACCENT : UI_TEXT_DIM);
+        }
+        if (dirty_card) lv_obj_invalidate(cards[i]);
+    }
+
+    set_visible(list_scroll, count > kCardSlots);
+    if (first != scroll_first || visible != scroll_visible || count != scroll_total) {
+        scroll_first = first;
+        scroll_visible = visible;
+        scroll_total = static_cast<unsigned>(count);
+        if (list_scroll) lv_obj_invalidate(list_scroll);
+    }
+    set_footer(message ? message : "上下选择 · 确定查看", "长按确定返回");
+}
+
+void start() {
+    if (!bsp_lvgl_lock(1000)) return;
+    view = new (std::nothrow) View;
+    message = nullptr;
+    for (size_t i = 0; i < kCardSlots; ++i) {
+        card_active[i] = card_is_item[i] = card_done[i] = false;
+        card_done_cnt[i] = card_total_cnt[i] = 0;
+    }
+    bar_done = bar_total = 0;
+    scroll_first = scroll_visible = scroll_total = 0;
+
+    screen = lv_obj_create(nullptr);
+    ui_pixel_background(screen);
+    lv_obj_remove_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
+
+    auto *top = ui_pixel_top_bar(screen);
+    ui_pixel_wifi_bars_create(top, UI_STATUS_WIFI_X, 18, wifi_bars);
+    auto *name = ui_pixel_label(top, "文字清单", &buddy_font_16, UI_TEXT);
+    lv_obj_align(name, LV_ALIGN_LEFT_MID, 42, 0);
+    battery = ui_pixel_battery_create(top, UI_STATUS_BATTERY_X, 6, UI_TEXT, &lv_font_montserrat_14);
+
+    const bool studio = ui_theme_is_studio();
+    const int rad = studio ? 8 : 0;
+
+    heading = make_label(screen, "", 12, 34, 146, 20, UI_ACCENT);
+    counter = make_label(screen, "", 162, 36, 66, 18, UI_TEXT_DIM, &lv_font_montserrat_14, LV_TEXT_ALIGN_RIGHT);
+
+    progress_bar = lv_obj_create(screen);
+    lv_obj_remove_style_all(progress_bar);
+    lv_obj_remove_flag(progress_bar, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_pos(progress_bar, 12, 56);
+    lv_obj_set_size(progress_bar, 212, 4);
+    lv_obj_add_event_cb(progress_bar, draw_progress, LV_EVENT_DRAW_MAIN, nullptr);
+
+    for (unsigned i = 0; i < kCardSlots; ++i) {
+        cards[i] = make_card(screen, 12, 64 + static_cast<int>(i) * 64, 212, 58, rad);
+        lv_obj_add_event_cb(cards[i], draw_card_deco, LV_EVENT_DRAW_MAIN_END,
+                            reinterpret_cast<void *>(static_cast<uintptr_t>(i)));
+        card_titles[i] = make_label(cards[i], "", 12, 7, 190, 20, UI_TEXT_DIM);
+        card_metas[i] = make_label(cards[i], "", 12, 31, 114, 20, UI_TEXT_DIM);
+        card_item_texts[i] = make_label(cards[i], "", 32, 8, 170, 42, UI_TEXT_DIM,
+                                        &buddy_font_16, LV_TEXT_ALIGN_LEFT, LV_LABEL_LONG_WRAP);
+        lv_obj_set_style_text_line_space(card_item_texts[i], 2, 0);
+    }
+
+    list_scroll = lv_obj_create(screen);
+    lv_obj_remove_style_all(list_scroll);
+    lv_obj_remove_flag(list_scroll, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_pos(list_scroll, 230, 64);
+    lv_obj_set_size(list_scroll, 3, 186);
+    lv_obj_add_event_cb(list_scroll, draw_list_scroll, LV_EVENT_DRAW_MAIN, nullptr);
+
+    detail_card = make_card(screen, 12, 60, 216, 194, rad);
+    lv_obj_add_event_cb(detail_card, draw_detail_divider, LV_EVENT_DRAW_MAIN_END, nullptr);
+    detail_status = make_label(detail_card, "", 12, 6, 192, 20, UI_ACCENT);
+    detail_body = make_label(detail_card, "", 12, 42, 192, 140, UI_TEXT,
+                             &buddy_font_16, LV_TEXT_ALIGN_LEFT, LV_LABEL_LONG_WRAP);
+    lv_obj_set_style_text_line_space(detail_body, 4, 0);
+
+    empty_card = make_card(screen, 12, 64, 216, 168, rad);
+    lv_obj_add_event_cb(empty_card, draw_empty_checklist, LV_EVENT_DRAW_MAIN_END, nullptr);
+    empty_title = make_label(empty_card, "", 12, 46, 192, 22, UI_TEXT, &buddy_font_16, LV_TEXT_ALIGN_CENTER);
+    empty_prompt = make_label(empty_card, "", 12, 76, 192, 20, UI_TEXT_DIM, &buddy_font_16, LV_TEXT_ALIGN_CENTER);
+    empty_example = make_label(empty_card, "", 12, 100, 192, 22, UI_ACCENT, &buddy_font_16, LV_TEXT_ALIGN_CENTER);
+    empty_note = make_label(empty_card, "", 12, 132, 192, 20, UI_TEXT_DIM, &buddy_font_16, LV_TEXT_ALIGN_CENTER);
+
+    footer_primary = ui_pixel_footer(screen, "", "", &buddy_font_16);
+    footer_secondary = lv_obj_get_child(screen, lv_obj_get_index(footer_primary) + 1);
+    lv_screen_load(screen);
+    refresh();
+    timer = lv_timer_create([](lv_timer_t *) {
+        if (app_registry_screen_is_on()) refresh();
+    }, 1000, nullptr);
+    bsp_lvgl_unlock();
+}
+
+void stop() {
+    if (!bsp_lvgl_lock(1000)) return;
+    if (timer) { lv_timer_delete(timer); timer = nullptr; }
+    if (screen) { lv_obj_delete(screen); screen = nullptr; }
+    heading = counter = progress_bar = list_scroll = nullptr;
+    detail_card = detail_status = detail_body = nullptr;
+    empty_card = empty_title = empty_prompt = empty_example = empty_note = nullptr;
+    footer_primary = footer_secondary = nullptr;
+    for (size_t i = 0; i < kCardSlots; ++i) {
+        cards[i] = card_titles[i] = card_metas[i] = card_item_texts[i] = nullptr;
+        card_active[i] = card_is_item[i] = card_done[i] = false;
+        card_done_cnt[i] = card_total_cnt[i] = 0;
+    }
+    bar_done = bar_total = 0;
+    scroll_first = scroll_visible = scroll_total = 0;
+    for (auto *&bar : wifi_bars) bar = nullptr;
+    battery = {};
+    delete view;
+    view = nullptr;
+    bsp_lvgl_unlock();
+}
+
+bool back() {
+    if (!bsp_lvgl_lock(500)) return true;
+    const bool handled = view && (view->list_id || view->item_id);
+    if (handled) {
+        const uint32_t focus_list = view->item_id ? 0 : view->list_id;
+        if (view->item_id) { view->item_id = 0; view->deleting = false; }
+        else { view->list_id = 0; view->selected = 0; }
+        view->revision = UINT32_MAX;
+        message = nullptr;
+        refresh(focus_list);
     }
     bsp_lvgl_unlock();
-    if(voice){app_registry_switch_to(APP_ID_XIAOZHI);return;}
-    const char *error=nullptr;const bool changed=change&&modify(id,version,action,item,nullptr,done,nullptr,0,&error);
-    if(bsp_lvgl_lock(500)){if(changed&&view){view->item_id=0;view->deleting=false;view->revision=UINT32_MAX;}if(error)message=error;refresh();bsp_lvgl_unlock();}
+    return handled;
 }
-}}
+
+void key(uint8_t btn, app_btn_event_t event, uint16_t) {
+    if (event != BTN_EVT_CLICK || !bsp_lvgl_lock(500)) return;
+    bool voice = false, change = false;
+    uint32_t id = 0, version = 0, item = 0;
+    int done = -1;
+    Action action = Action::Set;
+    if (view) {
+        auto &v = *view;
+        message = nullptr;
+        const size_t count = v.list_id ? v.current.count : v.count;
+        if (v.item_id) {
+            if (btn == BSP_BTN_OK) {
+                change = true;
+                id = v.list_id;
+                version = v.current.revision;
+                item = v.item_id;
+                action = v.deleting ? Action::Remove : Action::Set;
+                for (unsigned i = 0; i < v.current.count; ++i) {
+                    if (v.current.items[i].id == item) done = !v.current.items[i].done;
+                }
+            } else if (btn == BSP_BTN_DOWN) v.deleting = true;
+            else if (btn == BSP_BTN_UP) v.deleting = false;
+        } else if (!count) {
+            voice = btn == BSP_BTN_OK;
+        } else if (btn == BSP_BTN_OK) {
+            if (v.list_id) v.item_id = v.current.items[v.selected].id;
+            else { v.list_id = v.lists[v.selected].id; v.selected = 0; v.revision = UINT32_MAX; }
+        } else if (btn == BSP_BTN_DOWN) v.selected = (v.selected + 1) % count;
+        else if (btn == BSP_BTN_UP) v.selected = (v.selected + count - 1) % count;
+    }
+    bsp_lvgl_unlock();
+    if (voice) { app_registry_switch_to(APP_ID_XIAOZHI); return; }
+    const char *error = nullptr;
+    const bool changed = change && modify(id, version, action, item, nullptr, done, nullptr, 0, &error);
+    if (bsp_lvgl_lock(500)) {
+        if (changed && view) { view->item_id = 0; view->deleting = false; view->revision = UINT32_MAX; }
+        if (error) message = error;
+        refresh();
+        bsp_lvgl_unlock();
+    }
+}
+
+} // namespace
+} // namespace lists
+
 extern const passport_app_t g_lists_app;
-const passport_app_t g_lists_app={.id=APP_ID_LISTS,.name="文字清单",.en_name="LISTS",.desc="用小智整理事项\n随时查看完成",.tag="本地文字",.theme_color=0x8CF5A6,
-    .init=nullptr,.start=lists::start,.stop=lists::stop,.on_key=lists::key,.prepare_stop=nullptr,.on_back=lists::back};
+const passport_app_t g_lists_app = {
+    .id = APP_ID_LISTS, .name = "文字清单", .en_name = "LISTS",
+    .desc = "用小智整理事项\n随时查看完成", .tag = "本地文字", .theme_color = 0x8CF5A6,
+    .init = nullptr, .start = lists::start, .stop = lists::stop, .on_key = lists::key,
+    .prepare_stop = nullptr, .on_back = lists::back
+};

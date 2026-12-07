@@ -3,6 +3,7 @@
 #include "launcher/app_registry.h"
 #include "apps/voice/time_sync.h"
 #include "bsp_audio.h"
+#include "launcher/alert_volume.h"
 #include "bsp_display.h"
 #include "ui_sfx.h"
 #include "esp_timer.h"
@@ -161,7 +162,7 @@ bool change(uint32_t id,bool erase,int64_t snooze,const char **error,int64_t exp
     *error="这条提醒已不存在";return false;
 }
 bool alarm_active(){return active.load()!=0 && !dismissed.load();}
-bool sound_pending(){return alarm_active() && sound.load();}
+bool sound_pending(){return alarm_active() && sound.load() && settings_get_alert_volume(true) != 0;}
 void dismiss_for_navigation() {
     if(!active.load()) return;
     dismissed=true;quiet=true;sound=false;action=0;
@@ -175,8 +176,10 @@ bool intercept_key(uint8_t btn,int event) {
 void play_music_notice(bool (*cancelled)()) {
     const uint32_t id=active.load();
     if(!id||dismissed.load()||!sound.exchange(false)) return;
+    const auto level = settings_get_alert_volume(true);
+    if (!level) return;
     if(bsp_audio_init_feedback()!=ESP_OK){if(active==id&&!quiet.load())sound=true;return;}
-    bsp_audio_set_alert_volume(UI_SFX_ALARM_VOLUME);
+    bsp_audio_set_alert_volume(level);
     bool ok=bsp_audio_set_format(UI_SFX_RATE,16,1)==ESP_OK;
     int16_t pcm[128];const unsigned count=ui_sfx_samples(UI_SFX_ALARM);
     for(unsigned pos=0;ok && pos<count;pos+=128) {
@@ -211,15 +214,15 @@ void poll() {
         }
         // Retry removing the overlay if the UI lock was busy at the gesture.
         if (dismissed.load()) {show_alert(nullptr);return;}
-        // Alarms use a fixed level and ring even when master volume is 0.
+        // The visual alert and its timeout remain active when this channel is muted.
         if(mono>=next_sound && !quiet) {sound=true;next_sound=mono+5000000;}
         const auto app=app_registry_get_active();
         if((app!=APP_ID_NETEASE && app!=APP_ID_REMINDERS) ||
-           (app==APP_ID_NETEASE && sound && mono-began>3000000 && next_sound==began+5000000)) {
+           (app==APP_ID_NETEASE && sound_pending() && mono-began>3000000 && next_sound==began+5000000)) {
             if(return_app==APP_ID_COUNT && app!=APP_ID_LAUNCHER) return_app=app;
             app_registry_switch_to(APP_ID_REMINDERS);
         }
-        if(app_registry_get_active()==APP_ID_REMINDERS && sound && ui_sfx_alarm_tick())sound=false;
+        if(app_registry_get_active()==APP_ID_REMINDERS && sound && ui_sfx_alarm_tick(settings_get_alert_volume(true)))sound=false;
         app_registry_keep_awake();show_alert(&current,alert_error);
         return;
     }

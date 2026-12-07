@@ -12,6 +12,7 @@ static atomic_bool s_stop;
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 static TaskHandle_t s_task;
 static bool s_running;
+static uint8_t s_alarm_level;
 static int s_pending = -1;
 static int64_t s_requested_at;
 static atomic_uint s_requests, s_played, s_expired, s_failures;
@@ -53,7 +54,7 @@ static void feedback_task(void *arg) {
     for (;;) {
         bool owned = false, idle_exit = false, first = true;
         if (atomic_load(&s_stop)) goto done;
-        // Master mute silences clicks only; alarms use a fixed alert level.
+        // Master mute silences clicks only; alarms use their own level.
         if (!bsp_audio_get_master_volume()) {
             taskENTER_CRITICAL(&s_lock);
             const bool alarm = s_pending == UI_SFX_ALARM;
@@ -62,6 +63,7 @@ static void feedback_task(void *arg) {
         }
         taskENTER_CRITICAL(&s_lock);
         const int first_kind = s_pending;
+        const uint8_t level = s_alarm_level;
         const int64_t first_requested = s_requested_at;
         const bool fresh = first_kind == UI_SFX_ALARM || (first_kind >= 0 &&
             ui_sfx_enabled() && esp_timer_get_time() - first_requested < 180000);
@@ -73,7 +75,7 @@ static void feedback_task(void *arg) {
         // expire a click that was ready to play when this worker accepted it.
         if (bsp_audio_init_feedback() != ESP_OK) goto failed;
         owned = true;
-        if (first_kind == UI_SFX_ALARM) bsp_audio_set_alert_volume(UI_SFX_ALARM_VOLUME);
+        if (first_kind == UI_SFX_ALARM) bsp_audio_set_alert_volume(level);
         else bsp_audio_set_volume(85);
         if (bsp_audio_set_format(UI_SFX_RATE, 16, 1) != ESP_OK) goto failed;
         while (!atomic_load(&s_stop) && (first_kind == UI_SFX_ALARM || bsp_audio_get_master_volume())) {
@@ -141,7 +143,7 @@ done:
     vTaskDelete(NULL);
 }
 
-static void request_sound(ui_sfx_kind_t kind) {
+static void request_sound(ui_sfx_kind_t kind, uint8_t level) {
     const int64_t now = esp_timer_get_time();
     taskENTER_CRITICAL(&s_lock);
     if ((s_running && atomic_load(&s_stop)) || s_alarm_active ||
@@ -153,7 +155,7 @@ static void request_sound(ui_sfx_kind_t kind) {
     atomic_fetch_add(&s_requests, 1);
     s_requested_at = now;
     s_pending = kind;
-    if (kind == UI_SFX_ALARM) s_alarm_active = true;
+    if (kind == UI_SFX_ALARM) { s_alarm_level = level; s_alarm_active = true; }
     const bool create = !s_running;
     if (create) {
         s_running = true;
@@ -184,12 +186,13 @@ static void request_sound(ui_sfx_kind_t kind) {
 
 void ui_sfx_play(ui_sfx_kind_t kind) {
     if (kind < UI_SFX_NAV || kind > UI_SFX_BACK || !ui_sfx_enabled() || !bsp_audio_get_master_volume()) return;
-    request_sound(kind);
+    request_sound(kind, 0);
 }
 
-bool ui_sfx_alarm_tick(void) {
+bool ui_sfx_alarm_tick(uint8_t level) {
     if (atomic_exchange(&s_alarm_done, false)) return true;
-    request_sound(UI_SFX_ALARM);
+    if (!level) return true;
+    request_sound(UI_SFX_ALARM, level);
     return false;
 }
 

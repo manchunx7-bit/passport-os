@@ -17,14 +17,15 @@ namespace {
 const char *const schemas[] = {
 R"({"name":"self.pomodoro.control","description":"Control or query the device's actual pomodoro timer (番茄钟). action: status/start/pause/resume/reset. start defaults to focus=25 minutes; short_break=5 and long_break=15 are the only other durations. Do not claim unsupported custom durations. phase is allowed only with start. Starting an already running same phase does not restart it; use resume for a paused timer. Reset only on explicit user request; never automatically reset to resolve a conflict. Starting stays in Xiaozhi and continues counting after leaving it or screen sleep. Open the pomodoro app separately only if asked. Read actual returned status and remaining_seconds. Timer is not saved across power-off. Completion shows on screen; sound waits while another audio app owns the speaker.","inputSchema":{"type":"object","properties":{"action":{"type":"string","enum":["status","start","pause","resume","reset"]},"phase":{"type":"string","enum":["focus","short_break","long_break"]}},"required":["action"],"additionalProperties":false}})",
 R"({"name":"self.device.get_status","description":"Read this device's saved volume, brightness, battery_percent, theme, screen_timeout_seconds, key_sound, current_app, Home profile (name, signature, city), and cached local weather/PM2.5. Use the actual tool result; do not guess device state.","inputSchema":{"type":"object","properties":{}}})",
-R"({"name":"self.audio.set_volume","description":"Change AND persist this device's master speaker volume. Use exactly one of percent (absolute 0..100) or delta (signed percentage points -100..100). For louder/quieter without an amount use delta +10/-10. Zero mutes speech and media; timer and reminder alarms still ring at their fixed alert level. Only claim saved on saved=true; report the returned volume_percent. No external player or server setting is needed.","inputSchema":{"type":"object","properties":{"percent":{"type":"integer","minimum":0,"maximum":100},"delta":{"type":"integer","minimum":-100,"maximum":100}}}})",
+R"({"name":"self.audio.set_volume","description":"Persist speaker volume. target master (default) for speech/media, pomodoro for 番茄钟铃声, reminder for 提醒铃声. Exactly one of percent or delta. For louder/quieter use delta +10/-10. Zero mutes only that target. Report its returned percentage only on saved=true.","inputSchema":{"type":"object","properties":{"percent":{"type":"integer","minimum":0,"maximum":100},"delta":{"type":"integer","minimum":-100,"maximum":100},"target":{"type":"string","enum":["master","pomodoro","reminder"]}}}})",
 R"({"name":"self.screen.set_brightness","description":"Change AND persist this device's screen brightness. Use exactly one of percent (absolute 10..100) or delta (signed percentage points -100..100). For brighter/dimmer without an amount use delta +10/-10. Values clamp to 10..100 to keep the display readable. Only claim saved on saved=true; report brightness_percent. Survives reboot and screen sleep/wake.","inputSchema":{"type":"object","properties":{"percent":{"type":"integer","minimum":10,"maximum":100},"delta":{"type":"integer","minimum":-100,"maximum":100}}}})",
 R"({"name":"self.settings.update","description":"Change AND persist device UI settings. theme: classic=经典绿, travel=旅行仪器, playful=像素白, neon=霓虹黑, studio=曜石工坊. screen_timeout_seconds: 0 (常亮), 15, 30, 60, 120 or 300. key_sound: enable/disable touch key clicks. Specify at least one field; only report saved on saved=true.","inputSchema":{"type":"object","properties":{"theme":{"type":"string","enum":["classic","travel","playful","neon","studio"]},"screen_timeout_seconds":{"type":"integer","enum":[0,15,30,60,120,300]},"key_sound":{"type":"boolean"}},"additionalProperties":false}})",
 R"({"name":"self.profile.update","description":"Edit AND persist the owner name and/or signature displayed on this device's Home screen (首页名片名字与个性签名). name: <=31 UTF-8 bytes (~9 Chinese chars). signature: <=95 UTF-8 bytes (~31 Chinese chars). Empty string clears the field. Keeps city, weather coordinates, portrait and share cards unchanged. Specify at least one field; clarify if ambiguous and only report saved on saved=true.","inputSchema":{"type":"object","properties":{"name":{"type":"string"},"signature":{"type":"string"}},"additionalProperties":false}})",
 R"({"name":"self.application.open","description":"Open a built-in device app on explicit request. music=网易云音乐; radio=城市收音机; podcast=播客; audiobook=听书; reminders=备忘提醒; lists=文字清单; pomodoro=番茄时钟; settings=设置; home=首页; launcher=应用列表; stopwatch=秒表; tetris=俄罗斯方块; sound_jump=声音跳一跳; game=你在狗叫什么; muse=Muse; voice=随身AI语音; xiaozhi=小智. Ask which app if ambiguous. Opens its screen only. Switching exits this Xiaozhi conversation after the tool reply; do not promise continued background voice control.","inputSchema":{"type":"object","properties":{"app":{"type":"string","enum":["music","radio","podcast","audiobook","reminders","lists","pomodoro","settings","home","launcher","stopwatch","tetris","sound_jump","game","muse","voice","xiaozhi"]}},"required":["app"]}})",
+R"({"name":"self.application.set_enabled","description":"设置设备应用菜单开关，保存到设备并同步 Studio。仅当用户明确要求禁用、从菜单隐藏、重新启用或恢复到菜单时调用。打开应用或返回首页用 self.application.open。如果只说关闭而不清楚是退出还是禁用，先询问。启用后留在小智，游戏成绩保留。sound_jump=声音跳一跳/声控跳跃，game=像素游戏，tetris=俄罗斯方块，voice=随身语音，music=网易云音乐，radio=收音机。仅 saved=true 时报告成功。","inputSchema":{"type":"object","properties":{"app":{"type":"string","enum":["music","radio","podcast","audiobook","reminders","lists","pomodoro","stopwatch","tetris","sound_jump","game","muse","voice"]},"enabled":{"type":"boolean"}},"required":["app","enabled"],"additionalProperties":false}})",
 R"({"name":"self.music.search","description":"Search the user's own NetEase Cloud Music (网易云音乐) library on THIS device while staying in this conversation. Call it FIRST for any request naming a song or an artist, and NEVER use search_music or any built-in cloud music tool instead. Returns up to 5 results (song_id, name, artist) in relevance order. If the first result matches the request (title, and singer when given), immediately call self.music.play with source=search, the same query and its song_id, and tell the user which song and singer will play. Only if several versions are equally plausible (original/live/cover) and the user gave no hint, briefly ask which one. NetEase lacks some artists' originals (e.g. 周杰伦): then say only a cover is available and play it if the user agrees.","inputSchema":{"type":"object","properties":{"query":{"type":"string","maxLength":20}},"required":["query"]}})",
 R"({"name":"self.music.play","description":"Play music on THIS device from the user's own logged-in NetEase Cloud Music (网易云音乐) account, which has the user's full library and membership. For EVERY request to play a song, an artist or music use this tool (after self.music.search for a song or artist) and NEVER search_music, play_music or any built-in cloud music tool. source=search: the searched query plus song_id of the chosen result; the other results follow. source=favorites: 我喜欢的音乐; daily: 每日推荐; playlist: the user's own or saved playlist, or a chart 热歌榜/新歌榜/飙升榜/原创榜, given as name. shuffle=true for 随机播放. stop_after_minutes pauses playback later, e.g. 半小时后停 = 30. Exits this Xiaozhi conversation after the reply; open Xiaozhi again for more voice control. Except for a chosen search result the playing song is unknown: do not name one. Favorites, daily and personal playlists need the device logged in.","inputSchema":{"type":"object","properties":{"source":{"type":"string","enum":["search","favorites","daily","playlist"]},"query":{"type":"string","maxLength":20},"song_id":{"type":"integer","minimum":1},"name":{"type":"string","maxLength":20},"shuffle":{"type":"boolean"},"stop_after_minutes":{"type":"integer","minimum":1,"maximum":180}},"required":["source"]}})",
-R"({"name":"self.radio.play","description":"Play live internet radio for a Chinese city or province in this device's 城市收音机 app, e.g. 打开北京的电台 = city 北京. station: optional keywords of a station name such as 交通 or 音乐; otherwise the most popular local station plays. stop_after_minutes pauses the radio later, e.g. 半小时后停 = 30. Exits this Xiaozhi conversation after the reply. Stations come from a public directory, so do not promise a particular one; the result shows on screen.","inputSchema":{"type":"object","properties":{"city":{"type":"string","maxLength":16},"station":{"type":"string","maxLength":10},"stop_after_minutes":{"type":"integer","minimum":1,"maximum":180}},"required":["city"]}})",
+R"({"name":"self.radio.play","description":"Play live internet radio in this device's 城市收音机 app. You may give city=中国城市或省份 and optional station=电台名称关键词, for example city 北京 + station 交通. You may also give station alone to search by station name without a city, for example 播放一下中国之声的电台 or 播放经济之声. For a national station such as 中国之声, use station=中国之声 and omit city. If several stations match, prefer the first clear result or ask for a city. If city is omitted, station is required. stop_after_minutes pauses the radio later, e.g. 半小时后停 = 30. Exits this Xiaozhi conversation after the reply. Stations come from a public directory or verified presets, and the result shows on screen.","inputSchema":{"type":"object","properties":{"city":{"type":"string","maxLength":16},"station":{"type":"string","maxLength":20},"stop_after_minutes":{"type":"integer","minimum":1,"maximum":180}},"anyOf":[{"required":["city"]},{"required":["station"]}]}})",
 R"({"name":"self.podcast.play","description":"Play a podcast on this device. Use for podcast requests instead of music or radio tools. source=search and query=the show name for 播放声动早咖啡; hot for 播一个热门播客; recommended for 播个推荐播客 or 想听播客. latest=true only when the user asks for the latest episode. stop_after_minutes pauses playback later, e.g. 半小时后停 = 30. The device searches and plays after exiting Xiaozhi. Say you will look for it, without promising playback, a particular result or an episode title before the app resolves it.","inputSchema":{"type":"object","properties":{"source":{"type":"string","enum":["search","hot","recommended"]},"query":{"type":"string","maxLength":20},"latest":{"type":"boolean"},"stop_after_minutes":{"type":"integer","minimum":1,"maximum":180}},"required":["source"],"additionalProperties":false}})",
 R"({"name":"self.audiobook.play","description":"Play an audiobook (听书/有声书/有声小说/评书) in this device's 听书 app. Use for audiobook or storytelling requests instead of podcast, music or radio tools. source=search and query=the book title for 听书三体 or 播放有声书盗墓笔记; resume for 继续听书; hot for 听一本热门有声书 or 推荐有声书. stop_after_minutes stops playback and powers off later, e.g. 半小时后停 = 30. The device searches or resumes after exiting Xiaozhi; do not promise a particular book or chapter before the app resolves it.","inputSchema":{"type":"object","properties":{"source":{"type":"string","enum":["search","resume","hot"]},"query":{"type":"string","maxLength":20},"stop_after_minutes":{"type":"integer","minimum":1,"maximum":180}},"required":["source"],"additionalProperties":false}})",
 R"({"name":"self.audiobook.shelf","description":"List up to 5 books saved on this device's audiobook shelf (听书书架) with current chapter and track count while staying in this conversation. Call before answering what is on the shelf or picking a book to resume via self.audiobook.play (source=search, query=title).","inputSchema":{"type":"object","properties":{},"additionalProperties":false}})"
@@ -170,6 +171,7 @@ std::string call(const char *name,const cJSON *args,uint64_t token) {
     else if (!std::strcmp(name,"self.screen.set_brightness")) request.action=Action::Brightness;
     else if (!std::strcmp(name,"self.settings.update")) request.action=Action::Settings;
     else if (!std::strcmp(name,"self.profile.update")) request.action=Action::Profile;
+    else if (!std::strcmp(name,"self.application.set_enabled")) request.action=Action::AppEnabled;
     else if (!std::strcmp(name,"self.application.open")) request.action=Action::Open;
     else if (!std::strcmp(name,"self.pomodoro.control")) request.action=Action::Pomodoro;
     else if (!std::strcmp(name,"self.music.play") || !std::strcmp(name,"self.radio.play") ||
@@ -180,11 +182,21 @@ std::string call(const char *name,const cJSON *args,uint64_t token) {
     if (!cJSON_IsObject(args)) return fail("请提供有效的设备控制参数");
     request.token=token;
     if (request.action==Action::Volume || request.action==Action::Brightness) {
+        if (request.action == Action::Volume) {
+            const cJSON *target = cJSON_GetObjectItemCaseSensitive(args, "target");
+            if (target) {
+                const char *kind = cJSON_GetStringValue(target);
+                if (!kind) return fail("请选择音量类型");
+                if (!std::strcmp(kind, "pomodoro")) request.action = Action::PomodoroVolume;
+                else if (!std::strcmp(kind, "reminder")) request.action = Action::ReminderVolume;
+                else if (std::strcmp(kind, "master")) return fail("请选择音量类型");
+            }
+        }
         const cJSON *percent=cJSON_GetObjectItemCaseSensitive(args,"percent");
         const cJSON *delta=cJSON_GetObjectItemCaseSensitive(args,"delta");
         if (bool(percent)==bool(delta)) return fail("请只指定一个绝对百分比或增减幅度");
         const cJSON *value=percent?percent:delta;
-        if (!integer(value,delta?-100:request.action==Action::Volume?0:10,100))
+        if (!integer(value,delta?-100:request.action==Action::Brightness?10:0,100))
             return fail("音量范围0到100，亮度范围10到100；增减幅度为整数百分比");
         request.value=value->valueint;request.relative=delta!=nullptr;
     } else if (request.action==Action::Settings) {
@@ -254,11 +266,17 @@ std::string call(const char *name,const cJSON *args,uint64_t token) {
             if (index==3) return fail("仅支持25分钟专注、5分钟短休息、15分钟长休息");
             request.timer_phase=static_cast<uint8_t>(index);
         }
-    } else if (request.action==Action::Open) {
+    } else if (request.action==Action::Open || request.action==Action::AppEnabled) {
         const auto *app=cJSON_GetObjectItemCaseSensitive(args,"app");
-        if (!cJSON_IsString(app)) return fail("请明确要打开哪个应用");
+        if (!cJSON_IsString(app)) return fail("请明确应用名称");
         for (const auto &candidate:apps) if (!std::strcmp(app->valuestring,candidate.key)) request.app=candidate.id;
         if (request.app==APP_ID_COUNT) return fail("设备没有这个应用，请选择内置应用");
+        if (request.action==Action::AppEnabled) {
+            const auto *enabled=cJSON_GetObjectItemCaseSensitive(args,"enabled");
+            if (!cJSON_IsBool(enabled)) return fail("请明确要启用还是禁用");
+            if (request.app==APP_ID_XIAOZHI) return fail("请在 Studio 中设置小智自己的开关");
+            request.enabled=cJSON_IsTrue(enabled);
+        }
     } else if (request.action==Action::Handover) {
         using voice_intent::Source;
         auto &media=request.handover;
@@ -270,9 +288,14 @@ std::string call(const char *name,const cJSON *args,uint64_t token) {
         }
         if (!std::strcmp(name,"self.radio.play")) {
             media.app=APP_ID_RADIO;media.source=Source::Radio;
-            if (!text_field(args,"city",true,media.name,sizeof(RadioLocation::city),&error) ||
-                !text_field(args,"station",false,media.detail,sizeof(media.detail),&error)) return fail(error);
-            if (!radio_catalog_known_place(media.name)) return fail("没有这个城市或省份的电台目录，请说中国的城市或省份名");
+            const auto *city = cJSON_GetObjectItemCaseSensitive(args, "city");
+            const auto *station = cJSON_GetObjectItemCaseSensitive(args, "station");
+            if (!city && !station) return fail("请说出城市、省份或电台名称");
+            if (city && !text_field(args,"city",true,media.name,sizeof(RadioLocation::city),&error)) return fail(error);
+            if (!text_field(args,"station",!city,media.detail,sizeof(media.detail),&error)) return fail(error);
+            if (city && !radio_catalog_known_place(media.name))
+                return fail("没有这个城市或省份的电台目录，请说中国的城市或省份名");
+            media.radio_station_only = !city;
         } else if (!std::strcmp(name,"self.podcast.play")) {
             const auto *source = cJSON_GetObjectItemCaseSensitive(args, "source");
             const auto *latest = cJSON_GetObjectItemCaseSensitive(args, "latest");
@@ -334,13 +357,20 @@ std::string call(const char *name,const cJSON *args,uint64_t token) {
         case Error::Timeout:return fail("执行结果尚未确认，请查询设备状态后再决定是否重试");
         case Error::Invalid:return fail("参数长度或格式不符合要求，请确认后重试");
         case Error::Alarm:return fail("请先处理当前提醒，再打开其他应用");
-        case Error::UnknownApp:return fail("无法打开该应用");
+        case Error::UnknownApp:return fail("该应用不支持此操作");
+        case Error::AppDisabled:return fail("应用已禁用。请询问是否重新启用，再尝试打开");
         case Error::AlreadyOpen:return fail("小智已经在运行，无需再次打开");
         case Error::TimerConflict:return fail("番茄钟状态不支持此操作，请先查询状态；已暂停请继续，未开始或已结束请开始。不要自行重置已有计时");
         case Error::TimerInvalid:return fail("无效的番茄钟操作");
         case Error::None:break;
     }
     Json value(cJSON_CreateObject(),cJSON_Delete);
+    if (request.action==Action::AppEnabled) {
+        cJSON_AddStringToObject(value.get(),"app",app_key(request.app));
+        cJSON_AddBoolToObject(value.get(),"enabled",request.enabled);
+        cJSON_AddBoolToObject(value.get(),"saved",true);
+        return reply(value.get(),false);
+    }
     if (request.action==Action::Pomodoro) {
         cJSON_AddBoolToObject(value.get(),"success",true);
         cJSON_AddStringToObject(value.get(),"phase",timer_phases[result.timer.phase]);
@@ -353,6 +383,8 @@ std::string call(const char *name,const cJSON *args,uint64_t token) {
         return reply(value.get(),false);
     }
     cJSON_AddNumberToObject(value.get(),"volume_percent",result.volume);
+    cJSON_AddNumberToObject(value.get(),"pomodoro_volume_percent",result.pomodoro_volume);
+    cJSON_AddNumberToObject(value.get(),"reminder_volume_percent",result.reminder_volume);
     cJSON_AddNumberToObject(value.get(),"brightness_percent",result.brightness);
     if (result.applied_brightness<result.brightness) {
         // Saved as asked, shown dimmer until the battery is charged.

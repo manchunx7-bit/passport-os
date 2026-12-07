@@ -13,6 +13,7 @@ void launcher_ui_init(void);
 
 // 显示 Launcher 主界面（隐藏子应用界面）
 void launcher_ui_show(void);
+void launcher_ui_refresh_apps(void);
 
 // 隐藏 Launcher 主界面（进入子应用前调用）
 void launcher_ui_hide(void);

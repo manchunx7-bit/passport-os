@@ -107,7 +107,7 @@ void poll() {
         ack_phase.store(0, std::memory_order_release);
     }
     if (open_target != APP_ID_COUNT) {
-        if (now > open_expires || app_registry_get_active() != APP_ID_XIAOZHI || app_registry_switch_pending() || reminders::alarm_active()) {
+        if ((app_registry_disabled_mask() & (1u << open_target)) || now > open_expires || app_registry_get_active() != APP_ID_XIAOZHI || app_registry_switch_pending() || reminders::alarm_active()) {
             drop_open();
         } else if (open_at && now >= open_at && wake_display()) {
             const auto target = open_target;
@@ -123,13 +123,23 @@ void poll() {
     const Request &command = request;
     Result completed;
     if (app_registry_get_active() != APP_ID_XIAOZHI || app_registry_switch_pending()) completed.error = Error::Inactive;
-    else if (command.action == Action::Volume || command.action == Action::Brightness) {
-        const bool volume = command.action == Action::Volume;
-        const int current = volume ? settings_get_volume() : settings_get_brightness();
+    else if (command.action == Action::Volume || command.action == Action::Brightness ||
+             command.action == Action::PomodoroVolume || command.action == Action::ReminderVolume) {
+        const bool alert = command.action == Action::PomodoroVolume || command.action == Action::ReminderVolume;
+        const bool reminder = command.action == Action::ReminderVolume;
+        const bool volume = command.action != Action::Brightness;
+        const int current = alert ? settings_get_alert_volume(reminder) : volume ? settings_get_volume() : settings_get_brightness();
         const int requested = command.relative ? current + command.value : command.value;
         const auto percent = static_cast<uint8_t>(std::clamp(requested, volume ? 0 : 10, 100));
-        const bool saved = volume ? settings_save_volume(percent) : settings_save_brightness(percent);
+        const bool saved = alert ? settings_save_alert_volume(reminder, percent) : volume ? settings_save_volume(percent) : settings_save_brightness(percent);
         if (!saved) completed.error = Error::Storage;
+    } else if (command.action == Action::AppEnabled) {
+        const char *error = app_registry_set_enabled(command.app, command.enabled);
+        if (error) {
+            if (!std::strcmp(error, "busy")) completed.error = Error::Busy;
+            else if (!std::strcmp(error, "unsupported_app")) completed.error = Error::UnknownApp;
+            else completed.error = Error::Storage;
+        }
     } else if (command.action == Action::Settings) {
         if ((command.has_theme && !settings_save_theme(static_cast<ui_theme_t>(command.theme))) ||
             (command.has_timeout && !settings_save_timeout(command.timeout)) ||
@@ -166,6 +176,7 @@ void poll() {
         if (reminders::alarm_active()) completed.error = Error::Alarm;
         else if (!command.token || (app != APP_ID_LAUNCHER && !app_registry_get_by_id(app)))
             completed.error = Error::UnknownApp;
+        else if (app_registry_disabled_mask() & (1u << app)) completed.error = Error::AppDisabled;
         else if (app == APP_ID_XIAOZHI) completed.error = Error::AlreadyOpen;
         else {
             drop_open();
@@ -178,6 +189,8 @@ void poll() {
         }
     }
     completed.volume = settings_get_volume();
+    completed.pomodoro_volume = settings_get_alert_volume(false);
+    completed.reminder_volume = settings_get_alert_volume(true);
     completed.brightness = settings_get_brightness();
     completed.applied_brightness = bsp_display_get_master_brightness();
     const int soc = bsp_battery_soc();
