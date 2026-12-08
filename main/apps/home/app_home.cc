@@ -158,13 +158,13 @@ std::atomic<bool> s_force_weather{false};
 int64_t s_manual_weather_ms = -30000;
 uint8_t s_detail_mode = 0;
 lv_obj_t *s_screen = nullptr;
-lv_obj_t *s_glu_value = nullptr;       // 血糖数值点阵区(含 4 个字符槽)
+lv_obj_t *s_glu_value = nullptr;       // 血糖数值(ui_digits_32 标签,如 "5.6" / "12.3")
+lv_obj_t *s_glu_unit = nullptr;        // 单位 mmol/L 或 mg/dL 小字
 lv_obj_t *s_glu_trend = nullptr;       // 趋势箭头点阵区
 lv_obj_t *s_glu_time = nullptr;        // 更新时间 文本
 lv_obj_t *s_glu_hint = nullptr;        // 未配置 / 等待数据 提示
 lv_obj_t *s_glu_strike = nullptr;      // 过期删除线
 uint32_t s_glu_version_seen = 0;
-char s_glu_value_chars[4] = {' ', ' ', ' ', ' '};  // 数值区 4 个字符槽
 uint8_t s_glu_trend_glyph = 0;
 uint32_t s_glu_color = 0;               // 数值/箭头当前颜色(按 mmol/L 阈值)
 lv_obj_t *s_lbl_date = nullptr;
@@ -379,10 +379,6 @@ void draw_digit_event(lv_event_t *event) {
     ink.bg_opa = LV_OPA_COVER;
     int idx = kDashGlyphIdx;
     if (c >= '0' && c <= '9') idx = c - '0';
-    if (c == ' ') return;  // 血糖数值槽留空
-    // 血糖面板槽位按当前血糖颜色上色;时钟槽保持 kClock。
-    ink.bg_color = lv_color_hex(lv_obj_get_parent(lv_obj_get_parent(slot)) == s_glu_value && s_glu_color
-                                    ? s_glu_color : kClock);
     // The panel is refreshed in 12-row bands; only queue dots inside this band.
     lv_layer_t *layer = lv_event_get_layer(event);
     const lv_area_t clip = layer->_clip_area;
@@ -398,22 +394,6 @@ void draw_digit_event(lv_event_t *event) {
             }
         }
     }
-}
-
-// 血糖小数点:字符为 '.' 时在槽位底行画一个 4×4 光点,与数字光点同尺寸。
-void draw_glucose_dot_event(lv_event_t *event) {
-    auto *slot = static_cast<lv_obj_t *>(lv_event_get_target(event));
-    const char c = *static_cast<const char *>(lv_event_get_user_data(event));
-    if (c != '.') return;
-    lv_area_t origin;
-    lv_obj_get_coords(slot, &origin);
-    lv_draw_rect_dsc_t ink;
-    lv_draw_rect_dsc_init(&ink);
-    ink.bg_color = lv_color_hex(s_glu_color ? s_glu_color : kPhos);
-    ink.bg_opa = LV_OPA_COVER;
-    const int x = origin.x1 + 2 * kCell, y = origin.y1 + 6 * kCell;
-    const lv_area_t dot = {x, y, x + kDot - 1, y + kDot - 1};
-    lv_draw_rect(lv_event_get_layer(event), &ink, &dot);
 }
 
 // ---- 血糖面板 ----
@@ -433,7 +413,8 @@ constexpr uint8_t kTrendGlyphs[8][7] = {
 
 void draw_trend_event(lv_event_t *event) {
     auto *slot = static_cast<lv_obj_t *>(lv_event_get_target(event));
-    const uint8_t glyph = *static_cast<const uint8_t *>(lv_event_get_user_data(event));
+    const uint8_t glyph = s_glu_trend_glyph;
+    if (!glyph) return;
     lv_area_t origin;
     lv_obj_get_coords(slot, &origin);
     lv_draw_rect_dsc_t ink;
@@ -441,12 +422,9 @@ void draw_trend_event(lv_event_t *event) {
     ink.bg_color = lv_color_hex(s_glu_color ? s_glu_color : kPhos);
     ink.bg_opa = LV_OPA_COVER;
     lv_layer_t *layer = lv_event_get_layer(event);
-    const lv_area_t clip = layer->_clip_area;
     const int cell = 2, dot = 2;  // 7×7 格 → 14×14,留缝出点阵感
     for (int r = 0; r < 7; ++r) {
         const int y = origin.y1 + r * cell;
-        if (y > clip.y2) break;
-        if (y + dot - 1 < clip.y1) continue;
         uint8_t bits = kTrendGlyphs[glyph][r];
         if (glyph == HOME_GLUCOSE_TREND_SINGLE_DOWN) bits = kTrendGlyphs[HOME_GLUCOSE_TREND_SINGLE_UP][6 - r];
         for (int col = 0; col < 7; ++col) {
@@ -458,18 +436,10 @@ void draw_trend_event(lv_event_t *event) {
     }
 }
 
-// 数值区固定 4 槽。mmol 格式 "5.6"/"12.3"(槽 2 为小数点),mg/dL 为整数 "123"。
-// 真值恒存 mmol×10,mg/dL 显示时换回并四舍五入。
-static void glucose_format(uint16_t mmol_x10, bool mgdl, char slots[4]) {
-    char buf[6];
-    int n;
-    if (mgdl) {
-        n = snprintf(buf, sizeof(buf), "%d", (int)(mmol_x10 * 18.016 / 10.0 + 0.5));
-    } else {
-        n = snprintf(buf, sizeof(buf), "%u.%u", mmol_x10 / 10, mmol_x10 % 10);
-    }
-    for (int i = 0; i < 4; ++i) slots[i] = ' ';
-    for (int i = 0; i < n && i < 4; ++i) slots[i] = buf[i];
+// 数值文本:mmol 格式 "5.6"/"12.3",mg/dL 为整数 "123"。真值恒存 mmol×10,mg/dL 显示时换回并四舍五入。
+static void glucose_format(uint16_t mmol_x10, bool mgdl, char *buf, size_t len) {
+    if (mgdl) snprintf(buf, len, "%d", (int)(mmol_x10 * 18.016 / 10.0 + 0.5));
+    else snprintf(buf, len, "%u.%u", mmol_x10 / 10, mmol_x10 % 10);
 }
 
 // 按数值取色:颜色阈值以 mmol/L 为准,4.0–9.9 绿,<4.0 红,≥10 黄。
@@ -487,15 +457,21 @@ void glucose_panel_refresh() {
     // 为 0,永不误判过期)。校时后若超过 15 分钟无新数据即加删除线。
     const bool stale = g.valid && g.sample_epoch && g.fetched_epoch > g.sample_epoch &&
                        g.fetched_epoch - g.sample_epoch >= HOME_GLUCOSE_STALE_SECONDS;
-    const bool show = g.valid && !stale;
-    uint32_t color = kPhos;
-    if (g.valid) {
-        glucose_format(g.mmol_x10, g.unit_mgdl, s_glu_value_chars);
-        s_glu_trend_glyph = (uint8_t)g.trend;
-        color = glucose_color(g.mmol_x10);
-    }
+    const uint32_t color = g.valid ? glucose_color(g.mmol_x10) : kPhos;
     s_glu_color = color;
-    lv_obj_invalidate(s_glu_value);
+    if (g.valid) {
+        char buf[8];
+        glucose_format(g.mmol_x10, g.unit_mgdl, buf, sizeof(buf));
+        lv_label_set_text(s_glu_value, buf);
+        lv_label_set_text(s_glu_unit, g.unit_mgdl ? "mg/dL" : "mmol/L");
+        s_glu_trend_glyph = (uint8_t)g.trend;
+    } else {
+        lv_label_set_text(s_glu_value, "");
+        lv_label_set_text(s_glu_unit, "");
+        s_glu_trend_glyph = 0;
+    }
+    lv_obj_set_style_text_color(s_glu_value, lv_color_hex(color), 0);
+    lv_obj_set_style_text_color(s_glu_unit, lv_color_hex(color), 0);
     lv_obj_invalidate(s_glu_trend);
     // 删除线:过期时显示 2px 横线,覆盖数值区中部;有有效数据时隐藏
     if (s_glu_strike) {
@@ -514,13 +490,7 @@ void glucose_panel_refresh() {
             lv_obj_add_flag(s_glu_hint, LV_OBJ_FLAG_HIDDEN);
         }
     }
-    // 数值/箭头:无数据时全部槽位留空
-    if (!g.valid) {
-        for (int i = 0; i < 4; ++i) s_glu_value_chars[i] = ' ';
-        s_glu_trend_glyph = 0;
-    }
-    (void)show;
-    // 更新时间:有数据时显示采样 "时:分"(未校时显示 "--:--")
+    // 更新时间:有数据时显示采样 "时:分"
     if (s_glu_time) {
         if (g.valid && g.sample_epoch) {
             time_t t = (time_t)g.sample_epoch + time_sync_tz_offset_sec();
@@ -537,33 +507,34 @@ void glucose_panel_refresh() {
 
 void glucose_panel_create(lv_obj_t *zone) {
     const int w = 96;
-    // 趋势箭头 14×14 居中,顶部留 4
+    // 趋势箭头 14×14 居中,顶部留 4。透明容器本身无可见内容,LVGL 可能跳过其绘制,
+    // 用 SEND_DRAW_EVENT 强制每次重绘都派发 DRAW_MAIN,保证箭头能画出来。
     s_glu_trend = px_container(zone, (w - 14) / 2, 4, 14, 14);
-    lv_obj_add_event_cb(s_glu_trend, draw_trend_event, LV_EVENT_DRAW_MAIN, &s_glu_trend_glyph);
+    lv_obj_add_flag(s_glu_trend, LV_OBJ_FLAG_SEND_DRAW_TASK_EVENTS);
+    lv_obj_add_event_cb(s_glu_trend, draw_trend_event, LV_EVENT_DRAW_MAIN, nullptr);
 
-    // 数值区:4 槽,每槽 25 宽(小数点槽只用中间 4×4),总 100 略宽于 96,居中后左右各出 2px 可接受
-    s_glu_value = px_container(zone, (w - 4 * kDigitW) / 2, 24, 4 * kDigitW, kClockH);
-    s_glu_value_chars[0] = s_glu_value_chars[1] = s_glu_value_chars[2] = s_glu_value_chars[3] = ' ';
-    for (int i = 0; i < 4; ++i) {
-        lv_obj_t *slot = px_container(s_glu_value, i * kDigitW, 0, kDigitW, kClockH);
-        lv_obj_add_event_cb(slot, draw_digit_event, LV_EVENT_DRAW_MAIN, &s_glu_value_chars[i]);
-        if (i == 1) {
-            // 小数点槽:字符为 '.' 时画一个光点
-            lv_obj_add_event_cb(slot, draw_glucose_dot_event, LV_EVENT_DRAW_MAIN, &s_glu_value_chars[i]);
-        }
-    }
-    // 删除线:数值区垂直居中处 2px 高,宽度等于数值区
-    s_glu_strike = px_block(s_glu_value, 0, kClockH / 2 - 1, 4 * kDigitW, 2, kPhos);
+    // 数值:Montserrat 32 数字字库(与下方 16px 正文同为几何无衬线,风格一致),单独一行居中
+    s_glu_value = make_label(zone, &ui_digits_32, kPhos, LV_TEXT_ALIGN_CENTER);
+    lv_label_set_text(s_glu_value, "");
+    lv_obj_set_size(s_glu_value, w, 38);
+    lv_obj_set_pos(s_glu_value, 0, 22);
+    // 单位:16px 小字,紧贴数值下方
+    s_glu_unit = make_label(zone, &buddy_font_16, kPhos, LV_TEXT_ALIGN_CENTER);
+    lv_label_set_text(s_glu_unit, "");
+    lv_obj_set_size(s_glu_unit, w, 18);
+    lv_obj_set_pos(s_glu_unit, 0, 58);
+    // 删除线:数值区垂直居中处 2px 高,横跨整个面板宽度
+    s_glu_strike = px_block(zone, 0, 22 + 19 - 1, w, 2, kPhos);
     lv_obj_add_flag(s_glu_strike, LV_OBJ_FLAG_HIDDEN);
-    // 提示文字:未配置 / 等待数据
+    // 提示文字:未配置 / 等待数据,占据数值行
     s_glu_hint = make_label(zone, &buddy_font_16, kPhosDim, LV_TEXT_ALIGN_CENTER);
     lv_label_set_long_mode(s_glu_hint, LV_LABEL_LONG_MODE_CLIP);
     lv_obj_set_size(s_glu_hint, w, 20);
-    lv_obj_set_pos(s_glu_hint, 0, 24 + kClockH / 2 - 10);
+    lv_obj_set_pos(s_glu_hint, 0, 22 + 19 - 10);
     // 更新时间
     s_glu_time = make_label(zone, &buddy_font_16, kPhosDim, LV_TEXT_ALIGN_CENTER);
     lv_obj_set_size(s_glu_time, w, 20);
-    lv_obj_set_pos(s_glu_time, 0, 24 + kClockH + 6);
+    lv_obj_set_pos(s_glu_time, 0, 78);
     lv_label_set_text(s_glu_time, "");
     glucose_panel_refresh();
 }
@@ -1371,6 +1342,7 @@ void home_stop() {
     }
     s_screen = nullptr;
     s_glu_value = nullptr;
+    s_glu_unit = nullptr;
     s_glu_trend = nullptr;
     s_glu_time = nullptr;
     s_glu_hint = nullptr;
