@@ -35,6 +35,7 @@
 #include "apps/home/home_profile.h"
 #include "apps/home/home_upload.h"
 #include "apps/home/home_weather.h"
+#include "apps/home/home_glucose.h"
 #include "apps/voice/time_sync.h"
 #include "launcher/app_registry.h"
 #include "bsp_display.h"
@@ -148,82 +149,34 @@ struct WeatherSchedule {
 };
 WeatherSchedule s_weather_schedule;
 
-// Packed PT36 palette indices, or legacy PT35 tones; Home owns this buffer only
-// while its screen/worker are alive.
-uint8_t *s_portrait_packed = nullptr;
-uint8_t *s_portrait_pixels = nullptr;
-lv_image_dsc_t s_portrait_dsc;
-bool s_portrait_rgb565 = false;
-
-esp_err_t read_portrait(bool present) {
-    if (!present) return ESP_FAIL;
-    if (home_profile_avatar_is_rgb565()) {
-        s_portrait_rgb565 = true;
-        if (s_portrait_packed) {
-            free(s_portrait_packed);
-            s_portrait_packed = nullptr;
-        }
-        if (s_portrait_pixels && s_portrait_dsc.data_size != HOME_PORTRAIT_RGB565_BYTES) {
-            free(s_portrait_pixels);
-            s_portrait_pixels = nullptr;
-            s_portrait_dsc.data = nullptr;
-            s_portrait_dsc.data_size = 0;
-        }
-        if (!s_portrait_pixels) {
-            s_portrait_pixels = static_cast<uint8_t *>(malloc(HOME_PORTRAIT_RGB565_BYTES));
-            if (!s_portrait_pixels) return ESP_ERR_NO_MEM;
-        }
-        const esp_err_t err = home_profile_read_avatar_rgb565(
-            s_portrait_pixels, HOME_PORTRAIT_RGB565_BYTES, kBg);
-        if (err != ESP_OK) {
-            free(s_portrait_pixels);
-            s_portrait_pixels = nullptr;
-            s_portrait_dsc.data = nullptr;
-            s_portrait_dsc.data_size = 0;
-            return err;
-        }
-        s_portrait_dsc.data = s_portrait_pixels;
-        s_portrait_dsc.data_size = HOME_PORTRAIT_RGB565_BYTES;
-        return ESP_OK;
-    }
-    s_portrait_rgb565 = false;
-    if (!s_portrait_packed)
-        s_portrait_packed = static_cast<uint8_t *>(malloc(HOME_AVATAR_MAX_BYTES));
-    if (!s_portrait_packed) return ESP_ERR_NO_MEM;
-    return home_profile_read_avatar(s_portrait_packed, HOME_AVATAR_MAX_BYTES);
-}
-// 显示用 A8 展开:LVGL 软渲染 A8 快速路径(alpha 蒙版 + recolor 磷光绿纯色)。
-// 2026-09-13 改为堆分配(home_start 申请 / home_stop 归还):14.4KB 常驻 .bss
-// 会直接从堆里扣掉,而小智等应用恰恰在这块内存上跑 Opus 编码器 —— 之前
-// largest 只剩 22KB,编码器(需约 25KB 连续块)必然 open 失败。首页与其它
 // 应用互斥运行,切走时归还,谁在用谁付钱。
-
 std::atomic<bool> s_home_active{false};
 // 界面存活开关:home_task 每轮持锁刷新前检查,stop() 删屏前置 false。
 // 解决"stop 超时后任务仍活着却去写已删除 label"这一类的 use-after-free。
 std::atomic<bool> s_ui_alive{false};
 std::atomic<bool> s_force_weather{false};
 int64_t s_manual_weather_ms = -30000;
-TaskHandle_t s_task_handle = nullptr;
-std::atomic<bool> s_worker_running{false};
 uint8_t s_detail_mode = 0;
-
 lv_obj_t *s_screen = nullptr;
-lv_obj_t *s_avatar_img = nullptr;      // Indexed portrait with a transparent background.
-lv_obj_t *s_portrait_ph = nullptr;     // 无头像占位文字
+lv_obj_t *s_glu_value = nullptr;       // 血糖数值点阵区(含 4 个字符槽)
+lv_obj_t *s_glu_trend = nullptr;       // 趋势箭头点阵区
+lv_obj_t *s_glu_time = nullptr;        // 更新时间 文本
+lv_obj_t *s_glu_hint = nullptr;        // 未配置 / 等待数据 提示
+lv_obj_t *s_glu_strike = nullptr;      // 过期删除线
+uint32_t s_glu_version_seen = 0;
+char s_glu_value_chars[4] = {' ', ' ', ' ', ' '};  // 数值区 4 个字符槽
+uint8_t s_glu_trend_glyph = 0;
+uint32_t s_glu_color = 0;               // 数值/箭头当前颜色(按 mmol/L 阈值)
 lv_obj_t *s_lbl_date = nullptr;
 lv_obj_t *s_wifi_bars[3] = {nullptr, nullptr, nullptr};
 ui_pixel_battery_t s_batt = {nullptr, nullptr};
 lv_obj_t *s_band_img = nullptr;        // 底部艺术底图
 bool s_share_visible = false;
 uint8_t s_share_index = 0;
-
-// ---- 像素点阵时钟:4 个数字槽 + 冒号槽(槽 2),5×7 字模,每格一个 4×4 光点 ----
 lv_obj_t *s_clk_slots[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
 lv_obj_t *s_clk_colon[2] = {nullptr, nullptr};   // 冒号两点,每秒呼吸
 char s_clk_slot_char[5] = {0, 0, 0, 0, 0};       // 各槽当前字符,变化才重绘
 bool s_clk_colon_on = false;
-
 lv_obj_t *s_lbl_name = nullptr;
 lv_obj_t *s_lbl_sig = nullptr;
 lv_obj_t *s_wicon_zone = nullptr;    // Weather glyph: 22×22, drawn without child objects.
@@ -235,99 +188,20 @@ lv_obj_t *s_lbl_wind = nullptr;      // 风向 (网格第 1 行右)
 lv_obj_t *s_lbl_feels = nullptr;     // 体感 (网格第 2 行左)
 lv_obj_t *s_lbl_stat = nullptr;      // 状态 (网格第 2 行右)
 lv_obj_t *s_lbl_footer = nullptr;
-
-// 底部艺术底图:0=城市夜景 1=山湖月色(均内置 flash);将来可扩展用户上传槽。
 uint8_t s_band_index = 0;
 lv_image_dsc_t s_band_dsc[2];
-
-// Weather artwork is drawn in the existing zone; no retained blocks or bitmap.
 uint16_t s_wicon_code = 0;
 bool s_wicon_visible = false;
 uint8_t s_spin_phase = 0;
 bool s_wicon_spinning = false;
 bool s_weather_fetching = false;
-
-void expand_portrait(void) {
-    if (!s_portrait_pixels || !s_portrait_packed) return;
-    lv_image_cache_drop(&s_portrait_dsc);
-    if (home_portrait_is_color(s_portrait_packed)) {
-        memset(s_portrait_pixels, 0, HOME_PORTRAIT_I4_BYTES);
-        auto *palette = reinterpret_cast<lv_color32_t *>(s_portrait_pixels);
-        for (uint8_t i = 1; i < 16; ++i) {
-            const uint8_t *entry = s_portrait_packed + HOME_PORTRAIT_HEADER_BYTES + (i - 1) * 2;
-            const uint16_t c = (uint16_t)(entry[0] | (entry[1] << 8));
-            const uint32_t r = ((c >> 11) & 31) * 255 / 31;
-            const uint32_t g = ((c >> 5) & 63) * 255 / 63;
-            const uint32_t b = (c & 31) * 255 / 31;
-            palette[i] = lv_color_to_32(lv_color_hex((r << 16) | (g << 8) | b), LV_OPA_COVER);
-        }
-        for (size_t pixel = 0; pixel < HOME_PORTRAIT_PIXELS; pixel += 2)
-            s_portrait_pixels[64 + pixel / 2] =
-                (home_portrait_color_index(s_portrait_packed, pixel) << 4) |
-                home_portrait_color_index(s_portrait_packed, pixel + 1);
-        return;
-    }
-    if (s_portrait_packed[4] == 0) {
-        // Preserve LVGL's original RGB565 alpha blending, including its rounding.
-        for (size_t pixel = 0; pixel < HOME_PORTRAIT_PIXELS; ++pixel)
-            s_portrait_pixels[pixel] = home_portrait_index(s_portrait_packed, pixel) * 85;
-        return;
-    }
-    memset(s_portrait_pixels, 0, HOME_PORTRAIT_I4_BYTES);
-    auto *palette = reinterpret_cast<lv_color32_t *>(s_portrait_pixels);
-    for (uint8_t i = 1; i <= 4; ++i)
-        palette[i] = lv_color_to_32(lv_color_hex(ui_theme_portrait_subject_color(i - 1)), LV_OPA_COVER);
-    for (size_t pixel = 0; pixel < HOME_PORTRAIT_PIXELS; pixel += 2)
-        s_portrait_pixels[64 + pixel / 2] = (home_portrait_index(s_portrait_packed, pixel) << 4) |
-            home_portrait_index(s_portrait_packed, pixel + 1);
-}
-
-// 无头像时显示占位文字(磷光风格不用彩色吉祥物)。
-void apply_avatar(bool have_image) {
-    have_image = have_image && (s_portrait_rgb565 ? s_portrait_pixels != nullptr : s_portrait_packed != nullptr);
-    if (have_image && s_portrait_rgb565) {
-        lv_image_cache_drop(&s_portrait_dsc);
-        s_portrait_dsc.header.cf = LV_COLOR_FORMAT_RGB565;
-        s_portrait_dsc.header.stride = HOME_PORTRAIT_W * 2;
-        s_portrait_dsc.data_size = HOME_PORTRAIT_RGB565_BYTES;
-        s_portrait_dsc.data = s_portrait_pixels;
-        lv_image_set_src(s_avatar_img, &s_portrait_dsc);
-        lv_obj_clear_flag(s_avatar_img, LV_OBJ_FLAG_HIDDEN);
-        if (s_portrait_ph) lv_obj_add_flag(s_portrait_ph, LV_OBJ_FLAG_HIDDEN);
-        return;
-    }
-    const bool legacy = have_image && !home_portrait_is_color(s_portrait_packed) &&
-        s_portrait_packed[4] == 0;
-    const size_t bytes = legacy ? HOME_PORTRAIT_PIXELS : HOME_PORTRAIT_I4_BYTES;
-    if (have_image && s_portrait_pixels && s_portrait_dsc.data_size != bytes) {
-        lv_image_set_src(s_avatar_img, nullptr);
-        lv_image_cache_drop(&s_portrait_dsc);
-        free(s_portrait_pixels);
-        s_portrait_pixels = nullptr;
-    }
-    if (have_image && !s_portrait_pixels) {
-        s_portrait_pixels = static_cast<uint8_t *>(malloc(bytes));
-        s_portrait_dsc.data = s_portrait_pixels;
-        if (!s_portrait_pixels) ESP_LOGW(kTag, "portrait buffer unavailable; using placeholder");
-    }
-    if (have_image && s_portrait_pixels != nullptr) {
-        s_portrait_dsc.header.cf = legacy ? LV_COLOR_FORMAT_A8 : LV_COLOR_FORMAT_I4;
-        s_portrait_dsc.header.stride = legacy ? HOME_PORTRAIT_W : HOME_PORTRAIT_W / 2;
-        s_portrait_dsc.data_size = bytes;
-        lv_obj_set_style_image_recolor(s_avatar_img, lv_color_hex(ui_theme_portrait_color(3)), 0);
-        expand_portrait();
-        lv_image_set_src(s_avatar_img, &s_portrait_dsc);
-        lv_obj_clear_flag(s_avatar_img, LV_OBJ_FLAG_HIDDEN);
-        if (s_portrait_ph) lv_obj_add_flag(s_portrait_ph, LV_OBJ_FLAG_HIDDEN);
-    } else {
-        lv_image_set_src(s_avatar_img, nullptr);
-        lv_obj_add_flag(s_avatar_img, LV_OBJ_FLAG_HIDDEN);
-        if (s_portrait_ph) lv_obj_clear_flag(s_portrait_ph, LV_OBJ_FLAG_HIDDEN);
-    }
-}
+TaskHandle_t s_task_handle = nullptr;
+std::atomic<bool> s_worker_running{false};
 
 // ---- 天气像素图标:WMO 码 → 方块拼画,与整机"积木"图标语言同源 ----
 void update_weather_labels(const home_profile_t *prof);  // 定义在本段之后
+lv_obj_t *make_label(lv_obj_t *parent, const lv_font_t *font, uint32_t color,
+                     lv_text_align_t align);
 
 lv_obj_t *px_container(lv_obj_t *parent, int x, int y, int w, int h) {
     lv_obj_t *o = lv_obj_create(parent);
@@ -505,6 +379,10 @@ void draw_digit_event(lv_event_t *event) {
     ink.bg_opa = LV_OPA_COVER;
     int idx = kDashGlyphIdx;
     if (c >= '0' && c <= '9') idx = c - '0';
+    if (c == ' ') return;  // 血糖数值槽留空
+    // 血糖面板槽位按当前血糖颜色上色;时钟槽保持 kClock。
+    ink.bg_color = lv_color_hex(lv_obj_get_parent(lv_obj_get_parent(slot)) == s_glu_value && s_glu_color
+                                    ? s_glu_color : kClock);
     // The panel is refreshed in 12-row bands; only queue dots inside this band.
     lv_layer_t *layer = lv_event_get_layer(event);
     const lv_area_t clip = layer->_clip_area;
@@ -520,6 +398,174 @@ void draw_digit_event(lv_event_t *event) {
             }
         }
     }
+}
+
+// 血糖小数点:字符为 '.' 时在槽位底行画一个 4×4 光点,与数字光点同尺寸。
+void draw_glucose_dot_event(lv_event_t *event) {
+    auto *slot = static_cast<lv_obj_t *>(lv_event_get_target(event));
+    const char c = *static_cast<const char *>(lv_event_get_user_data(event));
+    if (c != '.') return;
+    lv_area_t origin;
+    lv_obj_get_coords(slot, &origin);
+    lv_draw_rect_dsc_t ink;
+    lv_draw_rect_dsc_init(&ink);
+    ink.bg_color = lv_color_hex(s_glu_color ? s_glu_color : kPhos);
+    ink.bg_opa = LV_OPA_COVER;
+    const int x = origin.x1 + 2 * kCell, y = origin.y1 + 6 * kCell;
+    const lv_area_t dot = {x, y, x + kDot - 1, y + kDot - 1};
+    lv_draw_rect(lv_event_get_layer(event), &ink, &dot);
+}
+
+// ---- 血糖面板 ----
+// 数值复用时钟的 5×7 点阵字模(每格 4×4 光点,格距 5),小数点占一个 4×4 槽。
+// 趋势箭头 7 种用 7×7 位图手绘,与 Nightscout direction 一一对应。
+// 色彩按 mmol/L 判定:4.0–9.9 绿,<4.0 红,≥10 黄;与当前单位无关。
+constexpr uint8_t kTrendGlyphs[8][7] = {
+    {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},  // 无
+    {0x11, 0x1B, 0x1F, 0x1B, 0x11, 0x00, 0x11},  // ↑↑
+    {0x00, 0x04, 0x0E, 0x1F, 0x0E, 0x04, 0x00},  // ↑
+    {0x00, 0x01, 0x03, 0x06, 0x0C, 0x18, 0x10},  // ↗
+    {0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00},  // →
+    {0x00, 0x10, 0x18, 0x0C, 0x06, 0x03, 0x01},  // ↘
+    {0x00, 0x04, 0x0E, 0x1F, 0x0E, 0x04, 0x00},  // ↓(绘制时上下翻转)
+    {0x11, 0x00, 0x11, 0x1B, 0x1F, 0x1B, 0x11},  // ↓↓
+};
+
+void draw_trend_event(lv_event_t *event) {
+    auto *slot = static_cast<lv_obj_t *>(lv_event_get_target(event));
+    const uint8_t glyph = *static_cast<const uint8_t *>(lv_event_get_user_data(event));
+    lv_area_t origin;
+    lv_obj_get_coords(slot, &origin);
+    lv_draw_rect_dsc_t ink;
+    lv_draw_rect_dsc_init(&ink);
+    ink.bg_color = lv_color_hex(s_glu_color ? s_glu_color : kPhos);
+    ink.bg_opa = LV_OPA_COVER;
+    lv_layer_t *layer = lv_event_get_layer(event);
+    const lv_area_t clip = layer->_clip_area;
+    const int cell = 2, dot = 2;  // 7×7 格 → 14×14,留缝出点阵感
+    for (int r = 0; r < 7; ++r) {
+        const int y = origin.y1 + r * cell;
+        if (y > clip.y2) break;
+        if (y + dot - 1 < clip.y1) continue;
+        uint8_t bits = kTrendGlyphs[glyph][r];
+        if (glyph == HOME_GLUCOSE_TREND_SINGLE_DOWN) bits = kTrendGlyphs[HOME_GLUCOSE_TREND_SINGLE_UP][6 - r];
+        for (int col = 0; col < 7; ++col) {
+            if (bits & (0x40 >> col)) {
+                const lv_area_t d = {origin.x1 + col * cell, y, origin.x1 + col * cell + dot - 1, y + dot - 1};
+                lv_draw_rect(layer, &ink, &d);
+            }
+        }
+    }
+}
+
+// 数值区固定 4 槽。mmol 格式 "5.6"/"12.3"(槽 2 为小数点),mg/dL 为整数 "123"。
+// 真值恒存 mmol×10,mg/dL 显示时换回并四舍五入。
+static void glucose_format(uint16_t mmol_x10, bool mgdl, char slots[4]) {
+    char buf[6];
+    int n;
+    if (mgdl) {
+        n = snprintf(buf, sizeof(buf), "%d", (int)(mmol_x10 * 18.016 / 10.0 + 0.5));
+    } else {
+        n = snprintf(buf, sizeof(buf), "%u.%u", mmol_x10 / 10, mmol_x10 % 10);
+    }
+    for (int i = 0; i < 4; ++i) slots[i] = ' ';
+    for (int i = 0; i < n && i < 4; ++i) slots[i] = buf[i];
+}
+
+// 按数值取色:颜色阈值以 mmol/L 为准,4.0–9.9 绿,<4.0 红,≥10 黄。
+static uint32_t glucose_color(uint16_t mmol_x10) {
+    if (mmol_x10 < 40) return ui_theme_color_on_dark(UI_COLOR_DANGER);
+    if (mmol_x10 >= 100) return ui_theme_color_on_dark(UI_COLOR_WARNING);
+    return ui_theme_color_on_dark(UI_COLOR_SUCCESS);
+}
+
+void glucose_panel_refresh() {
+    if (!s_glu_value) return;
+    home_glucose_t g;
+    home_glucose_get(&g);
+    // 过期判定用 "上次成功拉取时刻 - 采样时刻":两者都来自设备可信时钟(未校时时 fetched_epoch
+    // 为 0,永不误判过期)。校时后若超过 15 分钟无新数据即加删除线。
+    const bool stale = g.valid && g.sample_epoch && g.fetched_epoch > g.sample_epoch &&
+                       g.fetched_epoch - g.sample_epoch >= HOME_GLUCOSE_STALE_SECONDS;
+    const bool show = g.valid && !stale;
+    uint32_t color = kPhos;
+    if (g.valid) {
+        glucose_format(g.mmol_x10, g.unit_mgdl, s_glu_value_chars);
+        s_glu_trend_glyph = (uint8_t)g.trend;
+        color = glucose_color(g.mmol_x10);
+    }
+    s_glu_color = color;
+    lv_obj_invalidate(s_glu_value);
+    lv_obj_invalidate(s_glu_trend);
+    // 删除线:过期时显示 2px 横线,覆盖数值区中部;有有效数据时隐藏
+    if (s_glu_strike) {
+        if (stale) lv_obj_remove_flag(s_glu_strike, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(s_glu_strike, LV_OBJ_FLAG_HIDDEN);
+    }
+    // 未配置 / 等待数据提示;有数据时隐藏。过期时仍显示数值(加删除线)。
+    if (s_glu_hint) {
+        if (!g.configured) {
+            lv_label_set_text(s_glu_hint, "未配置");
+            lv_obj_remove_flag(s_glu_hint, LV_OBJ_FLAG_HIDDEN);
+        } else if (!g.valid) {
+            lv_label_set_text(s_glu_hint, "等待数据");
+            lv_obj_remove_flag(s_glu_hint, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(s_glu_hint, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+    // 数值/箭头:无数据时全部槽位留空
+    if (!g.valid) {
+        for (int i = 0; i < 4; ++i) s_glu_value_chars[i] = ' ';
+        s_glu_trend_glyph = 0;
+    }
+    (void)show;
+    // 更新时间:有数据时显示采样 "时:分"(未校时显示 "--:--")
+    if (s_glu_time) {
+        if (g.valid && g.sample_epoch) {
+            time_t t = (time_t)g.sample_epoch + time_sync_tz_offset_sec();
+            struct tm tmv;
+            gmtime_r(&t, &tmv);
+            char buf[8];
+            snprintf(buf, sizeof(buf), "%02d:%02d", tmv.tm_hour, tmv.tm_min);
+            lv_label_set_text(s_glu_time, buf);
+        } else {
+            lv_label_set_text(s_glu_time, "");
+        }
+    }
+}
+
+void glucose_panel_create(lv_obj_t *zone) {
+    const int w = 96;
+    // 趋势箭头 14×14 居中,顶部留 4
+    s_glu_trend = px_container(zone, (w - 14) / 2, 4, 14, 14);
+    lv_obj_add_event_cb(s_glu_trend, draw_trend_event, LV_EVENT_DRAW_MAIN, &s_glu_trend_glyph);
+
+    // 数值区:4 槽,每槽 25 宽(小数点槽只用中间 4×4),总 100 略宽于 96,居中后左右各出 2px 可接受
+    s_glu_value = px_container(zone, (w - 4 * kDigitW) / 2, 24, 4 * kDigitW, kClockH);
+    s_glu_value_chars[0] = s_glu_value_chars[1] = s_glu_value_chars[2] = s_glu_value_chars[3] = ' ';
+    for (int i = 0; i < 4; ++i) {
+        lv_obj_t *slot = px_container(s_glu_value, i * kDigitW, 0, kDigitW, kClockH);
+        lv_obj_add_event_cb(slot, draw_digit_event, LV_EVENT_DRAW_MAIN, &s_glu_value_chars[i]);
+        if (i == 1) {
+            // 小数点槽:字符为 '.' 时画一个光点
+            lv_obj_add_event_cb(slot, draw_glucose_dot_event, LV_EVENT_DRAW_MAIN, &s_glu_value_chars[i]);
+        }
+    }
+    // 删除线:数值区垂直居中处 2px 高,宽度等于数值区
+    s_glu_strike = px_block(s_glu_value, 0, kClockH / 2 - 1, 4 * kDigitW, 2, kPhos);
+    lv_obj_add_flag(s_glu_strike, LV_OBJ_FLAG_HIDDEN);
+    // 提示文字:未配置 / 等待数据
+    s_glu_hint = make_label(zone, &buddy_font_16, kPhosDim, LV_TEXT_ALIGN_CENTER);
+    lv_label_set_long_mode(s_glu_hint, LV_LABEL_LONG_MODE_CLIP);
+    lv_obj_set_size(s_glu_hint, w, 20);
+    lv_obj_set_pos(s_glu_hint, 0, 24 + kClockH / 2 - 10);
+    // 更新时间
+    s_glu_time = make_label(zone, &buddy_font_16, kPhosDim, LV_TEXT_ALIGN_CENTER);
+    lv_obj_set_size(s_glu_time, w, 20);
+    lv_obj_set_pos(s_glu_time, 0, 24 + kClockH + 6);
+    lv_label_set_text(s_glu_time, "");
+    glucose_panel_refresh();
 }
 
 // 数字槽重绘 + 日期 + 冒号每秒呼吸(时钟区唯一的逐秒动作,只动 opa 不重排)
@@ -810,23 +856,13 @@ void create_ui() {
 
     lv_obj_add_event_cb(s_screen, draw_passport_details, LV_EVENT_DRAW_MAIN, nullptr);
 
-    // ---- 左侧区:人像 + 姓名 + 签名 (自由站立，通透无盒) ----
-    // 人像区 96×138
+    // ---- 左侧区:血糖面板 + 姓名 + 签名 (自由站立,通透无盒) ----
+    // 面板区 96×138,自上而下:趋势箭头(15×15) / 数值+单位(点阵 25×35) / 更新时间(16px)
     lv_obj_t *zone = px_container(s_screen, 12, 30, 96, 138);
     lv_obj_set_style_border_width(zone, 0, 0);
     lv_obj_set_style_bg_opa(zone, LV_OPA_TRANSP, 0);
 
-    s_avatar_img = lv_image_create(zone);
-    lv_obj_set_pos(s_avatar_img, 0, 0);
-    lv_obj_set_size(s_avatar_img, HOME_PORTRAIT_W, HOME_PORTRAIT_H);
-    lv_image_set_inner_align(s_avatar_img, LV_IMAGE_ALIGN_CENTER);
-    // A8 alpha 图以 recolor 色实心填充(LVGL 软渲染快速路径,已核对 lv_draw_sw_img.c)
-    lv_obj_set_style_image_recolor_opa(s_avatar_img, LV_OPA_TRANSP, 0);
-
-    s_portrait_ph = make_label(zone, &buddy_font_16, kPhosDim, LV_TEXT_ALIGN_CENTER);
-    lv_obj_set_width(s_portrait_ph, 92);
-    lv_obj_align(s_portrait_ph, LV_ALIGN_CENTER, 0, 0);
-    lv_label_set_text(s_portrait_ph, "头像未设置");
+    glucose_panel_create(zone);
 
     s_lbl_name = make_label(s_screen, &buddy_font_16, kPhos, LV_TEXT_ALIGN_LEFT);
     lv_obj_set_style_text_letter_space(s_lbl_name, UI_LS_BODY, 0);
@@ -1153,25 +1189,25 @@ void home_task(void *arg) {
             home_profile_get(&prof);
             if (std::strcmp(previous_lat, prof.lat) || std::strcmp(previous_lon, prof.lon))
                 s_force_weather.store(true);
-            const bool has = home_profile_has_avatar();
-            esp_err_t err = ESP_FAIL;
-            if (has) {
-                if (s_portrait_pixels != nullptr && bsp_lvgl_lock(1000)) {
-                    if (s_ui_alive.load() && s_avatar_img) {
-                        lv_image_set_src(s_avatar_img, nullptr);
-                        lv_image_cache_drop(&s_portrait_dsc);
-                    }
-                    bsp_lvgl_unlock();
-                }
-                err = read_portrait(true);
-            }
             if (bsp_lvgl_lock(1000)) {
-                if (s_ui_alive.load()) {
-                    apply_profile(&prof);
-                    apply_avatar(err == ESP_OK);
-                }
+                if (s_ui_alive.load()) apply_profile(&prof);
                 bsp_lvgl_unlock();
             }
+        }
+
+        // 血糖:已配置时每 4 分钟拉一次;首次进入首页或设置页刚保存时立即拉。
+        // 与天气请求错开:同一时刻只跑一个 TLS 会话。
+        const uint32_t glu_ver = home_glucose_version();
+        if (s_glu_version_seen != glu_ver) {
+            s_glu_version_seen = glu_ver;
+            if (bsp_lvgl_lock(1000)) {
+                if (s_ui_alive.load() && !s_share_visible) glucose_panel_refresh();
+                bsp_lvgl_unlock();
+            }
+        }
+        if (connected && app_registry_screen_is_on() && !s_weather_fetching) {
+            const esp_err_t glu = home_glucose_poll();
+            if (glu == ESP_OK) s_glu_version_seen = 0; // 下一轮刷新面板
         }
 
         // 首次进入延迟 15s;跨页面复用样本,到期自动刷新,手动刷新或换城市立即请求。
@@ -1247,19 +1283,9 @@ void home_task(void *arg) {
 void home_init() {
     home_profile_init();
     home_weather_init();
+    home_glucose_init();
     // 只有 voice 应用调过 time_sync_init();首页自己调一次保证时区已载入(幂等 NVS 读)。
     time_sync_init();
-
-    // LVGL 9 的 header 是位域结构,逐字段赋值比指定初始化器更稳(避免位域初始化顺序问题)。
-    // Indexed colors preserve four foreground tones independently of transparency.
-    s_portrait_dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
-    s_portrait_dsc.header.cf = LV_COLOR_FORMAT_I4;
-    s_portrait_dsc.header.flags = 0;
-    s_portrait_dsc.header.w = HOME_PORTRAIT_W;
-    s_portrait_dsc.header.h = HOME_PORTRAIT_H;
-    s_portrait_dsc.header.stride = HOME_PORTRAIT_W / 2;
-    s_portrait_dsc.data_size = HOME_PORTRAIT_I4_BYTES;
-    s_portrait_dsc.data = s_portrait_pixels;
 
     // 内置底图(A8,数据在 flash,零 RAM 占用)
     const uint8_t *band_data[2] = {kBandArtCity, kBandArtMountain};
@@ -1285,19 +1311,14 @@ void home_start() {
     s_detail_mode = 0;
     s_share_visible = false;
 
-    // 首屏资料与人像在持锁前读完:SPIFFS 首次挂载可达几十毫秒,不应阻塞 LVGL 任务。
-    // Allocate expanded pixels only when an uploaded portrait actually exists.
-
+    // 首屏资料在持锁前读完:SPIFFS 首次挂载可达几十毫秒,不应阻塞 LVGL 任务。
     home_profile_t prof;
     home_profile_get(&prof);
-    const bool has_avatar = home_profile_has_avatar();
-    const esp_err_t avatar_err =
-        read_portrait(has_avatar);
+    s_glu_version_seen = 0;
 
     bsp_lvgl_lock(-1);
     if (!s_screen) create_ui();
     apply_profile(&prof);
-    apply_avatar(avatar_err == ESP_OK);
     update_clock_labels();
     update_battery_label();
     update_wind_line();
@@ -1333,6 +1354,7 @@ void home_stop() {
     ESP_LOGI(kTag, "Stopping Home app");
     s_home_active.store(false);
     home_weather_cancel_requests();
+    home_glucose_cancel_requests();
     // 先撤掉 UI 开关:home_task 持锁刷新前会看它,避免"删屏后任务还在写标签"。
     s_ui_alive.store(false);
 
@@ -1348,8 +1370,11 @@ void home_stop() {
         lv_obj_delete(s_screen);
     }
     s_screen = nullptr;
-    s_avatar_img = nullptr;
-    s_portrait_ph = nullptr;
+    s_glu_value = nullptr;
+    s_glu_trend = nullptr;
+    s_glu_time = nullptr;
+    s_glu_hint = nullptr;
+    s_glu_strike = nullptr;
     s_lbl_date = nullptr;
     for (lv_obj_t *&bar : s_wifi_bars) bar = nullptr;
     s_batt = {nullptr, nullptr};
@@ -1375,21 +1400,8 @@ void home_stop() {
         if (disp) lv_display_enable_invalidation(disp, true);
         s_share_visible = false;
     }
-    lv_image_cache_drop(&s_portrait_dsc);
     bsp_lvgl_unlock();
 
-    // 屏已删、任务已退,人像缓冲可以还给堆了 —— 其它应用(小智)正等着
-    // 这块连续内存开 Opus 编码器。dsc.data 一并清掉,避免悬挂引用。
-    if (s_portrait_pixels != nullptr) {
-        free(s_portrait_pixels);
-        s_portrait_pixels = nullptr;
-        s_portrait_dsc.data = nullptr;
-    }
-
-    free(s_portrait_packed);
-    s_portrait_packed = nullptr;
-    s_portrait_rgb565 = false;
-    s_portrait_dsc.data_size = 0;
     ESP_LOGI(kTag, "Home app stopped. Free heap: %u KB",
              (unsigned)(esp_get_free_heap_size() / 1024));
 }

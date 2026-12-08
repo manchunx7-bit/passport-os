@@ -73,7 +73,6 @@ python3 tests/test_esp_tls_connect.py
     tests/test_captive_setup.cc -o "$test_dir/captive-setup"
 "$test_dir/captive-setup"
 node tests/test_profile_page.js
-node tests/test_portrait_pixels.js
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -g \
     -Imain tests/test_portrait_styles.c main/ui/ui_portrait.c -o "$test_dir/portrait-styles"
 "$test_dir/portrait-styles"
@@ -121,7 +120,6 @@ python3 tests/test_muse_queue.py
 python3 tests/test_bsp_audio_profiles.py
 python3 tests/test_memory_telemetry.py
 python3 tests/test_radio_lifecycle.py
-python3 tests/test_home_portrait_lifecycle.py
 python3 tests/test_voice_startup.py
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -g \
     -Itests/home_mocks -Itests/radio_mocks -Icomponents/passport_muse/sdk \

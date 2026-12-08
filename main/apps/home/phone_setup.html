@@ -131,25 +131,12 @@ input::file-selector-button{min-height:34px;border:0;background:var(--green);col
 </div>
 
 <div class="group">
-<details id="portraitSection"><summary><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.5 4.2-7 8-7s7 2.5 8 7"/></svg></span>首页人像<small id="avatarState">可稍后上传</small></summary><div class="detail-body">
-<div class="file-pick"><label for="file">选择一张清晰的人像</label><input type="file" id="file" name="portrait" accept="image/*" aria-describedby="avatarPickerHelp"></div>
-<details class="sub picker-help"><summary>选图没有反应？</summary><div class="detail-body"><label for="fileFallback">从文件选择</label><input type="file" id="fileFallback" name="portraitFile" aria-describedby="avatarPickerHelp"><p id="avatarPickerHelp" class="help">支持 JPEG、PNG。仍打不开时，用系统浏览器访问 192.168.4.1</p></div></details>
-<div id="photoTools" class="photo-tools" hidden>
-<fieldset class="portrait-presets"><legend>风格</legend><div class="portrait-segments" id="portraitStyles"></div></fieldset>
-<fieldset class="portrait-presets" id="portraitTextureRow" hidden><legend>效果</legend><div class="portrait-segments texture-segments">
-<label><input type="radio" name="portraitTexture" id="portraitTextureDot" value="1"><span>点阵</span></label>
-<label><input type="radio" name="portraitTexture" id="portraitTextureFlat" value="2"><span>平涂</span></label>
-<label><input type="radio" name="portraitTexture" id="portraitTextureHybrid" value="3" checked><span>平涂＋点阵</span></label>
-</div></fieldset>
-<div class="crop-stage"><div class="crop-layout"><div class="vp-wrap"><div id="vp"><img id="pv" alt="人像取景预览"><div class="vp-guide" aria-hidden="true"></div></div></div><div class="device-card"><div class="device-bar"><i></i><span>PASSPORT</span></div><canvas id="binc" width="96" height="138" aria-label="设备人像预览"></canvas><p class="device-cap">设备实效</p></div></div><p class="stage-hint">拖动或双指缩放 · 松手刷新</p></div>
-<div class="controls-card">
-<div class="slider"><label for="zm" class="caption">缩放</label><input type="range" id="zm" min="100" max="400" step="10" value="100"><span class="slider-value"><input type="number" id="zmValue" min="100" max="400" step="10" value="100" inputmode="numeric" aria-label="缩放数值"><span class="slider-unit">%</span></span><div class="slider-ticks" id="zmTicks" aria-hidden="true"></div></div>
-<div class="slider"><label for="portraitBrightness" class="caption">明暗</label><input type="range" id="portraitBrightness" min="-48" max="48" step="8" value="0"><span class="slider-value"><input type="number" id="portraitBrightnessValue" min="-48" max="48" step="8" value="0" inputmode="numeric" aria-label="明暗数值"><span class="slider-unit"></span></span><div class="slider-ticks" id="portraitBrightnessTicks" aria-hidden="true"></div></div>
-<div class="slider" id="portraitColorRow"><label for="portraitColor" class="caption">颜色</label><input type="range" id="portraitColor" min="0" max="100" step="10" value="100"><span class="slider-value"><input type="number" id="portraitColorValue" min="0" max="100" step="10" value="100" inputmode="numeric" aria-label="颜色保留度"><span class="slider-unit">%</span></span><div class="slider-ticks" id="portraitColorTicks" aria-hidden="true"></div></div>
-<label class="check"><input type="checkbox" id="portraitBackground"> 去除纯色背景</label>
-</div></div>
-<p id="avatarStatus" class="status" role="status"></p></div></details>
-
+<details id="glucoseSection"><summary><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6M10 3v5.5L5.8 15a4 4 0 1 0 12.4 0L14 8.5V3"/><path d="M7.5 13h9"/></svg></span>血糖面板（Nightscout）</summary><div class="detail-body">
+<div class="field"><label for="glucoseUrl">Nightscout 地址</label><input id="glucoseUrl" type="url" inputmode="url" autocomplete="url" placeholder="https://nightscout.example.com"></div>
+<div class="field"><label for="glucoseToken">只读令牌（api_token）</label><input id="glucoseToken" type="text" maxlength="63" autocomplete="off" spellcheck="false" placeholder="站点未开启鉴权时可留空"></div>
+<div class="field"><label for="glucoseUnit">血糖单位</label><select id="glucoseUnit"><option value="0">mmol/L</option><option value="1">mg/dL</option></select></div>
+<p class="hint">地址与令牌需同时填写或同时留空。留空则首页不显示血糖。保存后设备会立即拉取一次，之后每 4 分钟刷新。</p>
+<p id="glucoseStatus" class="status" role="status"></p></div></details>
 <details id="cardSection"><summary><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="9" cy="11" r="2"/><path d="M6 16c.6-1.6 1.7-2.4 3-2.4s2.4.8 3 2.4M14.5 10h3.5M14.5 13.5h3.5"/></svg></span>随身名片<small id="shareState">最多 6 张</small></summary><div class="detail-body">
 <p class="help">首页按上键查看 · 建议 3:4 比例</p>
 <div class="file-pick"><label for="shareFile" id="sharePickLabel">一次添加多张图片（最多 6 张）</label><input type="file" id="shareFile" name="card" multiple aria-describedby="shareBatchHelp"><p id="shareBatchHelp" class="help">长按图片可多选 · JPEG / PNG / WebP</p></div>
@@ -363,196 +350,10 @@ function loadMuse(restore=false){
 $('retryMuse').onclick=()=>loadMuse();$('useSavedMuse').onclick=()=>loadMuse(true);
 $('museSection').ontoggle=()=>{if($('museSection').open&&!museLoaded)return loadMuse()};
 
-// Portrait cropping happens on the phone, preserving the device's small memory budget.
-const VP={w:144,h:207},PORTRAIT={w:96,h:138};let portraitPalette=[0x03120b,0x3a5b45,0x719c80,0xa8edbb],portraitStyles=[],portraitStyleInputs=[];let zoom=1,ox=0,oy=0,base=1,portrait=null,portraitSource=null,portraitSourceScale=1,portraitSampleCanvas=null,portraitSampleCtx=null,previewTimer=null,shareImg=null,imageLoading=0,portraitStyle=0,portraitSampleCache=null,portraitPreparedCache=null;
+// Nightscout glucose panel: three plain fields saved with the profile; no canvas work on the phone.
 const CARD_MAX=6,CARD_BYTES=24576;let cards=[],cardsDirty=false,cardsReady=false,cardBusy=false,replaceSlot=null,cardStorage=null;
-function clamp(){
- if(!portrait)return;
- const s=base*zoom,pv=$('pv');
- ox=Math.min(0,Math.max(VP.w-portrait.naturalWidth*s,ox));
- oy=Math.min(0,Math.max(VP.h-portrait.naturalHeight*s,oy));
- if(pv._b!==base){pv._b=base;pv.style.width=portrait.naturalWidth*base+'px';pv.style.height=portrait.naturalHeight*base+'px'}
- pv.style.transform=`translate3d(${ox}px,${oy}px,0) scale(${zoom})`;
-}
-function portraitPixels(){
- const key=[zoom,ox,oy,base].join(',');if(portraitSampleCache?.image===portrait&&portraitSampleCache.key===key)return portraitSampleCache.data;
- if(!portraitSampleCanvas){portraitSampleCanvas=document.createElement('canvas');portraitSampleCanvas.width=PORTRAIT.w;portraitSampleCanvas.height=PORTRAIT.h;portraitSampleCtx=portraitSampleCanvas.getContext('2d');portraitSampleCtx.imageSmoothingEnabled=true;portraitSampleCtx.imageSmoothingQuality='high'}
- const src=portraitSource||portrait,k=portraitSource?portraitSourceScale:1,s=base*zoom;
- portraitSampleCtx.clearRect?.(0,0,PORTRAIT.w,PORTRAIT.h);
- portraitSampleCtx.drawImage(src,(-ox/s)*k,(-oy/s)*k,(VP.w/s)*k,(VP.h/s)*k,0,0,PORTRAIT.w,PORTRAIT.h);
- const data=portraitSampleCtx.getImageData(0,0,PORTRAIT.w,PORTRAIT.h).data;portraitSampleCache={image:portrait,key,data};return data;
-}
-function portraitLocalContrast(lum,mask,w,h){
- if(w<12||h<16)return lum;
- const cols=3,rows=4,tw=w/cols,th=h/rows,maps=[];
- for(let ty=0;ty<rows;ty++)for(let tx=0;tx<cols;tx++){
-  const hist=new Uint32Array(256);let count=0;
-  for(let y=Math.floor(ty*th);y<Math.floor((ty+1)*th);y++)for(let x=Math.floor(tx*tw);x<Math.floor((tx+1)*tw);x++){const p=y*w+x;if(mask[p]){hist[lum[p]]++;count++}}
-  const map=new Uint8Array(256);if(!count){for(let v=0;v<256;v++)map[v]=v;maps.push(map);continue}
-  const limit=Math.max(1,Math.floor(count*1.1/256));let excess=0;
-  for(let v=0;v<256;v++)if(hist[v]>limit){excess+=hist[v]-limit;hist[v]=limit}
-  const step=Math.floor(excess/256),rest=excess%256;let sum=0;
-  for(let v=0;v<256;v++){sum+=hist[v]+step+(Math.floor((v+1)*rest/256)>Math.floor(v*rest/256)?1:0);map[v]=Math.round(sum*255/count)}maps.push(map);
- }
- const out=new Uint8Array(lum.length);
- for(let y=0;y<h;y++)for(let x=0;x<w;x++){
-  const fx=Math.max(0,Math.min(cols-1,(x+.5)/tw-.5)),fy=Math.max(0,Math.min(rows-1,(y+.5)/th-.5)),a=Math.floor(fx),b=Math.floor(fy),c=Math.min(a+1,cols-1),d=Math.min(b+1,rows-1),dx=fx-a,dy=fy-b,p=y*w+x,v=lum[p];
-  const local=(maps[b*cols+a][v]*(1-dx)+maps[b*cols+c][v]*dx)*(1-dy)+(maps[d*cols+a][v]*(1-dx)+maps[d*cols+c][v]*dx)*dy;
-  out[p]=Math.round(v*.8+local*.2);
- }return out;
-}
-function portraitBackgroundMask(data,w,h,removeBackground){
- const count=w*h,background=new Uint8Array(count),mask=new Uint8Array(count);
- for(let p=0;p<count;p++)if(data[p*4+3]<128)background[p]=1;
- if(removeBackground){
-  const border=[];for(let x=0;x<w;x++){border.push(x,(h-1)*w+x)}for(let y=1;y<h-1;y++){border.push(y*w,y*w+w-1)}
-  const center=[0,1,2].map(c=>{const values=border.map(p=>data[p*4+c]).sort((a,b)=>a-b);return values[values.length>>1]});
-  const matches=p=>{const i=p*4;return data[i+3]>=128&&center.reduce((sum,c,k)=>sum+(c-data[i+k])**2,0)<=18*18*3};
-  if(border.filter(matches).length>=border.length*.6){
-   const queue=new Uint16Array(count);let head=0,tail=0;
-   const visit=p=>{if(!background[p]&&matches(p)){background[p]=1;queue[tail++]=p}};
-   border.forEach(visit);while(head<tail){const p=queue[head++],x=p%w;if(x)visit(p-1);if(x<w-1)visit(p+1);if(p>=w)visit(p-w);if(p<count-w)visit(p+w)}
-  }
- }
- for(let p=0;p<count;p++)if(!background[p])mask[p]=1;
- return mask;
-}
-function portraitPrepare(data,w,h,removeBackground){
- if(portraitPreparedCache?.data===data&&portraitPreparedCache.removeBackground===removeBackground&&portraitPreparedCache.w===w&&portraitPreparedCache.h===h)return portraitPreparedCache;
- const range=portraitPrepare._r||(portraitPrepare._r=Float32Array.from({length:256},(_,i)=>Math.exp(-i*i/(2*24*24))));
- let kDx=portraitPrepare._dx,kDy=portraitPrepare._dy,kSp=portraitPrepare._sp;
- if(!kDx){kDx=portraitPrepare._dx=new Int8Array(25);kDy=portraitPrepare._dy=new Int8Array(25);kSp=portraitPrepare._sp=new Float32Array(25);let n=0;for(let dy=-2;dy<=2;dy++)for(let dx=-2;dx<=2;dx++){kDx[n]=dx;kDy[n]=dy;kSp[n]=Math.exp(-(dx*dx+dy*dy)/(2*1.2*1.2));n++}}
- const count=w*h,mask=portraitBackgroundMask(data,w,h,removeBackground),lum=new Uint8Array(count),hist=new Uint32Array(256);
- for(let p=0;p<count;p++){const i=p*4;lum[p]=(data[i]*77+data[i+1]*151+data[i+2]*28)>>8}
- const smooth=new Uint8Array(count);let used=0;
- for(let y=0;y<h;y++)for(let x=0;x<w;x++){const p=y*w+x;if(!mask[p])continue;let total=0,weight=0;const lp=lum[p];
-  for(let k=0;k<25;k++){const xx=x+kDx[k],yy=y+kDy[k];if(xx<0||xx>=w||yy<0||yy>=h)continue;const q=yy*w+xx;if(!mask[q])continue;const wt=kSp[k]*range[Math.abs(lum[q]-lp)];total+=lum[q]*wt;weight+=wt}
-  smooth[p]=Math.round(total/weight);hist[smooth[p]]++;used++;
- }
- const percentile=part=>{let n=0;for(let v=0;v<256;v++){n+=hist[v];if(n>=Math.max(1,used*part))return v}return 255};
- let low=percentile(.02),high=percentile(.98);if(high-low<40){low=0;high=255}
- for(let p=0;p<count;p++)smooth[p]=Math.max(0,Math.min(255,Math.round((smooth[p]-low)*255/(high-low))));
- portraitPreparedCache={data,w,h,removeBackground,mask,gray:portraitLocalContrast(smooth,mask,w,h)};return portraitPreparedCache;
-}
-let portraitTexture=3;
-function portraitOriginalPixels(data,w,h,removeBackground,brightness,retention){
- const mask=portraitBackgroundMask(data,w,h,removeBackground),count=w*h,rgb565=new Uint16Array(count),keep=retention/100;
- for(let p=0;p<count;p++)if(mask[p]){
-  const i=p*4,r=data[i],g=data[i+1],b=data[i+2],y=(r*77+g*151+b*28)>>8,v=Math.max(0,Math.min(255,y+brightness));
-  const rr=Math.max(0,Math.min(255,Math.round(v+(r-y)*keep))),gg=Math.max(0,Math.min(255,Math.round(v+(g-y)*keep))),bb=Math.max(0,Math.min(255,Math.round(v+(b-y)*keep)));
-  rgb565[p]=((rr&0xf8)<<8)|((gg&0xfc)<<3)|(bb>>3);
- }
- return {rgb565,mask};
-}
-function portraitThemePixels(tone,mask,w,h,style,texture=portraitTexture){
- const entry=portraitStyles.find(s=>s.id===style),colors=entry?.palette?.length===4?entry.palette:portraitPalette,palette=new Uint32Array(16),indices=new Uint8Array(tone.length),bayer=[0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5];
- for(let i=0;i<4;i++)palette[i+1]=colors[i];
- for(let p=0;p<tone.length;p++)if(mask[p]){
-  const x=p%w,y=(p/w)|0,t=(bayer[(y%4)*4+x%4]+.5)/16;
-  if(texture===1){const edge=(x>0&&!mask[p-1])||(x<w-1&&!mask[p+1])||(y>0&&!mask[p-w])||(y<h-1&&!mask[p+w]);indices[p]=.13+.78*(tone[p]/255)**.95>t||(edge&&(x+y)%3===0)?4:0}
-  else{const v=tone[p]+(texture===3?(t-.5)*34:0);indices[p]=(v<57?0:v<124?1:v<190?2:3)+1}
- }
- return {indices,palette};
-}
-function portraitPixelsForDevice(data,w,h,removeBackground,brightness,retention,style,texture=portraitTexture){
- const {gray,mask}=portraitPrepare(data,w,h,removeBackground),tone=new Uint8Array(w*h);
- for(let p=0;p<tone.length;p++)if(mask[p])tone[p]=Math.max(0,Math.min(255,gray[p]+brightness));
- return portraitThemePixels(tone,mask,w,h,style,texture);
-}
-function portraitPacked(){
- const retention=Math.max(0,Math.min(100,Math.round(Number($('portraitColor').value)||0))),count=PORTRAIT.w*PORTRAIT.h,removeBackground=$('portraitBackground').checked,brightness=Number($('portraitBrightness').value)||0;
- if(portraitStyle===0){
-  const {rgb565,mask}=portraitOriginalPixels(portraitPixels(),PORTRAIT.w,PORTRAIT.h,removeBackground,brightness,retention),baseOff=8+count*2,packed=new Uint8Array(baseOff+(count>>3));
-  packed.set([80,84,51,55,0,retention,0,0]);
-  for(let p=0;p<count;p++){const v=rgb565[p];packed[8+p*2]=v&255;packed[9+p*2]=v>>8;if(mask[p])packed[baseOff+(p>>3)]|=128>>(p&7)}
-  return packed;
- }
- const {indices,palette}=portraitPixelsForDevice(portraitPixels(),PORTRAIT.w,PORTRAIT.h,removeBackground,brightness,retention,portraitStyle,portraitTexture),packed=new Uint8Array(40+count/2);
- packed.set([80,84,51,54,portraitStyle,retention,0,0]);
- for(let i=1;i<16;i++){const c=palette[i],v=((((c>>16)&0xf8)<<8)|(((c>>8)&0xfc)<<3)|((c&0xff)>>3));packed[8+(i-1)*2]=v&255;packed[9+(i-1)*2]=v>>8}
- for(let p=0;p<count;p++)packed[40+(p>>1)]|=indices[p]<<(p&1?0:4);
- return packed;
-}
-function portraitColor(packed,p){
- let o=0;
- if(packed[3]===55){
-  if(!(packed[8+PORTRAIT.w*PORTRAIT.h*2+(p>>3)]&(128>>(p&7))))return portraitPalette[0];
-  o=8+p*2;
- }else{
-  const index=(packed[40+(p>>1)]>>(p&1?0:4))&15;
-  if(!index)return portraitPalette[0];
-  o=8+(index-1)*2;
- }
- const c=packed[o]|(packed[o+1]<<8),r=(c>>11)&31,g=(c>>5)&63,b=c&31;
- return (Math.round(r*255/31)<<16)|(Math.round(g*255/63)<<8)|Math.round(b*255/31);
-}
-function previewPortrait(){if(typeof clearPreviewTimer==='function')clearPreviewTimer();$('binc')?.classList?.toggle('is-pending',false);if(!portrait)return;const packed=portraitPacked(),g=$('binc').getContext('2d'),o=g.createImageData(PORTRAIT.w,PORTRAIT.h);for(let p=0;p<PORTRAIT.w*PORTRAIT.h;p++){const color=portraitColor(packed,p),i=p*4;o.data[i]=color>>16;o.data[i+1]=(color>>8)&255;o.data[i+2]=color&255;o.data[i+3]=255}g.putImageData(o,0,0)}
-function renderPortraitStyles(){
- const box=$('portraitStyles');if(!box)return;
- const hex=v=>'#'+v.toString(16).padStart(6,'0');
- box.replaceChildren();portraitStyleInputs=[];
- for(const style of portraitStyles){
-  const label=document.createElement('label'),input=document.createElement('input'),text=document.createElement('span'),dot=document.createElement('i'),name=document.createElement('b');
-  input.type='radio';input.name='portraitStyle';input.value=String(style.id);input.id='portraitStyle'+style.id;
-  input.checked=style.id===portraitStyle;
-  input.onchange=()=>{if(input.checked)setPortraitStyle(style.id)};
-  dot.style.background=style.id===0?'conic-gradient(#ff6b35,#fbbf24,#34d399,#38bdf8,#c084fc,#ff6b35)':`linear-gradient(135deg,${hex(style.palette[1])},${hex(style.palette[3])})`;
-  name.textContent=style.label;name.style.fontWeight='inherit';
-  text.appendChild(dot);text.appendChild(name);
-  label.appendChild(input);label.appendChild(text);box.appendChild(label);portraitStyleInputs.push(input);
- }
-}
-function setPortraitStyle(value){
- const id=Number(value),match=portraitStyles.find(style=>style.id===id);
- portraitStyle=match?match.id:0;
- for(const input of portraitStyleInputs)input.checked=Number(input.value)===portraitStyle;
- const texRow=$('portraitTextureRow');if(texRow)texRow.hidden=portraitStyle===0;
- const colorRow=$('portraitColorRow');if(colorRow)colorRow.hidden=portraitStyle>0;
- previewPortrait();
-}
-function setPortraitTexture(value){
- const id=Number(value);
- portraitTexture=[1,2,3].includes(id)?id:3;
- for(const [i,elId] of ['portraitTextureDot','portraitTextureFlat','portraitTextureHybrid'].entries()){const el=$(elId);if(el)el.checked=portraitTexture===i+1}
- previewPortrait();
-}
-$('portraitBrightness').oninput=()=>schedulePreview(80);$('portraitBrightness').onchange=previewPortrait;
-$('portraitColor').oninput=()=>schedulePreview(80);$('portraitColor').onchange=previewPortrait;
-$('portraitBackground').onchange=previewPortrait;
+let shareImg=null,imageLoading=0;  // 名片预览图与图片读取计数(人像裁剪已移除,这两个由名片流程继续使用)
 async function imageFile(input){const file=input.files[0];if(!file)return null;if(!file.size)throw new Error('图片文件为空，请重新选择。');if(file.size>20*1024*1024)throw new Error('图片超过 20 MB，请选择较小的图片。');const url=URL.createObjectURL(file);let timer;imageLoading++;try{const img=new Image();await new Promise((resolve,reject)=>{timer=setTimeout(()=>reject(new Error('读取图片超时，请将图片保存到手机本地后重试。')),15000);img.onload=resolve;img.onerror=()=>reject(new Error('无法读取图片，请换一张 JPEG 或 PNG 图片。'));img.src=url});if(!img.naturalWidth||!img.naturalHeight)throw new Error('图片尺寸无效，请重新选择。');return img}catch(e){URL.revokeObjectURL(url);throw e}finally{clearTimeout(timer);imageLoading--}}
-for(const [i,elId] of ['portraitTextureDot','portraitTextureFlat','portraitTextureHybrid'].entries()){const el=$(elId);if(el)el.onchange=()=>{if(el.checked)setPortraitTexture(i+1)}}
-function clearPreviewTimer(){if(previewTimer){clearTimeout(previewTimer);previewTimer=null}}
-function schedulePreview(delay){if(!portrait)return;clearPreviewTimer();$('binc')?.classList?.toggle('is-pending',true);previewTimer=setTimeout(()=>{previewTimer=null;previewPortrait()},delay)}
-function preparePortraitSource(img){
- const maxDim=Math.max(img.naturalWidth,img.naturalHeight);
- if(maxDim<=960){portraitSource=img;portraitSourceScale=1;return}
- const scale=960/maxDim,w=Math.max(1,Math.round(img.naturalWidth*scale)),h=Math.max(1,Math.round(img.naturalHeight*scale));
- const c=document.createElement('canvas');c.width=w;c.height=h;const g=c.getContext('2d');
- g.imageSmoothingEnabled=true;g.imageSmoothingQuality='high';g.drawImage(img,0,0,w,h);
- portraitSource=c;portraitSourceScale=w/img.naturalWidth;
-}
-async function selectPortrait(input){say('avatarStatus','正在读取图片…');try{const img=await imageFile(input);if(!img){say('avatarStatus',portrait?'已保留之前选择的人像。':'未选择图片。');return}if(portrait)URL.revokeObjectURL(portrait.src);portrait=img;preparePortraitSource(img);$('pv')._b=0;$('pv').src=img.src;base=Math.max(VP.w/img.naturalWidth,VP.h/img.naturalHeight);zoom=1;$('zm').value=100;syncStepSliders();ox=(VP.w-img.naturalWidth*base)/2;oy=(VP.h-img.naturalHeight*base)/2;clamp();previewPortrait();$('photoTools').hidden=false;say('avatarStatus','已选择，将在完成设置时保存。')}catch(e){input.value='';say('avatarStatus',e.message,true)}}
-function applyZoom(nextZoom,fx=VP.w/2,fy=VP.h/2){if(!portrait)return;const z=Math.max(1,Math.min(4,nextZoom));ox=fx-(fx-ox)*z/zoom;oy=fy-(fy-oy)*z/zoom;zoom=z;clamp()}
-$('zm').oninput=()=>{if(!portrait)return;applyZoom(Number($('zm').value)/100);schedulePreview(130)};
-$('zm').onchange=()=>{if(portrait)previewPortrait()};
-const vpPointers=new Map();let drag=null,pinch=null;
-function startPan(){if(vpPointers.size!==1){drag=null;return}const p=vpPointers.values().next().value;drag={x:p.x,y:p.y,ox,oy};pinch=null}
-function startPinch(){if(vpPointers.size<2){pinch=null;return}const [a,b]=[...vpPointers.values()],rect=$('vp').getBoundingClientRect?.()||{left:0,top:0};pinch={dist:Math.hypot(b.x-a.x,b.y-a.y)||1,zoom,ox,oy,mx:(a.x+b.x)/2-rect.left,my:(a.y+b.y)/2-rect.top};drag=null}
-$('vp').onpointerdown=e=>{if(!portrait)return;$('vp').setPointerCapture?.(e.pointerId);vpPointers.set(e.pointerId,{x:e.clientX,y:e.clientY});if(vpPointers.size===1)startPan();else if(vpPointers.size===2)startPinch()};
-$('vp').onpointermove=e=>{if(!portrait||!vpPointers.has(e.pointerId))return;vpPointers.set(e.pointerId,{x:e.clientX,y:e.clientY});if(vpPointers.size>=2&&pinch){const [a,b]=[...vpPointers.values()],rect=$('vp').getBoundingClientRect?.()||{left:0,top:0},mx=(a.x+b.x)/2-rect.left,my=(a.y+b.y)/2-rect.top,d=Math.hypot(b.x-a.x,b.y-a.y)||1,z=Math.max(1,Math.min(4,pinch.zoom*d/pinch.dist));ox=mx-(pinch.mx-pinch.ox)*z/pinch.zoom;oy=my-(pinch.my-pinch.oy)*z/pinch.zoom;zoom=z;clamp();$('zm').value=String(Math.round(zoom*10)*10);syncStepSliders();schedulePreview(130)}else if(drag){ox=drag.ox+e.clientX-drag.x;oy=drag.oy+e.clientY-drag.y;clamp()}};
-const vpEnd=e=>{if(!vpPointers.has(e.pointerId))return;vpPointers.delete(e.pointerId);if(vpPointers.size>=2)startPinch();else if(vpPointers.size===1){startPan();previewPortrait()}else if(drag||pinch){drag=null;pinch=null;previewPortrait()}};
-$('vp').onpointerup=vpEnd;$('vp').onpointercancel=vpEnd;
-function bindStepSlider(id){
- const range=$(id),num=$(id+'Value'),ticks=$(id+'Ticks'),min=Number(range.min),max=Number(range.max),step=Number(range.step)||1,segments=(max-min)/step;
- if(ticks&&ticks.replaceChildren&&segments>0){ticks.replaceChildren();for(let i=0;i<=segments;i++){const mark=document.createElement('i');mark.style.left=(i*100/segments)+'%';ticks.appendChild(mark)}}
- const paint=()=>{num.value=range.value};
- const apply=()=>{const raw=String(num.value).trim();if(!raw)return paint();let v=Number(raw);if(!Number.isFinite(v))return paint();const min=Number(range.min),max=Number(range.max),step=Number(range.step)||1;v=min+Math.round((v-min)/step)*step;v=Math.max(min,Math.min(max,v));if(String(v)!==range.value){range.value=String(v);range.oninput?.();range.onchange?.()}paint()};
- num.onchange=apply;num.onblur=apply;
- const base=range.oninput;range.oninput=e=>{base?.call(range,e);paint()};
- paint();
-}
-for(const id of ['zm','portraitBrightness','portraitColor'])bindStepSlider(id);
-function syncStepSliders(){for(const id of ['zm','portraitBrightness','portraitColor']){const num=$(id+'Value');if(num)num.value=$(id).value}}
 function drawShare(){const c=$('sharec'),g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,240,320);const scale=Math.min(240/shareImg.naturalWidth,320/shareImg.naturalHeight),w=Math.round(shareImg.naturalWidth*scale),h=Math.round(shareImg.naturalHeight*scale);g.imageSmoothingEnabled=true;g.imageSmoothingQuality='high';g.drawImage(shareImg,Math.floor((240-w)/2),Math.floor((320-h)/2),w,h)}
 function cardUrl(slot){return '/api/share?slot='+slot+'&t='+encodeURIComponent(window.__T||'')}
 function galleryUsage(){const total=cards.reduce((n,c)=>n+c.bytes,0);$('shareState').textContent=cards.length+' / '+CARD_MAX+' 张';$('cardUsage').textContent='已选 '+cards.length+' / '+CARD_MAX+' 张 · '+(total/1024).toFixed(1)+' / 144 KB'+(cardStorage?' · 设备剩余约 '+Math.floor(cardStorage.storage_free/1024)+' KB':'');}
@@ -595,7 +396,7 @@ async function saveCards(){if(!cardsDirty)return;if(!cardsReady)throw new Error(
 // showPicker() is not available in every browser used on the device's HTTP AP.
 // No accept filter on the fallback lets phones use their document provider
 // when the image/gallery provider cannot open. Both paths decode an image.
-for(const [id,status,select,selected] of [['file','avatarStatus',selectPortrait,()=>portrait],['fileFallback','avatarStatus',selectPortrait,()=>portrait],['shareFile','shareStatus',selectShare,()=>cards.length],['shareFileFallback','shareStatus',selectShare,()=>cards.length],['shareReplace','shareStatus',selectShare,()=>cards.length]]){const input=$(id);input.onclick=()=>{if(id.startsWith('share')){if(cardBusy||$('save').disabled)return;input.value=''}if(id==='shareFile'||id==='shareFileFallback'){replaceSlot=null;say(status,'正在打开多选入口，可长按图片后勾选多张。若相册只能单选，请改用文件多选。')}else say(status,id==='shareReplace'?'正在选择替换图片（单张）。':'正在打开选择器。若没有弹出，请展开“从文件选择”使用备用入口。')};input.onchange=()=>select(input);input.oncancel=()=>{if(id.startsWith('share'))replaceSlot=null;say(status,selected()?'已保留之前选择的图片。':'未选择图片，可重试或使用备用入口。')}}
+for(const [id,status,select,selected] of [['shareFile','shareStatus',selectShare,()=>cards.length],['shareFileFallback','shareStatus',selectShare,()=>cards.length],['shareReplace','shareStatus',selectShare,()=>cards.length]]){const input=$(id);input.onclick=()=>{if(id.startsWith('share')){if(cardBusy||$('save').disabled)return;input.value=''}if(id==='shareFile'||id==='shareFileFallback'){replaceSlot=null;say(status,'正在打开多选入口，可长按图片后勾选多张。若相册只能单选，请改用文件多选。')}else say(status,id==='shareReplace'?'正在选择替换图片（单张）。':'正在打开选择器。若没有弹出，请展开“从文件选择”使用备用入口。')};input.onchange=()=>select(input);input.oncancel=()=>{if(id.startsWith('share'))replaceSlot=null;say(status,selected()?'已保留之前选择的图片。':'未选择图片，可重试或使用备用入口。')}}
 async function shareBlob(){
  for(const quality of [.86,.78,.68,.58,.48,.38,.28]){
   const blob=await new Promise((resolve,reject)=>{
@@ -608,7 +409,7 @@ async function shareBlob(){
  }
  throw new Error('名片图片过于复杂，压缩后仍较大，请换一张图片。');
 }
-async function save(){if(imageLoading||cardBusy){say('saveStatus','图片还在读取，请稍等。',true);return}if(!verified&&!hasSaved){step(1);say('networkStatus','请先连接 Wi-Fi。',true);return}let selected;try{selected=selectedCityProfile()}catch(e){say('saveStatus',e.message,true);return}const profile={name:$('name').value,signature:$('sig').value,address:loadedProfile.address||'',...selected};for(const [key,max] of [['name',31],['signature',95],['address',127],['city',47],['region',31],['radio_city',47],['lat',15],['lon',15]])if(bytes(profile[key])>max){say('saveStatus','有一项内容过长，请缩短后再保存。',true);return}$('save').disabled=true;$('back').disabled=true;try{renderCards();if(pendingMuseConfig()){say('saveStatus','正在保存 Muse 配置…');await saveMuseConfig(true)}say('saveStatus','正在保存个人资料…');await api('/api/profile',profile);if(portrait){say('saveStatus','正在保存人像…');await api('/api/avatar',portraitPacked())}await saveCards();say('saveStatus','正在完成设置…');await api('/api/finish',{});$('doneName').textContent=profile.name||'AI 护照';$('doneSummary').textContent='个人资料'+(portrait?'、人像':'')+(cards.length?'、'+cards.length+' 张彩色名片':'')+'已保存';step(3)}catch(e){
+async function save(){if(imageLoading||cardBusy){say('saveStatus','图片还在读取，请稍等。',true);return}if(!verified&&!hasSaved){step(1);say('networkStatus','请先连接 Wi-Fi。',true);return}let selected;try{selected=selectedCityProfile()}catch(e){say('saveStatus',e.message,true);return}const profile={name:$('name').value,signature:$('sig').value,address:loadedProfile.address||'',...selected,glucose_url:$('glucoseUrl').value.trim(),glucose_token:$('glucoseToken').value.trim(),glucose_unit:Number($('glucoseUnit').value)};for(const [key,max] of [['name',31],['signature',95],['address',127],['city',47],['region',31],['radio_city',47],['lat',15],['lon',15]])if(bytes(profile[key])>max){say('saveStatus','有一项内容过长，请缩短后再保存。',true);return}$('save').disabled=true;$('back').disabled=true;try{renderCards();if(pendingMuseConfig()){say('saveStatus','正在保存 Muse 配置…');await saveMuseConfig(true)}say('saveStatus','正在保存个人资料…');await api('/api/profile',profile);await saveCards();say('saveStatus','正在完成设置…');await api('/api/finish',{});$('doneName').textContent=profile.name||'AI 护照';$('doneSummary').textContent='个人资料'+($('glucoseUrl').value.trim()?'、血糖面板':'')+(cards.length?'、'+cards.length+' 张彩色名片':'')+'已保存';step(3)}catch(e){
  const message=e.path==='/api/finish'&&!e.code
   ? '未收到完成确认。如果设备已回到首页，请查看资料。如果仍在手机设置页，请重连设备热点后再保存。'
   : e.message+' 尚未完成的内容可再次保存。';
@@ -622,12 +423,7 @@ async function load(){
   if(state.finishing){step(3);return}
   await loadCities();
   for(const [id,key] of [['name','name'],['sig','signature']])$(id).value=profile[key]||'';
-  if(Array.isArray(profile.portrait_palette)&&profile.portrait_palette.length===4)portraitPalette=profile.portrait_palette;
-  if(Array.isArray(profile.portrait_styles)){
-   portraitStyles=profile.portrait_styles.filter(style=>style&&Number.isInteger(style.id)&&style.id>=0&&style.id<16&&typeof style.label==='string'&&style.label&&Array.isArray(style.palette)&&style.palette.length===4&&style.palette.every(Number.isInteger));
-  }
-  renderPortraitStyles();setPortraitStyle(portraitStyle);restoreCity(profile);
-  $('avatarState').textContent=profile.avatar?'已有，可替换':'可稍后上传';await loadCards();
+    $('glucoseUrl').value=profile.glucose_url||'';$('glucoseToken').value=profile.glucose_token||'';$('glucoseUnit').value=String(profile.glucose_unit===1?1:0);restoreCity(profile);await loadCards();
   verified=false;hasSaved=state.saved_network;
   $('reuse').hidden=!hasSaved;$('keepSaved').hidden=!hasSaved;$('savedField').hidden=!hasSaved;
   const selected=$('savedNetwork').value;

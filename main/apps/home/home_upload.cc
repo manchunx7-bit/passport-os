@@ -1,4 +1,5 @@
 #include "apps/home/home_upload.h"
+#include "apps/home/home_glucose.h"
 
 #include "apps/home/home_profile.h"
 #include "esp_http_server.h"
@@ -143,6 +144,11 @@ static esp_err_t handler_profile_get(httpd_req_t *req) {
         cJSON_AddItemToArray(styles, entry);
     }
     cJSON_AddBoolToObject(root, "share_image", home_profile_has_share_image());
+    home_glucose_config_t glucose;
+    home_glucose_get_config(&glucose);
+    cJSON_AddStringToObject(root, "glucose_url", glucose.url);
+    cJSON_AddStringToObject(root, "glucose_token", glucose.token);
+    cJSON_AddNumberToObject(root, "glucose_unit", glucose.unit);
     char *json = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
     if (!json) return send_json(req, 400, "{\"error\":\"oom\"}");
@@ -191,8 +197,39 @@ static esp_err_t handler_profile_post(httpd_req_t *req) {
     if (!valid) return send_json(req, 400, "{\"error\":\"text too long\"}");
 
     esp_err_t err = home_profile_set_text(&in);
-    return send_json(req, err == ESP_OK ? 200 : 400,
-                     err == ESP_OK ? "{\"ok\":true}" : "{\"error\":\"invalid\"}");
+    if (err != ESP_OK) return send_json(req, 400, "{\"error\":\"invalid\"}");
+
+    /* 血糖配置是可选字段:请求里带了 glucose_* 就一并保存,没带则不动。 */
+    root = cJSON_Parse(body);
+    if (root && cJSON_HasObjectItem(root, "glucose_url")) {
+        home_glucose_config_t glucose;
+        home_glucose_get_config(&glucose);
+        const auto grab_glucose = [&](const char *key, char *dst, size_t cap) {
+            const cJSON *item = cJSON_GetObjectItemCaseSensitive(root, key);
+            const char *value = cJSON_IsString(item) ? item->valuestring : "";
+            if (std::strlen(value) >= cap) return false;
+            std::memcpy(dst, value, std::strlen(value) + 1);
+            return true;
+        };
+        const cJSON *unit_item = cJSON_GetObjectItemCaseSensitive(root, "glucose_unit");
+        glucose.unit = cJSON_IsNumber(unit_item) ? (uint8_t)unit_item->valueint : glucose.unit;
+        if (!grab_glucose("glucose_url", glucose.url, sizeof(glucose.url)) ||
+            !grab_glucose("glucose_token", glucose.token, sizeof(glucose.token))) {
+            cJSON_Delete(root);
+            return send_json(req, 400, "{\"error\":\"text too long\"}");
+        }
+        cJSON_Delete(root);
+        err = home_glucose_set_config(&glucose);
+        if (err != ESP_OK) {
+            char reply[96];
+            std::snprintf(reply, sizeof(reply), "{\"error\":\"glucose %s\"}", esp_err_to_name(err));
+            return send_json(req, 400, reply);
+        }
+        /* 保存成功后首页下一次轮询会立即拉取 */
+    } else if (root) {
+        cJSON_Delete(root);
+    }
+    return send_json(req, 200, "{\"ok\":true}");
 }
 
 static esp_err_t send_muse_config(httpd_req_t *req) {

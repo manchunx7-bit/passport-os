@@ -44,13 +44,9 @@ const context=vm.createContext({document:{getElementById:get,createElement:()=>n
  return {ok,json:async()=>result};
 }});
 vm.runInContext(script,context);
-for(const id of ['zm','portraitBrightness','portraitColor']){
- assert.match(html,new RegExp(`id="${id}"[^>]*step=`),id+' slider must snap to steps');
- assert.match(html,new RegExp(`id="${id}Value"`),id+' slider needs a numeric field');
-}
-get('zm').value='130';get('zm').oninput();assert.equal(get('zmValue').value,'130','slider echoes its value into the number field');
-get('zm').min='100';get('zm').max='400';get('zm').step='10';get('zmValue').value='137';get('zmValue').onchange();
-assert.equal(get('zm').value,'140','typed value snaps to the nearest step');assert.equal(get('zmValue').value,'140');
+// Nightscout glucose panel replaces the portrait section: three plain fields, no canvas work.
+for(const id of ['glucoseUrl','glucoseToken','glucoseUnit'])assert.match(html,new RegExp(`id="${id}"`),id+' field is present');
+assert.ok(!html.includes('id="file"')&&!html.includes('id="vp"'),'portrait picker and crop viewport are gone');
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 const posts=()=>requests.filter(r=>r.options.method==='POST');
 (async()=>{
@@ -77,37 +73,17 @@ const posts=()=>requests.filter(r=>r.options.method==='POST');
  let req=posts().at(-1);assert.equal(req.url,'/api/connect?t=314159');assert.equal(JSON.parse(req.options.body).password,'  secret with spaces  ');
  state='failed';await context.poll();assert.equal(get('connect').disabled,false);assert.match(get('networkStatus').textContent,/检查密码/);
  await get('connect').onclick();state='connected';await context.poll();assert.equal(get('step2').hidden,false);assert.equal(get('password').value,'');
- get('name').value='新名字';
+ get('name').value='新名字';get('glucoseUrl').value='https://nightscout.example.com';get('glucoseToken').value='tok_1';get('glucoseUnit').value='1';
  const beforeBack=posts().length;
  await get('back').onclick();assert.equal(get('step1').hidden,false);
  assert.match(get('networkStatus').textContent,/已连接 Test Wi-Fi/);assert.equal(get('keepSaved').hidden,false);
  get('keepSaved').onclick();assert.equal(get('step2').hidden,false);assert.equal(get('name').value,'新名字');
  assert.equal(posts().length,beforeBack,'reviewing a verified network must not send credentials or submit the draft');
- get('file').files=[{size:1000}];await get('file').onchange();
  get('shareFile').files=[{size:1000}];await get('shareFile').onchange();
  failShare=true;await get('save').onclick();assert.equal(posts().filter(r=>r.url.startsWith('/api/finish')).length,0,'failed image must not close hotspot');assert.equal(get('save').disabled,false);
  req=posts().find(r=>r.url.startsWith('/api/profile'));let profile=JSON.parse(req.options.body);assert.equal(profile.name,'新名字');assert.equal(profile.address,'原地址','address field removed; saved value is preserved');assert.equal(profile.city,'自定义城市');assert.equal(profile.lat,'22.3','preserve custom weather coordinates');
- req=posts().find(r=>r.url.startsWith('/api/avatar'));assert.equal(req.options.body.byteLength,28160);assert.equal(req.options.body[4],0);assert.equal(req.options.body[3],55);
- // Failed avatar uploads retain the page and pending image for a later retry.
- for(const [code,message] of [['avatar_size',/长度不匹配/],['avatar_recv',/传输中断/],['avatar_store',/原头像已保留/]]){
-  avatarError=code;const finishesBefore=posts().filter(r=>r.url.startsWith('/api/finish')).length;
-  await get('save').onclick();assert.match(get('saveStatus').textContent,message);
-  assert.equal(posts().filter(r=>r.url.startsWith('/api/finish')).length,finishesBefore);
-  assert.equal(get('save').disabled,false);assert.equal(get('back').disabled,false);
- }
- avatarDeviceCode='ESP_ERR_NO_MEM';await get('save').onclick();assert.match(get('saveStatus').textContent,/设备内存不足/);
- await assert.rejects(context.api('/api/avatar',new Uint8Array(6664)),error=>error.path==='/api/avatar'&&error.code==='avatar_store'&&error.deviceCode==='ESP_ERR_NO_MEM');
- avatarError='';avatarDeviceCode='ESP_FAIL';
- const writesBeforePreset=posts().length;
- assert.ok(!html.includes('portraitStyleClassic'),'style options come from the device enum, not page markup');
- assert.ok(!html.includes('id="portraitStyleDefault"'),'style options come from the device enum, not page markup');
- const renderedStyles=vm.runInContext('portraitStyles',context);
- assert.deepEqual(renderedStyles.map(style=>style.id),[0,1,2,3,4,5]);
- assert.deepEqual(renderedStyles.map(style=>style.label),['原图','经典绿','旅行仪器','像素白','霓虹黑','曜石工坊']);
- const styleRadios=get('portraitStyles').options.map(label=>label.options[0]);
- assert.equal(styleRadios.length,6,'one radio per style returned by the device');
- for(const radio of styleRadios){radio.checked=true;radio.onchange();assert.equal(context.portraitPacked()[4],Number(radio.value));assert.equal(get('portraitTextureRow').hidden,Number(radio.value)===0);assert.equal(get('portraitColorRow').hidden,Number(radio.value)>0);}
- assert.equal(posts().length,writesBeforePreset,'changing presets only updates preview');
+assert.equal(posts().filter(r=>r.url.startsWith('/api/avatar')).length,0,'no portrait upload without a portrait section');
+assert.equal(profile.glucose_url,'https://nightscout.example.com');assert.equal(profile.glucose_token,'tok_1');assert.equal(profile.glucose_unit,1);
  failShare=false;denyFinish=true;await get('save').onclick();assert.match(get('saveStatus').textContent,/连接 Wi-Fi/);
  denyFinish=false;await get('save').onclick();assert.equal(get('step3').hidden,false);assert.equal(get('doneName').textContent,'新名字');
  // Editing an existing device does not need a network scan or any write.
@@ -204,30 +180,15 @@ const posts=()=>requests.filter(r=>r.options.method==='POST');
  proxyPosts=posts().filter(r=>r.url.startsWith('/api/muse')).length;
  await get('save').onclick();
  assert.equal(posts().filter(r=>r.url.startsWith('/api/muse')).length,proxyPosts,'unchanged optional Muse configuration is not rewritten');
- // Both document-picker fallbacks use the same preview and binary save paths.
- get('fileFallback').files=[{size:1000}];await get('fileFallback').onchange();
- assert.equal(get('photoTools').hidden,false);assert.match(get('avatarStatus').textContent,/已选择/);
- get('shareFileFallback').files=[{size:1000}];await get('shareFileFallback').onchange();
- assert.equal(get('sharec').hidden,false);assert.match(get('shareStatus').textContent,/已选择/);
- const beforePickerPosts=posts().length;
- get('file').onclick();assert.match(get('avatarStatus').textContent,/正在打开选择器/);
- get('file').oncancel();assert.match(get('avatarStatus').textContent,/保留之前/);
- get('shareFileFallback').oncancel();assert.match(get('shareStatus').textContent,/保留之前/);
- get('fileFallback').files=[{size:0}];await get('fileFallback').onchange();assert.match(get('avatarStatus').textContent,/文件为空/);
- get('fileFallback').files=[{size:21*1024*1024}];await get('fileFallback').onchange();assert.match(get('avatarStatus').textContent,/超过 20 MB/);
- get('shareFileFallback').files=[{size:1000}];imageMode='error';await get('shareFileFallback').onchange();
- assert.match(get('shareStatus').textContent,/无法读取图片/);assert.equal(get('shareStatus').dataset.error,'true');
- imageMode='stall';get('fileFallback').files=[{size:1000}];
- const pendingImage=get('fileFallback').onchange();await get('save').onclick();
- assert.equal(posts().length,beforePickerPosts,'unreadable/loading images must not send settings or finish');
- assert.match(get('saveStatus').textContent,/图片还在读取/);
- const imageTimeout=[...timers.values()].find(t=>t.ms===15000);assert.ok(imageTimeout);imageTimeout.fn();await pendingImage;
- assert.match(get('avatarStatus').textContent,/读取图片超时/);
- imageMode='ok';await get('fileFallback').onchange();
- assert.match(get('avatarStatus').textContent,/已选择/,'retry recovers after decode timeout');
- await get('save').onclick();assert.equal(get('step3').hidden,false);
- assert.equal(posts().filter(r=>r.url.startsWith('/api/avatar')).at(-1).options.body.byteLength,6664);
- assert.equal(posts().filter(r=>r.url.startsWith('/api/share')).at(-1).options.body.type,'image/jpeg');
+// The card document-picker fallbacks still share the preview and binary save paths.
+get('shareFileFallback').files=[{size:1000}];await get('shareFileFallback').onchange();
+assert.equal(get('sharec').hidden,false);assert.match(get('shareStatus').textContent,/已选择/);
+get('shareFileFallback').oncancel();assert.match(get('shareStatus').textContent,/保留之前/);
+get('shareFileFallback').files=[{size:1000}];imageMode='error';await get('shareFileFallback').onchange();
+assert.match(get('shareStatus').textContent,/无法读取图片/);assert.equal(get('shareStatus').dataset.error,'true');
+imageMode='ok';await get('shareFileFallback').onchange();
+await get('save').onclick();assert.equal(get('step3').hidden,false);
+assert.equal(posts().filter(r=>r.url.startsWith('/api/share')).at(-1).options.body.type,'image/jpeg');
  // Nationwide search and stable ids distinguish repeated county names.
  assert.ok(cityCatalog.length>=3000);assert.equal(new Set(cityCatalog.map(c=>c[4])).size,34);
  get('province').value='广东';get('province').onchange();
