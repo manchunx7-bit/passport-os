@@ -160,13 +160,12 @@ uint8_t s_detail_mode = 0;
 lv_obj_t *s_screen = nullptr;
 lv_obj_t *s_glu_value = nullptr;       // 血糖数值(ui_digits_32 标签,如 "5.6" / "12.3")
 lv_obj_t *s_glu_unit = nullptr;        // 单位 mmol/L 或 mg/dL 小字
-lv_obj_t *s_glu_trend = nullptr;       // 趋势箭头点阵区
+lv_obj_t *s_glu_title = nullptr;       // 左上角 "实时血糖"
+lv_obj_t *s_glu_trend = nullptr;       // 趋势中文(平稳 / 上升 / 快速下降 ...)
 lv_obj_t *s_glu_time = nullptr;        // 更新时间 文本
 lv_obj_t *s_glu_hint = nullptr;        // 未配置 / 等待数据 提示
-lv_obj_t *s_glu_strike = nullptr;      // 过期删除线
 uint32_t s_glu_version_seen = 0;
-uint8_t s_glu_trend_glyph = 0;
-uint32_t s_glu_color = 0;               // 数值/箭头当前颜色(按 mmol/L 阈值)
+uint32_t s_glu_color = 0;               // 数值当前颜色(按 mmol/L 阈值)
 lv_obj_t *s_lbl_date = nullptr;
 lv_obj_t *s_wifi_bars[3] = {nullptr, nullptr, nullptr};
 ui_pixel_battery_t s_batt = {nullptr, nullptr};
@@ -397,42 +396,17 @@ void draw_digit_event(lv_event_t *event) {
 }
 
 // ---- 血糖面板 ----
-// 数值复用时钟的 5×7 点阵字模(每格 4×4 光点,格距 5),小数点占一个 4×4 槽。
-// 趋势箭头 7 种用 7×7 位图手绘,与 Nightscout direction 一一对应。
-// 色彩按 mmol/L 判定:4.0–9.9 绿,<4.0 红,≥10 黄;与当前单位无关。
-constexpr uint8_t kTrendGlyphs[8][7] = {
-    {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},  // 无
-    {0x11, 0x1B, 0x1F, 0x1B, 0x11, 0x00, 0x11},  // ↑↑
-    {0x00, 0x04, 0x0E, 0x1F, 0x0E, 0x04, 0x00},  // ↑
-    {0x00, 0x01, 0x03, 0x06, 0x0C, 0x18, 0x10},  // ↗
-    {0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00},  // →
-    {0x00, 0x10, 0x18, 0x0C, 0x06, 0x03, 0x01},  // ↘
-    {0x00, 0x04, 0x0E, 0x1F, 0x0E, 0x04, 0x00},  // ↓(绘制时上下翻转)
-    {0x11, 0x00, 0x11, 0x1B, 0x1F, 0x1B, 0x11},  // ↓↓
-};
-
-void draw_trend_event(lv_event_t *event) {
-    auto *slot = static_cast<lv_obj_t *>(lv_event_get_target(event));
-    const uint8_t glyph = s_glu_trend_glyph;
-    if (!glyph) return;
-    lv_area_t origin;
-    lv_obj_get_coords(slot, &origin);
-    lv_draw_rect_dsc_t ink;
-    lv_draw_rect_dsc_init(&ink);
-    ink.bg_color = lv_color_hex(s_glu_color ? s_glu_color : kPhos);
-    ink.bg_opa = LV_OPA_COVER;
-    lv_layer_t *layer = lv_event_get_layer(event);
-    const int cell = 2, dot = 2;  // 7×7 格 → 14×14,留缝出点阵感
-    for (int r = 0; r < 7; ++r) {
-        const int y = origin.y1 + r * cell;
-        uint8_t bits = kTrendGlyphs[glyph][r];
-        if (glyph == HOME_GLUCOSE_TREND_SINGLE_DOWN) bits = kTrendGlyphs[HOME_GLUCOSE_TREND_SINGLE_UP][6 - r];
-        for (int col = 0; col < 7; ++col) {
-            if (bits & (0x40 >> col)) {
-                const lv_area_t d = {origin.x1 + col * cell, y, origin.x1 + col * cell + dot - 1, y + dot - 1};
-                lv_draw_rect(layer, &ink, &d);
-            }
-        }
+// 趋势用中文文字表达,与 Nightscout direction 一一对应。
+static const char *glucose_trend_text(uint8_t trend) {
+    switch (trend) {
+        case HOME_GLUCOSE_TREND_DOUBLE_UP: return "快速上升";
+        case HOME_GLUCOSE_TREND_SINGLE_UP: return "上升";
+        case HOME_GLUCOSE_TREND_FORTY_FIVE_UP: return "缓慢上升";
+        case HOME_GLUCOSE_TREND_FLAT: return "平稳";
+        case HOME_GLUCOSE_TREND_FORTY_FIVE_DOWN: return "缓慢下降";
+        case HOME_GLUCOSE_TREND_SINGLE_DOWN: return "下降";
+        case HOME_GLUCOSE_TREND_DOUBLE_DOWN: return "快速下降";
+        default: return "";
     }
 }
 
@@ -453,10 +427,6 @@ void glucose_panel_refresh() {
     if (!s_glu_value) return;
     home_glucose_t g;
     home_glucose_get(&g);
-    // 过期判定用 "上次成功拉取时刻 - 采样时刻":两者都来自设备可信时钟(未校时时 fetched_epoch
-    // 为 0,永不误判过期)。校时后若超过 15 分钟无新数据即加删除线。
-    const bool stale = g.valid && g.sample_epoch && g.fetched_epoch > g.sample_epoch &&
-                       g.fetched_epoch - g.sample_epoch >= HOME_GLUCOSE_STALE_SECONDS;
     const uint32_t color = g.valid ? glucose_color(g.mmol_x10) : kPhos;
     s_glu_color = color;
     if (g.valid) {
@@ -464,21 +434,16 @@ void glucose_panel_refresh() {
         glucose_format(g.mmol_x10, g.unit_mgdl, buf, sizeof(buf));
         lv_label_set_text(s_glu_value, buf);
         lv_label_set_text(s_glu_unit, g.unit_mgdl ? "mg/dL" : "mmol/L");
-        s_glu_trend_glyph = (uint8_t)g.trend;
+        lv_label_set_text(s_glu_trend, glucose_trend_text((uint8_t)g.trend));
     } else {
         lv_label_set_text(s_glu_value, "");
         lv_label_set_text(s_glu_unit, "");
-        s_glu_trend_glyph = 0;
+        lv_label_set_text(s_glu_trend, "");
     }
     lv_obj_set_style_text_color(s_glu_value, lv_color_hex(color), 0);
     lv_obj_set_style_text_color(s_glu_unit, lv_color_hex(color), 0);
-    lv_obj_invalidate(s_glu_trend);
-    // 删除线:过期时显示 2px 横线,覆盖数值区中部;有有效数据时隐藏
-    if (s_glu_strike) {
-        if (stale) lv_obj_remove_flag(s_glu_strike, LV_OBJ_FLAG_HIDDEN);
-        else lv_obj_add_flag(s_glu_strike, LV_OBJ_FLAG_HIDDEN);
-    }
-    // 未配置 / 等待数据提示;有数据时隐藏。过期时仍显示数值(加删除线)。
+    lv_obj_set_style_text_color(s_glu_trend, lv_color_hex(color), 0);
+    // 未配置 / 等待数据提示;有数据时隐藏
     if (s_glu_hint) {
         if (!g.configured) {
             lv_label_set_text(s_glu_hint, "未配置");
@@ -507,34 +472,35 @@ void glucose_panel_refresh() {
 
 void glucose_panel_create(lv_obj_t *zone) {
     const int w = 96;
-    // 趋势箭头 14×14 居中,顶部留 4。透明容器本身无可见内容,LVGL 可能跳过其绘制,
-    // 用 SEND_DRAW_EVENT 强制每次重绘都派发 DRAW_MAIN,保证箭头能画出来。
-    s_glu_trend = px_container(zone, (w - 14) / 2, 4, 14, 14);
-    lv_obj_add_flag(s_glu_trend, LV_OBJ_FLAG_SEND_DRAW_TASK_EVENTS);
-    lv_obj_add_event_cb(s_glu_trend, draw_trend_event, LV_EVENT_DRAW_MAIN, nullptr);
-
-    // 数值:Montserrat 32 数字字库(与下方 16px 正文同为几何无衬线,风格一致),单独一行居中
+    // 左上角标题,与更新时间同样式
+    s_glu_title = make_label(zone, &buddy_font_16, kPhosDim, LV_TEXT_ALIGN_LEFT);
+    lv_label_set_text(s_glu_title, "实时血糖");
+    lv_obj_set_size(s_glu_title, w, 18);
+    lv_obj_set_pos(s_glu_title, 0, 0);
+    // 数值:Montserrat 32 数字字库,居中
     s_glu_value = make_label(zone, &ui_digits_32, kPhos, LV_TEXT_ALIGN_CENTER);
     lv_label_set_text(s_glu_value, "");
     lv_obj_set_size(s_glu_value, w, 38);
-    lv_obj_set_pos(s_glu_value, 0, 22);
-    // 单位:16px 小字,紧贴数值下方
+    lv_obj_set_pos(s_glu_value, 0, 20);
+    // 单位:16px 小字
     s_glu_unit = make_label(zone, &buddy_font_16, kPhos, LV_TEXT_ALIGN_CENTER);
     lv_label_set_text(s_glu_unit, "");
     lv_obj_set_size(s_glu_unit, w, 18);
-    lv_obj_set_pos(s_glu_unit, 0, 58);
-    // 删除线:数值区垂直居中处 2px 高,横跨整个面板宽度
-    s_glu_strike = px_block(zone, 0, 22 + 19 - 1, w, 2, kPhos);
-    lv_obj_add_flag(s_glu_strike, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_pos(s_glu_unit, 0, 56);
+    // 趋势中文:数值下方、更新时间上方,居中
+    s_glu_trend = make_label(zone, &buddy_font_16, kPhos, LV_TEXT_ALIGN_CENTER);
+    lv_label_set_text(s_glu_trend, "");
+    lv_obj_set_size(s_glu_trend, w, 18);
+    lv_obj_set_pos(s_glu_trend, 0, 78);
     // 提示文字:未配置 / 等待数据,占据数值行
     s_glu_hint = make_label(zone, &buddy_font_16, kPhosDim, LV_TEXT_ALIGN_CENTER);
     lv_label_set_long_mode(s_glu_hint, LV_LABEL_LONG_MODE_CLIP);
     lv_obj_set_size(s_glu_hint, w, 20);
-    lv_obj_set_pos(s_glu_hint, 0, 22 + 19 - 10);
+    lv_obj_set_pos(s_glu_hint, 0, 29);
     // 更新时间
     s_glu_time = make_label(zone, &buddy_font_16, kPhosDim, LV_TEXT_ALIGN_CENTER);
     lv_obj_set_size(s_glu_time, w, 20);
-    lv_obj_set_pos(s_glu_time, 0, 78);
+    lv_obj_set_pos(s_glu_time, 0, 100);
     lv_label_set_text(s_glu_time, "");
     glucose_panel_refresh();
 }
@@ -1179,6 +1145,8 @@ void home_task(void *arg) {
         if (connected && app_registry_screen_is_on() && !s_weather_fetching) {
             const esp_err_t glu = home_glucose_poll();
             if (glu == ESP_OK) s_glu_version_seen = 0; // 下一轮刷新面板
+            else if (glu != ESP_ERR_NOT_FINISHED && glu != ESP_ERR_INVALID_STATE)
+                ESP_LOGW("home", "glucose poll skipped: %d", (int)glu);
         }
 
         // 首次进入延迟 15s;跨页面复用样本,到期自动刷新,手动刷新或换城市立即请求。
@@ -1346,7 +1314,6 @@ void home_stop() {
     s_glu_trend = nullptr;
     s_glu_time = nullptr;
     s_glu_hint = nullptr;
-    s_glu_strike = nullptr;
     s_lbl_date = nullptr;
     for (lv_obj_t *&bar : s_wifi_bars) bar = nullptr;
     s_batt = {nullptr, nullptr};
