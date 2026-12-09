@@ -27,7 +27,7 @@ static const char *TAG = "home_glucose";
 static home_glucose_config_t s_config;
 static home_glucose_t s_state;
 static uint32_t s_version;
-static int64_t s_last_fetch_us;
+static int64_t s_last_attempt_us;
 static bool s_requests_cancelled;
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 
@@ -54,7 +54,7 @@ void home_glucose_init(void) {
     home_glucose_allow_requests();
     memset(&s_config, 0, sizeof(s_config));
     memset(&s_state, 0, sizeof(s_state));
-    s_last_fetch_us = 0;
+    s_last_attempt_us = 0;
     nvs_handle_t handle;
     if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &handle) == ESP_OK) {
         size_t len = sizeof(s_config.url);
@@ -163,7 +163,7 @@ esp_err_t home_glucose_set_config(const home_glucose_config_t *in) {
     /* 配置变了,旧数据按旧单位换算的值不再可信,等下一次拉取 */
     s_state.valid = false;
     s_state.configured = next.url[0] && next.token[0];
-    s_last_fetch_us = 0;
+    s_last_attempt_us = 0;
     s_version++;
     portEXIT_CRITICAL(&s_mux);
     ESP_LOGI(TAG, "Glucose config saved: host=%.20s unit=%s", next.url + 8,
@@ -319,7 +319,7 @@ esp_err_t home_glucose_refresh(void) {
     snprintf(url, sizeof(url), "%s/api/v1/entries.json?count=1&token=%s", cfg.url, cfg.token);
     esp_err_t err = fetch_entries(url);
     portENTER_CRITICAL(&s_mux);
-    if (err == ESP_OK) s_last_fetch_us = esp_timer_get_time();
+    s_last_attempt_us = esp_timer_get_time();  // 节流按"上次尝试"计,失败也不会立刻重试
     portEXIT_CRITICAL(&s_mux);
     return err;
 }
@@ -327,9 +327,16 @@ esp_err_t home_glucose_refresh(void) {
 esp_err_t home_glucose_poll(void) {
     portENTER_CRITICAL(&s_mux);
     const bool configured = s_config.url[0] && s_config.token[0];
-    const int64_t last = s_last_fetch_us;
+    const int64_t last = s_last_attempt_us;
     portEXIT_CRITICAL(&s_mux);
     if (!configured) return ESP_ERR_INVALID_STATE;
     if (last && esp_timer_get_time() - last < (int64_t)HOME_GLUCOSE_INTERVAL_MS * 1000LL) return ESP_ERR_NOT_FINISHED;
     return home_glucose_refresh();
+}
+
+void home_glucose_resume(void) {
+    portENTER_CRITICAL(&s_mux);
+    s_requests_cancelled = false;
+    s_last_attempt_us = 0;  // 返回首页后第一次 poll 立即拉,不等节流窗口
+    portEXIT_CRITICAL(&s_mux);
 }

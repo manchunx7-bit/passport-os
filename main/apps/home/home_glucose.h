@@ -14,8 +14,8 @@ extern "C" {
 #define HOME_GLUCOSE_TOKEN_MAX 64   /* 只读 api_token */
 #define HOME_GLUCOSE_UNIT_MMOL 0
 #define HOME_GLUCOSE_UNIT_MGDL 1
-#define HOME_GLUCOSE_STALE_SECONDS 900  /* 15 分钟无新数据加删除线 */
-#define HOME_GLUCOSE_INTERVAL_MS (4 * 60 * 1000) /* 4 分钟拉取一次 */
+#define HOME_GLUCOSE_STALE_SECONDS 900  /* 15 分钟无新数据视为过期 */
+#define HOME_GLUCOSE_INTERVAL_MS (2 * 60 * 1000) /* 2 分钟拉取一次 */
 
 typedef struct {
     char url[HOME_GLUCOSE_URL_MAX];
@@ -60,16 +60,19 @@ void home_glucose_get(home_glucose_t *out);
 /* 配置或数据变化时递增,UI 据此免轮询刷新。 */
 uint32_t home_glucose_version(void);
 
-/* 由首页任务调用:距上次成功拉取满 4 分钟且已配置时拉一次,阻塞数秒。
+/* 由首页任务调用:距上次尝试满 2 分钟且已配置时拉一次,阻塞数秒。
  * 不持 LVGL 锁。返回 ESP_OK 表示拉到了新数据。 */
 esp_err_t home_glucose_poll(void);
 
-/* 立即拉一次,忽略 4 分钟间隔(设置页保存后或首次进入首页)。 */
+/* 立即拉一次,忽略 2 分钟间隔(设置页保存后或首次进入首页)。 */
 esp_err_t home_glucose_refresh(void);
 
 /* 退出首页时调用,中断进行中的请求。 */
 void home_glucose_cancel_requests(void);
-void home_glucose_allow_requests(void);
+
+/* 进入/返回首页时调用:重新允许请求、清掉节流基准并立即拉一次,
+ * 使面板不会停在离开前的旧值。 */
+void home_glucose_resume(void);
 
 /* 趋势箭头名称,用于日志与 MCP。 */
 const char *home_glucose_trend_name(home_glucose_trend_t trend);

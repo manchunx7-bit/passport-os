@@ -1136,9 +1136,11 @@ void home_task(void *arg) {
         // 与天气请求错开:同一时刻只跑一个 TLS 会话。
         const uint32_t glu_ver = home_glucose_version();
         if (s_glu_version_seen != glu_ver) {
-            s_glu_version_seen = glu_ver;
             if (bsp_lvgl_lock(1000)) {
-                if (s_ui_alive.load() && !s_share_visible) glucose_panel_refresh();
+                if (s_ui_alive.load() && !s_share_visible) {
+                    glucose_panel_refresh();
+                    s_glu_version_seen = glu_ver;  // 只有真正刷新过才记版本,否则下次还会重试
+                }
                 bsp_lvgl_unlock();
             }
         }
@@ -1223,6 +1225,7 @@ void home_init() {
     home_profile_init();
     home_weather_init();
     home_glucose_init();
+    home_glucose_resume();  // 每次进入首页:清掉离开前的节流状态,第一轮循环就拉新数据
     // 只有 voice 应用调过 time_sync_init();首页自己调一次保证时区已载入(幂等 NVS 读)。
     time_sync_init();
 
