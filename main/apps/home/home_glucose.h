@@ -36,7 +36,8 @@ typedef enum {
 
 typedef struct {
     bool valid;           /* 至少成功拉到过一次 */
-    bool configured;      /* 地址与令牌非空 */
+    bool configured;      /* 地址非空 */
+    bool auth_failed;     /* 最近一次拉取被站点拒绝(401):需要令牌或令牌错误 */
     uint16_t mmol_x10;    /* 显示值 ×10,已按单位换算(mg/dL 时为 mgdl_x10) */
     bool unit_mgdl;       /* 当前显示单位 */
     home_glucose_trend_t trend;

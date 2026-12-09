@@ -84,6 +84,8 @@ const posts=()=>requests.filter(r=>r.options.method==='POST');
  req=posts().find(r=>r.url.startsWith('/api/profile'));let profile=JSON.parse(req.options.body);assert.equal(profile.name,'新名字');assert.equal(profile.address,'原地址','address field removed; saved value is preserved');assert.equal(profile.city,'自定义城市');assert.equal(profile.lat,'22.3','preserve custom weather coordinates');
 assert.equal(posts().filter(r=>r.url.startsWith('/api/avatar')).length,0,'no portrait upload without a portrait section');
 assert.equal(profile.glucose_url,'https://nightscout.example.com');assert.equal(profile.glucose_token,'tok_1');assert.equal(profile.glucose_unit,1);
+// token is optional: the page must not demand a token when a url is set
+assert.doesNotMatch(html,/同时填写或同时留空/,'token is not required when a url is set');
  failShare=false;denyFinish=true;await get('save').onclick();assert.match(get('saveStatus').textContent,/连接 Wi-Fi/);
  denyFinish=false;await get('save').onclick();assert.equal(get('step3').hidden,false);assert.equal(get('doneName').textContent,'新名字');
  // Editing an existing device does not need a network scan or any write.

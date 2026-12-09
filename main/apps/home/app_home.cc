@@ -449,7 +449,7 @@ void glucose_panel_refresh() {
             lv_label_set_text(s_glu_hint, "未配置");
             lv_obj_remove_flag(s_glu_hint, LV_OBJ_FLAG_HIDDEN);
         } else if (!g.valid) {
-            lv_label_set_text(s_glu_hint, "等待数据");
+            lv_label_set_text(s_glu_hint, g.auth_failed ? "鉴权失败" : "等待数据");
             lv_obj_remove_flag(s_glu_hint, LV_OBJ_FLAG_HIDDEN);
         } else {
             lv_obj_add_flag(s_glu_hint, LV_OBJ_FLAG_HIDDEN);

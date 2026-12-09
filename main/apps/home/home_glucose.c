@@ -82,7 +82,7 @@ void home_glucose_init(void) {
         }
         nvs_close(handle);
     }
-    s_state.configured = s_config.url[0] && s_config.token[0];
+    s_state.configured = s_config.url[0];
     ESP_LOGI(TAG, "Glucose init: configured=%d cached=%d", (int)s_state.configured, (int)s_state.valid);
 }
 
@@ -97,7 +97,7 @@ void home_glucose_get(home_glucose_t *out) {
     if (!out) return;
     portENTER_CRITICAL(&s_mux);
     *out = s_state;
-    out->configured = s_config.url[0] && s_config.token[0];
+    out->configured = s_config.url[0];
     portEXIT_CRITICAL(&s_mux);
 }
 
@@ -144,7 +144,6 @@ esp_err_t home_glucose_set_config(const home_glucose_config_t *in) {
         next.token[c - in->token] = *c;
     }
     /* 地址与令牌必须同时填写或同时留空,不允许只填一半 */
-    if (!next.url[0] != !next.token[0]) return ESP_ERR_INVALID_ARG;
 
     nvs_handle_t handle;
     esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle);
@@ -162,7 +161,8 @@ esp_err_t home_glucose_set_config(const home_glucose_config_t *in) {
     s_config = next;
     /* 配置变了,旧数据按旧单位换算的值不再可信,等下一次拉取 */
     s_state.valid = false;
-    s_state.configured = next.url[0] && next.token[0];
+    s_state.configured = next.url[0];
+    s_state.auth_failed = false;
     s_last_attempt_us = 0;
     s_version++;
     portEXIT_CRITICAL(&s_mux);
@@ -205,7 +205,13 @@ static esp_err_t glucose_parse(const char *body) {
         return ESP_FAIL;
     }
     esp_err_t err = ESP_FAIL;
-    const cJSON *first = cJSON_GetArraySize(root) > 0 ? cJSON_GetArrayItem(root, 0) : NULL;
+    if (!cJSON_IsArray(root) || cJSON_GetArraySize(root) == 0) {
+        // 200 但没有条目:站点无数据、或未鉴权时被静默返回空集。不是网络错,不当成成功。
+        ESP_LOGW(TAG, "Nightscout returned no entries");
+        cJSON_Delete(root);
+        return ESP_ERR_NOT_FOUND;
+    }
+    const cJSON *first = cJSON_GetArrayItem(root, 0);
     const cJSON *sgv = cJSON_GetObjectItemCaseSensitive(first, "sgv");
     const cJSON *date = cJSON_GetObjectItemCaseSensitive(first, "date");
     const cJSON *dir = cJSON_GetObjectItemCaseSensitive(first, "direction");
@@ -224,6 +230,7 @@ static esp_err_t glucose_parse(const char *body) {
         const time_t now = time(NULL);
         next.fetched_epoch = now >= EPOCH_VALID_MIN ? (uint32_t)now : 0;
         next.configured = true;
+        next.auth_failed = false;
 
         nvs_handle_t handle;
         if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &handle) == ESP_OK) {
@@ -305,7 +312,7 @@ static esp_err_t fetch_entries(const char *url) {
     esp_http_client_cleanup(client);
     if (!ok) {
         ESP_LOGW(TAG, "Nightscout request failed: HTTP=%d len=%u err=%d", status, (unsigned)response.used, (int)err);
-        return status == 401 ? ESP_ERR_INVALID_STATE : ESP_FAIL;
+        return status == 401 ? ESP_ERR_INVALID_RESPONSE : ESP_FAIL;
     }
     response.body[response.used] = '\0';
     return glucose_parse(response.body);
@@ -314,19 +321,23 @@ static esp_err_t fetch_entries(const char *url) {
 esp_err_t home_glucose_refresh(void) {
     home_glucose_config_t cfg;
     home_glucose_get_config(&cfg);
-    if (!cfg.url[0] || !cfg.token[0]) return ESP_ERR_INVALID_STATE;
+    if (!cfg.url[0]) return ESP_ERR_INVALID_STATE;
+    // 令牌可空:站点未开鉴权时不拼 token 参数(部分站点把空 token 视为无效)。
     char url[HOME_GLUCOSE_URL_MAX + HOME_GLUCOSE_TOKEN_MAX + 48];
-    snprintf(url, sizeof(url), "%s/api/v1/entries.json?count=1&token=%s", cfg.url, cfg.token);
+    if (cfg.token[0]) snprintf(url, sizeof(url), "%s/api/v1/entries.json?count=1&token=%s", cfg.url, cfg.token);
+    else snprintf(url, sizeof(url), "%s/api/v1/entries.json?count=1", cfg.url);
     esp_err_t err = fetch_entries(url);
     portENTER_CRITICAL(&s_mux);
     s_last_attempt_us = esp_timer_get_time();  // 节流按"上次尝试"计,失败也不会立刻重试
+    s_state.auth_failed = (err == ESP_ERR_INVALID_RESPONSE);
+    if (err == ESP_OK) s_state.auth_failed = false;
     portEXIT_CRITICAL(&s_mux);
     return err;
 }
 
 esp_err_t home_glucose_poll(void) {
     portENTER_CRITICAL(&s_mux);
-    const bool configured = s_config.url[0] && s_config.token[0];
+    const bool configured = s_config.url[0];
     const int64_t last = s_last_attempt_us;
     portEXIT_CRITICAL(&s_mux);
     if (!configured) return ESP_ERR_INVALID_STATE;
