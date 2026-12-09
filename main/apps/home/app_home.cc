@@ -1225,7 +1225,6 @@ void home_init() {
     home_profile_init();
     home_weather_init();
     home_glucose_init();
-    home_glucose_resume();  // 每次进入首页:清掉离开前的节流状态,第一轮循环就拉新数据
     // 只有 voice 应用调过 time_sync_init();首页自己调一次保证时区已载入(幂等 NVS 读)。
     time_sync_init();
 
@@ -1248,6 +1247,7 @@ void home_init() {
 void home_start() {
     ESP_LOGI(kTag, "Starting Home app");
     home_weather_allow_requests();
+    home_glucose_resume();  // 每次回到首页:重新允许请求并清掉节流,第一轮循环就拉新数据
     s_home_active.store(true);
     s_ui_alive.store(true);
     s_detail_mode = 0;
