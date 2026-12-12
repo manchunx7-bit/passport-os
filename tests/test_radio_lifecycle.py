@@ -5,7 +5,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 player = (ROOT / 'main/apps/radio/radio_player.cc').read_text()
-player = player[player.index('bool radio_player_init('):player.index('void radio_player_set_network')]
+player = (player[player.index('char *episode_url()'):player.index('\n}', player.index('char *episode_url()')) + 2] +
+          player[player.index('bool radio_player_init('):player.index('EpisodePlayback radio_player_episode()')])
 app = (ROOT / 'main/apps/radio/app_radio.cc').read_text()
 catalog = app[app.index('bool catalog_cancelled()'):app.index('void start_catalog()')]
 prelude = r'''
@@ -39,6 +40,7 @@ static void *s_station_mutex,*s_player_stopped;
 static bool s_decoders_registered, s_finite_stream;
 static std::atomic<RadioPlaybackState> s_episode_state;
 static std::atomic<uint32_t> s_episode_offset, s_episode_total;
+static void report_playback(RadioPlaybackState state, const char *) { s_episode_state = state; }
 static RadioStation *s_stations;
 static constexpr unsigned kMaxStations=10,kStreamStackBytes=7168;
 static int s_stream_tcb,token;
@@ -109,6 +111,16 @@ int main(){
   step=fail_at=0;assert(radio_player_init());assert(radio_player_deinit(10));
  }
  step=fail_at=0;assert(radio_player_init(true));assert(s_finite_stream);
+ std::string long_url(kEpisodeUrlBytes - 1, 's');
+ long_url.replace(0, 8, "https://");
+ const std::string expected = long_url;
+ assert(!radio_player_play_episode((long_url + "x").c_str(), 0));
+ assert(radio_player_play_episode(long_url.c_str(), 20000));
+ long_url[14] = 'x';
+ assert(expected == episode_url() && s_station_count == 1 && s_station_index == 0);
+ assert(s_episode_offset == 20000 && s_episode_state == RadioPlaybackState::Connecting);
+ assert(!radio_player_play_episode(long_url.c_str(), 0) && expected == episode_url());
+ assert(*radio::stations() == 0 && radio::stations()[4180] == 0x5a);
  assert(!radio_player_init());assert(radio_player_deinit(0));
  assert(radio_player_init());assert(!s_finite_stream);assert(radio_player_deinit(0));
  s_radio_active=s_ui_alive=s_catalog_running=true;idle=false;

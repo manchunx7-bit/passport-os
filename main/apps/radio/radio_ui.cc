@@ -20,7 +20,6 @@
 #include "launcher/app_registry.h"
 
 #include <algorithm>
-#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -83,7 +82,7 @@ lv_obj_t *s_clock;
 ui_pixel_battery_t s_battery = {nullptr, nullptr};
 lv_obj_t *s_sleep_timer;
 lv_obj_t *s_wifi_bars[3];
-lv_obj_t *s_meter[kMeterCount];
+lv_obj_t *s_meter;
 lv_obj_t *s_volume_value;
 lv_obj_t *s_volume_bar;
 lv_obj_t *s_settings_rows[8];
@@ -131,9 +130,9 @@ char s_network_detail[64] = "等待网络";
 char s_location_text[48] = "NATIONAL";
 char s_playback_detail[64] = "准备播放";
 RadioPlaybackState s_playback_state = RadioPlaybackState::Stopped;
-std::atomic<uint32_t> s_level_generation{0};
-uint8_t s_levels[kMeterCount] = {};
-uint32_t s_last_level_generation;
+portMUX_TYPE s_meter_lock = portMUX_INITIALIZER_UNLOCKED;
+uint8_t s_pending_levels[kMeterCount]{};
+uint8_t s_drawn_levels[kMeterCount]{};
 uint8_t s_animation;
 uint32_t s_battery_ticks;
 uint32_t s_clock_tick;
@@ -352,6 +351,20 @@ void place_needle(int32_t x) {
 }
 
 void needle_anim_cb(void *, int32_t value) { place_needle(value); }
+
+void draw_meter(lv_event_t *event) {
+    pixel_scene::Ink ink(event);
+    const bool studio = ui_theme_is_studio();
+    ink.paint.radius = studio ? 2 : 0;
+    for (std::size_t i = 0; i < kMeterCount; ++i) {
+        const uint8_t level = s_drawn_levels[i];
+        if (!level) continue;
+        const int height = 2 + level * 19 / 100;
+        const uint32_t color = studio ? ui_studio_meter_color(i, kMeterCount, level)
+                                      : (level > 85 ? kRed : level > 62 ? kAmber : kGreen);
+        ink.box(2 + static_cast<int>(i) * 12, 22 - height, 8, height, color);
+    }
+}
 
 void draw_radio_dial(lv_event_t *event) {
     pixel_scene::Ink ink(event);
@@ -619,8 +632,9 @@ void build_main() {
     s_dial_needle=make_box(dial,kDialNeedleHome-kDialNeedleWidth/2,18,kDialNeedleWidth,23,kAmber);
     s_dial_readout=make_label(s_main_group,"",12,203,146,kAmber,&ui_digits_32);
     lv_obj_set_height(s_dial_readout,40);
-    auto *meter_panel=make_box(s_main_group,12,242,216,22,kBackground);
-    for(std::size_t i=0;i<kMeterCount;i++){s_meter[i]=make_box(meter_panel,2+i*12,20,8,2,kGrid);if(ui_theme_is_studio())lv_obj_set_style_radius(s_meter[i],2,0);lv_obj_set_style_bg_opa(s_meter[i],LV_OPA_TRANSP,0);}
+    s_meter = make_box(s_main_group, 12, 242, 216, 22, kBackground);
+    std::memset(s_drawn_levels, 0, sizeof(s_drawn_levels));
+    lv_obj_add_event_cb(s_meter, draw_meter, LV_EVENT_DRAW_MAIN, nullptr);
     s_play_icon=make_label(s_main_group,"",0,0,1,kAmber);lv_obj_add_flag(s_play_icon,LV_OBJ_FLAG_HIDDEN);
     s_main_hint=ui_pixel_footer(s_main_group,"上下换台 · 确定播放","长按：上下音量 · 确定返回",&buddy_font_16);
 
@@ -647,7 +661,7 @@ void build_config(const char *ssid, const char *url) {
     s_dial_glow = nullptr;
     s_dial_readout = nullptr;
     for (auto &bar : s_wifi_bars) bar = nullptr;
-    for (auto &bar : s_meter) bar = nullptr;
+    s_meter = nullptr;
 
     make_label(s_screen, "联网收音机", 12, 12, 216, kText, &ui_font_20);
     lv_obj_t *tag = make_label(s_screen, "首次配网", 12, 45, 216, kAmber);
@@ -706,7 +720,7 @@ void reset_transient_objects(Page page) {
     s_wifi_keyboard_status = nullptr;
     s_easter_message = nullptr;
     for (auto &bar : s_wifi_bars) bar = nullptr;
-    for (auto &bar : s_meter) bar = nullptr;
+    s_meter = nullptr;
     for (auto &row : s_settings_rows) row = nullptr;
     for (auto &label : s_settings_labels) label = nullptr;
     for (auto &box : s_wifi_row_box) box = nullptr;
@@ -1187,21 +1201,14 @@ void timer_callback(lv_timer_t *timer) {
         ui_pixel_battery_set(&s_battery, bsp_battery_soc());
     }
 
-    const uint32_t generation = s_level_generation.load(std::memory_order_acquire);
-    if (generation != s_last_level_generation) {
-        s_last_level_generation = generation;
-        const bool studio = ui_theme_is_studio();
-        for (std::size_t i = 0; i < kMeterCount; ++i) {
-            if (!s_meter[i]) continue;
-            const int height = 2 + s_levels[i] * 19 / 100;
-            lv_obj_set_pos(s_meter[i], 2 + static_cast<int>(i) * 12, 22 - height);
-            lv_obj_set_size(s_meter[i], 8, height);
-            const uint32_t color = studio
-                ? ui_studio_meter_color(static_cast<unsigned>(i), static_cast<unsigned>(kMeterCount), s_levels[i])
-                : (s_levels[i] > 85 ? kRed : s_levels[i] > 62 ? kAmber : kGreen);
-            ui_pixel_bg_color(s_meter[i], color);
-            // Silent bars vanish so the idle meter is not another rule above the footer.
-            lv_obj_set_style_bg_opa(s_meter[i], s_levels[i] ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    if (s_meter) {
+        uint8_t levels[kMeterCount];
+        taskENTER_CRITICAL(&s_meter_lock);
+        std::memcpy(levels, s_pending_levels, sizeof(levels));
+        taskEXIT_CRITICAL(&s_meter_lock);
+        if (std::memcmp(levels, s_drawn_levels, sizeof(levels)) != 0) {
+            std::memcpy(s_drawn_levels, levels, sizeof(levels));
+            lv_obj_invalidate(s_meter);
         }
     }
 }
@@ -1334,6 +1341,11 @@ void radio_ui_set_station(std::size_t index, std::size_t count,
 }
 
 void radio_ui_set_playback(RadioPlaybackState state, const char *detail) {
+    if (state != RadioPlaybackState::Playing) {
+        taskENTER_CRITICAL(&s_meter_lock);
+        std::memset(s_pending_levels, 0, sizeof(s_pending_levels));
+        taskEXIT_CRITICAL(&s_meter_lock);
+    }
     s_playback_state = state;
     std::snprintf(s_playback_detail, sizeof(s_playback_detail), "%s",
                   detail && detail[0] ? detail : playback_text());
@@ -1346,11 +1358,10 @@ void radio_ui_set_playback(RadioPlaybackState state, const char *detail) {
 void radio_ui_set_audio_levels(const uint8_t *levels, std::size_t count) {
     if (!levels) return;
     const std::size_t copy_count = std::min(count, kMeterCount);
-    std::memcpy(s_levels, levels, copy_count);
-    if (copy_count < kMeterCount) {
-        std::memset(s_levels + copy_count, 0, kMeterCount - copy_count);
-    }
-    s_level_generation.fetch_add(1, std::memory_order_release);
+    taskENTER_CRITICAL(&s_meter_lock);
+    std::memcpy(s_pending_levels, levels, copy_count);
+    std::memset(s_pending_levels + copy_count, 0, kMeterCount - copy_count);
+    taskEXIT_CRITICAL(&s_meter_lock);
 }
 
 void radio_ui_show_settings(RadioSettingsPage page, std::size_t selected,

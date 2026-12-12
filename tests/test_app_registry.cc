@@ -19,6 +19,15 @@ void bg_mic_stop(bool){if(mock_bg_mic){mock_bg_mic=false;++bg_mic_stops;}}
 }
 #include "../main/launcher/app_registry.cc"
 #include "apps/netease/netease_controls.h"
+static bool qq_track_staged = false;
+static bool qq_catalog_selected = false;
+namespace netease {
+void init_qq_catalog_config() {}
+bool save_qq_catalog(const QqCatalogEndpoint *endpoint, int, unsigned) { qq_catalog_selected = endpoint != nullptr; return true; }
+void init_qq_session() { qq_track_staged = false; }
+bool request_qq_track(const char *, const char *, const char *, int) { qq_track_staged = true; return true; }
+void clear_qq_track() { qq_track_staged = false; }
+}
 #include "launcher/ok_gesture.h"
 static int starts,stops,keys;
 static lv_obj_t *screens[APP_ID_COUNT]{};
@@ -47,7 +56,7 @@ static passport_app_t app(passport_app_id_t id){passport_app_t a{};a.id=id;a.nam
 const passport_app_t g_radio_app=app(APP_ID_RADIO),g_voice_app=app(APP_ID_VOICE),g_xiaozhi_app=app(APP_ID_XIAOZHI),
  g_wifi_app=app(APP_ID_WIFI),g_settings_app=app(APP_ID_SETTINGS),g_home_app=app(APP_ID_HOME),g_game_app=app(APP_ID_GAME),
  g_tetris_app=app(APP_ID_TETRIS),g_stopwatch_app=app(APP_ID_STOPWATCH),g_sound_jump_app=app(APP_ID_SOUND_JUMP),g_muse_app=app(APP_ID_MUSE),g_pomodoro_app=app(APP_ID_POMODORO),
- g_netease_app=app(APP_ID_NETEASE),g_reminders_app=app(APP_ID_REMINDERS),g_lists_app=app(APP_ID_LISTS),g_podcast_app=app(APP_ID_PODCAST),g_audiobook_app=app(APP_ID_AUDIOBOOK);
+ g_netease_app=app(APP_ID_NETEASE),g_qq_music_app=app(APP_ID_QQ_MUSIC),g_reminders_app=app(APP_ID_REMINDERS),g_lists_app=app(APP_ID_LISTS),g_podcast_app=app(APP_ID_PODCAST),g_audiobook_app=app(APP_ID_AUDIOBOOK);
 static bool mock_reminder_active=false;
 namespace reminders {
  bool alarm_active(){return mock_reminder_active;}
@@ -76,7 +85,7 @@ int main(){
   s_active_id.store(static_cast<passport_app_id_t>(id));
   s_screen_on.store(true);assert(!app_registry_background_idle());
   s_screen_on.store(false);
-  const bool streaming=id==APP_ID_RADIO||id==APP_ID_PODCAST||id==APP_ID_AUDIOBOOK||id==APP_ID_NETEASE||id==APP_ID_VOICE||id==APP_ID_XIAOZHI||id==APP_ID_MUSE;
+  const bool streaming=id==APP_ID_RADIO||id==APP_ID_PODCAST||id==APP_ID_AUDIOBOOK||id==APP_ID_NETEASE||id==APP_ID_QQ_MUSIC||id==APP_ID_VOICE||id==APP_ID_XIAOZHI||id==APP_ID_MUSE;
   assert(app_registry_background_idle()==!streaming);
  }
  s_active_id.store(APP_ID_LAUNCHER);s_screen_on.store(true);
@@ -144,7 +153,8 @@ int main(){
  // A reminder wakes the display without changing foreground or its worker.
  app_registry_set_screen_timeout(1);mock_now+=2000000;app_registry_tick();assert(!app_registry_screen_is_on());
  const int notice_starts=starts,notice_stops=stops;
- assert(app_registry_wake_for_notice());assert(app_registry_screen_is_on());
+ s_building_target=true;app_registry_request_wake();app_registry_tick();assert(!app_registry_screen_is_on());
+ s_building_target=false;app_registry_tick();assert(app_registry_screen_is_on());
  assert(starts==notice_starts&&stops==notice_stops&&app_registry_get_active()==APP_ID_GAME);
  assert(*s_display_awake_lock==1);assert(app_registry_wake_for_notice());assert(*s_display_awake_lock==1);
  app_registry_switch_to(APP_ID_HOME);
@@ -439,6 +449,51 @@ int main(){
  assert(!app_registry_set_enabled(APP_ID_REMINDERS,true));
  app_registry_switch_to(APP_ID_SOUND_JUMP);assert(app_registry_get_active()==APP_ID_SOUND_JUMP);
 
+ assert(!app_registry_request_music("http://test/media/example", "song", "", 125));
+ assert(qq_track_staged);
+ app_registry_process_pending_switch();
+ assert(app_registry_get_active()==APP_ID_QQ_MUSIC);
+ const int prior_music_starts = starts;
+ assert(!app_registry_open_qq_catalog("127.0.0.1", "test", 0, 2));
+ assert(qq_catalog_selected && !qq_track_staged);
+ app_registry_process_pending_switch();
+ assert(!app_registry_request_music(nullptr, nullptr, nullptr, 0));
+ assert(qq_catalog_selected); // Switching to NetEase must retain the paired QQ service.
+ app_registry_process_pending_switch();
+ assert(!qq_track_staged && starts == prior_music_starts + 2 && app_registry_get_active() == APP_ID_NETEASE);
+ static_assert(APP_ID_NETEASE==13 && APP_ID_QQ_MUSIC==18);
+ assert(heavy_app(APP_ID_QQ_MUSIC) && heap_need(APP_ID_QQ_MUSIC).free==48*1024);
+ assert(needs_clean_launch(APP_ID_QQ_MUSIC,24*1024-1,100000));
+ assert(needs_clean_launch(APP_ID_QQ_MUSIC,40000,48*1024-1));
+ const int restarts_before_music=mock_restarts;
+ const auto screens_before_music=mock_screens.size();
+ for(int i=0;i<200;++i){
+  const auto dest=i%2?APP_ID_NETEASE:APP_ID_QQ_MUSIC;
+  const int before=starts;
+  mock_ready=false;
+  assert(app_registry_request_remote_switch(dest));
+  app_registry_process_pending_switch();
+  assert(starts==before && app_registry_switch_pending());
+  mock_ready=true;
+  app_registry_process_pending_switch();
+  assert(starts==before+1 && app_registry_get_active()==dest && mock_screens.size()==screens_before_music);
+  assert(mock_restarts==restarts_before_music);
+ }
+ assert(!app_registry_set_enabled(APP_ID_QQ_MUSIC,false));
+ assert(!app_registry_switch_pending() && app_registry_get_active()==APP_ID_NETEASE);
+ assert(!strcmp(app_registry_request_music("http://test/media/example","song","",125),"app_disabled"));
+ assert(!strcmp(app_registry_open_qq_catalog("127.0.0.1","test",0,2),"app_disabled"));
+ assert(!app_registry_set_enabled(APP_ID_NETEASE,false));
+ app_registry_process_pending_switch();
+ assert(app_registry_get_active()==APP_ID_HOME && app_registry_get_count()==original_count-2);
+ assert(!app_registry_set_enabled(APP_ID_QQ_MUSIC,true));
+ s_disabled=0;load_app_preferences();
+ assert(!strcmp(app_registry_request_music(nullptr,nullptr,nullptr,0),"app_disabled"));
+ assert(app_registry_request_remote_switch(APP_ID_QQ_MUSIC));app_registry_process_pending_switch();
+ assert(app_registry_get_active()==APP_ID_QQ_MUSIC && qq_catalog_selected);
+ assert(!app_registry_set_enabled(APP_ID_QQ_MUSIC,false));app_registry_process_pending_switch();
+ assert(app_registry_get_active()==APP_ID_HOME && qq_catalog_selected);
+ puts("Music: 200 deferred switches, independent visibility and low heap guards PASS");
  mock_active=nullptr;for(auto *p:mock_screens)delete p;mock_screens.clear();
  delete s_switch_mutex;delete s_display_awake_lock;
  puts("Registry: pending worker gate, feedback ownership, single click, wake gesture, latest target and screen lifecycle, clean launch PASS");

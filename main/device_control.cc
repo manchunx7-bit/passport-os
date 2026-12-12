@@ -4,6 +4,7 @@
 #include "bsp_display.h"
 #include "bsp_battery.h"
 #include "apps/home/home_profile.h"
+#include "apps/netease/qq_catalog_config.h"
 #include "apps/reminders/reminder_service.h"
 #include "esp_timer.h"
 #include "esp_log.h"
@@ -16,6 +17,9 @@
 #include <new>
 
 namespace device_control {
+passport_app_id_t default_music_app() {
+    return pick_music_app(netease::qq_music_last_used(), app_registry_disabled_mask());
+}
 namespace {
 enum Phase { Idle, Writing, Waiting, Running, Done, Abandoned };
 std::atomic<int> phase{Idle};

@@ -43,19 +43,30 @@ class MicWakeTests(unittest.TestCase):
         self.assertIs(self.dev.rpc.call_args.args[1]['active'], False)
         self.engine.send_external_ptt.assert_not_called()
 
-    def test_manual_in_voice_uses_foreground_and_waits_for_windows_to_finish(self):
+    def test_manual_stop_in_voice_with_ime_still_capturing(self):
         self.status['status'] = {'app': 2, 'bg_mic_ready': False}
         self.assertTrue(self.studio.set_manual_bg_mic(True)['ok'])
         self.engine.send_external_ptt.assert_called_once_with(True)
         self.apps.append('call.exe')
         state = self.studio.set_manual_bg_mic(False)['state']
-        self.assertTrue(state['active'])
-        self.assertEqual(state['reason'], 'windows_app')
+        self.assertFalse(state['active'])
         self.assertFalse(state['manual_active'])
+        self.status['status'] = {'app': 6, 'bg_mic_ready': True}
+        self.assertFalse(self.studio._sync_pc_mic()['active'])
         self.apps.clear()
         self.studio._last_capture_ts -= 1
         self.assertFalse(self.studio._sync_pc_mic()['active'])
         self.assertEqual(self.engine.send_external_ptt.call_args_list, [mock.call(True), mock.call(False), mock.call(False)])
+        self.dev.rpc.assert_not_called()
+        self.apps.append('call.exe')
+        self.assertEqual(self.studio._sync_pc_mic()['mode'], 'bg_mic')
+
+    def test_input_method_capture_cannot_reopen_hardware_dictation(self):
+        self.apps.append('ime.exe')
+        self.wave['ime_mic_settling'] = True
+        self.assertFalse(self.studio._sync_pc_mic()['active'])
+        self.wave['ime_mic_settling'] = False
+        self.assertFalse(self.studio._sync_pc_mic()['active'])
         self.dev.rpc.assert_not_called()
 
     def test_manual_does_not_survive_disconnection_or_transfer_to_a_different_device(self):

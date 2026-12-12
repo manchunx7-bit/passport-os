@@ -174,6 +174,24 @@ void ui_pixel_focus_feedback(lv_obj_t *obj)
     lv_anim_start(&a);
 }
 
+static void action_text_opa(void *obj, int32_t value)
+{
+    lv_obj_set_style_text_opa((lv_obj_t *)obj, value, 0);
+}
+
+void ui_pixel_action_press(lv_obj_t *label)
+{
+    if (!label) return;
+    lv_anim_delete(label, action_text_opa);
+    lv_anim_t anim;
+    lv_anim_init(&anim);
+    lv_anim_set_var(&anim, label);
+    lv_anim_set_exec_cb(&anim, action_text_opa);
+    lv_anim_set_values(&anim, LV_OPA_40, LV_OPA_COVER);
+    lv_anim_set_duration(&anim, 140);
+    lv_anim_start(&anim);
+}
+
 lv_obj_t *ui_pixel_footer(lv_obj_t *parent, const char *action, const char *navigation,
                           const lv_font_t *font)
 {

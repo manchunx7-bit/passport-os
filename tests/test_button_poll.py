@@ -55,9 +55,19 @@ int main() {
             // Measure from the physical release, including the real 3-sample
             // ADC debounce, rather than timing only the gesture class.
             const unsigned latency=emitted_at[1]-tap_end;
-            if(button==BSP_BTN_OK)assert(latency>=220&&latency<240);
-            else assert(latency>=40&&latency<60);
+            const unsigned debounce = lit ? 20 : 40;
+            const unsigned resolve = button == BSP_BTN_OK ? 180 : 0;
+            assert(emitted_at[0] >= tap_start + debounce && emitted_at[0] < tap_start + debounce + 20);
+            assert(latency >= debounce + resolve && latency < debounce + resolve + 20);
         }
+    }
+    // A short voltage spike must never turn into a navigation press.
+    for (bool lit : {false, true}) for (unsigned phase = 1; phase <= 20; ++phase) {
+        screen_on = lit; voltage = 302; now = 0;
+        tap_start = phase; tap_end = tap_start + 20; second_start = second_end = 0;
+        messages.clear(); emitted_at.clear();
+        try { button_task(nullptr); } catch (Done &) {}
+        assert(messages.empty());
     }
     // Real debouncer + gesture resolver, every 20 ms sampling phase. Even
     // when the consumer is stalled, the queue contains only one DOUBLE.

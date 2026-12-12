@@ -37,7 +37,8 @@ _FLAG_FIRST = 0x01
 _FLAG_LAST = 0x02
 SCREEN_W = 240
 SCREEN_H = 320
-_CONTROL_OPS = {"app_open", "app_set_enabled", "settings_set", "xiaozhi_converse", "xiaozhi_end"}
+_CONTROL_OPS = {"app_open", "app_set_enabled", "settings_set", "xiaozhi_converse", "xiaozhi_end",
+                "qq_play", "qq_catalog", "music_netease"}
 
 # Errors the client fixes by itself (refresh nonce / counter) before retrying.
 _RECOVERABLE_AUTH = {"stale_session", "replay"}
@@ -131,6 +132,7 @@ class DeviceClient:
         self._voice_session: VoiceSession | None = None
         self._voice_until = 0.0
         self._voice_enabled = True
+        self._voice_realtime = True
         self.status_listener = None  # callable(dict) after each successful status refresh
 
     # ---- lifecycle ----
@@ -469,6 +471,11 @@ class DeviceClient:
                 self._voice_enabled = enabled
                 self._reset_voice_locked()
 
+    def set_voice_realtime(self, enabled: bool) -> None:
+        with self._lock:
+            self._voice_realtime = enabled
+        self._poll_wake.set()
+
     def _voice_identity_locked(self):
         return (self._device_ip, self._did, self._nonce) if self._auth_required and self._voice_enabled else None
 
@@ -493,10 +500,12 @@ class DeviceClient:
         with self._lock:
             identity = self._voice_identity_locked()
             challenge = self._voice_challenge
+            realtime = self._voice_realtime
         params = {"epoch": int(time.time())}
         key = self._pairing.key_for(identity[1]) if self._pairing and identity and identity[1] else None
         if key and len(identity[2]) == NONCE_BYTES:
             params["voice_challenge"] = challenge.hex()
+            params["voice_realtime"] = realtime
         st = self.rpc("status", params, timeout=0.9, retries=1)
         if not st.get("ok"):
             return
@@ -952,7 +961,8 @@ class DeviceClient:
             self.refresh_all()
             with self._lock:
                 xiaozhi_active = self._status.get("app") == 3 or self._status.get("xiaozhi_can_end")
-            self._poll_wake.wait(0.45 if xiaozhi_active else 1.2)
+                sleeping = self._status.get("screen_on") is False and not self._status.get("bg_mic")
+            self._poll_wake.wait(0.45 if xiaozhi_active else 2.4 if sleeping else 1.2)
 
 
 def capture_serial_screenshot() -> tuple[bytes | None, str]:

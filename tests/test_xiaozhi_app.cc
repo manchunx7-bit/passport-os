@@ -239,6 +239,37 @@ int main() {
     assert(proto().GetState()==State::Disconnected && !s_session_ready && s_reconnect_at_ms>mock_time);
     xQueueReset(s_cmd_q);
 
+    // A write can time out while the socket still reports connected. End the
+    // stale turn once, then reconnect even if the server sends no more events.
+    for (const auto state : {State::Thinking, State::Speaking}) {
+        connected(true);
+        proto().SetState(state);
+        on_state_changed(state);
+        const int before = aborts;
+        abort_send_ok = false;
+        mock_time += (state == State::Thinking ? kThinkingTimeoutMs : kSpeakingStallTimeoutMs) + 1;
+        tick();
+        assert(proto().GetState() == State::Disconnected && !s_session_ready);
+        assert(!xiaozhi::AudioService::GetInstance().IsPlaying() && s_reconnect_at_ms > mock_time);
+        abort_send_ok = true;
+        tick();
+        mock_time = s_reconnect_at_ms + 1;
+        tick();
+        Cmd retry{};
+        assert(aborts == before + 1 && xQueueReceive(s_cmd_q, &retry, 0) == pdTRUE);
+        assert(retry == Cmd::Connect);
+        s_cfg_valid = true;
+        s_cfg_fetched_ms = mock_time;
+        s_cfg_url = "wss://mock";
+        handle_cmd(retry);
+        assert(s_connect_pending && proto().IsConnected());
+        proto().hello_ok_ = true;
+        proto().SetState(State::Idle);
+        handle_proto_event(hello);
+        handle_cmd(Cmd::ToggleListen);
+        assert(s_session_ready && proto().GetState() == State::Listening);
+    }
+
     // Ending takes priority over auto-listen and works before Hello and in any turn.
     connected(false);
     xiaozhi_app_request_conversation(XZ_LISTEN_ONCE);

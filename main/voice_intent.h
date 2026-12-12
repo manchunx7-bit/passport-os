@@ -16,6 +16,8 @@ enum class Source : uint8_t {
     None, Favorites, Daily, Playlist, Search, Radio,
     PodcastSearch, PodcastHot, PodcastRecommended,
     AudiobookSearch, AudiobookHot, AudiobookResume,
+    // QQ Music lists (Favorites, Playlist and Search above serve QQ too).
+    QqHot, QqPop, QqNewSongs, QqGuess,
 };
 
 constexpr size_t kNameBytes = 64;

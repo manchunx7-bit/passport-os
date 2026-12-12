@@ -91,6 +91,8 @@ case "$IDF_VERSION_TEXT" in
     *) echo "警告: 仓库以 ESP-IDF v5.5.3 验证，当前为 ${IDF_VERSION_TEXT:-未知版本}" ;;
 esac
 
+# A failed compile must never proceed to verification of an older image.
+set -e
 if [ "${1:-}" = "release" ]; then
     # Seed from tracked defaults every time. Local sdkconfig may silently retain
     # obsolete TLS/flash options even after sdkconfig.defaults has been updated.

@@ -32,6 +32,11 @@ bool app_registry_request_xiaozhi_conversation(void);
 bool app_registry_end_xiaozhi_conversation(void);
 const char *app_registry_xiaozhi_status(bool *can_end);
 bool app_registry_request_remote_switch(passport_app_id_t id);
+// A null media URL selects NetEase. An accepted request restarts the current
+// music app through its normal worker shutdown and shared-workspace handoff.
+const char *app_registry_open_qq_catalog(const char *host, const char *token, int slot, unsigned version);
+const char *app_registry_request_music(const char *media_url, const char *title,
+                                      const char *artist, int duration_seconds);
 
 // 开机时调用一次:若上次是为进入重型应用而软重启,返回该应用 ID(否则
 // APP_ID_COUNT)。记录读后即清除。
@@ -64,6 +69,8 @@ void app_registry_log_display_state(void);
 void app_registry_keep_awake(void);
 // Caller holds LVGL lock. Wake without switching apps; false during handoff.
 bool app_registry_wake_for_notice(void);
+// May be called from a worker. The registry services this on its next UI tick.
+void app_registry_request_wake(void);
 // Caller holds LVGL lock. Never wait for the lifecycle lock or seize audio.
 bool app_registry_sound_notice(void);
 

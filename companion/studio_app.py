@@ -19,8 +19,9 @@ import webbrowser
 from PIL import Image, ImageDraw
 
 from device_client import DeviceClient, capture_serial_screenshot
-from mic_monitor import WindowsMicMonitor
+from mic_monitor import WindowsMicMonitor, list_capture_devices, set_default_capture_device
 from pairing import PairingStore
+from qqmusic_device import open_music_page, send_selection
 from telemetry import DeviceTelemetry
 from desktop_pet import DesktopPet
 from muse_hub import (
@@ -56,6 +57,7 @@ APP_NAMES = {
     15: "文字清单",
     16: "播客",
     17: "听书",
+    18: "QQ 音乐",
 }
 
 ASSETS_DIR = Path(__file__).resolve().parent / "ui" / "assets"
@@ -66,6 +68,7 @@ HOME_BAND_PATH = ASSETS_DIR / "home_band.png"
 
 
 _CONFIG_LOCK = threading.RLock()
+_STUDIO_VOICE_ROUTE = {"voice_mode": "cable", "audio_device": "CABLE Input"}
 
 
 def _log_warning(msg: str) -> None:
@@ -94,8 +97,7 @@ def _load_config() -> dict[str, Any]:
             "hotkey_mode": "hold",
             "pc_ptt": True,
             "inject_enabled": True,
-            "voice_mode": "cable",
-            "audio_device": "CABLE Input",
+            **_STUDIO_VOICE_ROUTE,
             "auto_capsule": True,
             "auto_virtual_mic": True,
             "ignore_system_settings": True,
@@ -109,6 +111,7 @@ def _load_config() -> dict[str, Any]:
                 voice_raw = raw.get("voice")
                 if isinstance(voice_raw, dict):
                     defaults["voice"].update(voice_raw)
+                    defaults["voice"].update(_STUDIO_VOICE_ROUTE)
                 for k in ("lan_ip", "upstream_port", "monitor_port", "muse_use_monitor", "muse_auto_push_explicit"):
                     if k in raw:
                         defaults[k] = raw[k]
@@ -155,7 +158,7 @@ def _telemetry_path() -> Path:
     return _config_path().with_name("telemetry.jsonl")
 
 
-def _save_config(cfg: dict[str, Any]) -> None:
+def _save_config(cfg: dict[str, Any]) -> bool:
     path = _config_path()
     with _CONFIG_LOCK:
         tmp: Path | None = None
@@ -170,8 +173,10 @@ def _save_config(cfg: dict[str, Any]) -> None:
                 os.fsync(fh.fileno())
             os.replace(tmp, path)
             tmp = None
+            return True
         except Exception as exc:
             _log_warning(f"saving config {path} failed: {exc}")
+            return False
         finally:
             if tmp is not None:
                 try:
@@ -209,6 +214,8 @@ class StudioBackend:
         # Tests build throw-away backends: never write the user's real config from them.
         self.pairing = PairingStore(self.cfg, save_cb=(lambda: _save_config(self.cfg)) if start_background else None)
         self.device = DeviceClient(pairing=self.pairing)
+        self.device.set_voice_realtime(bool(self.cfg["voice"].get("pc_ptt", True) or
+                                           self.cfg["voice"].get("auto_virtual_mic", True)))
         self._volume_lock = threading.Lock()
         self._audible_volume: dict[str, int] = {}
         self.notify_cb = None  # set by the tray: callable(title, message)
@@ -226,6 +233,7 @@ class StudioBackend:
             on_config_change=self._on_pet_config_from_overlay,
         )
         self._start_background = start_background
+        self._voice_config_lock = threading.Lock()
         self.voice = VoiceEngine(voice_session=self.device.voice_session,
                                  lease_enabled=self.device.set_voice_enabled)
         self.voice.update_config(self.cfg["voice"])
@@ -254,6 +262,7 @@ class StudioBackend:
         self._mic_retry_route = ""
         self._mic_next_command = 0.0
         self._last_capture_ts = 0.0
+        self._windows_mic_blocked = False
         self._auto_mic_state: dict[str, Any] = {
             "active": False,
             "mode": "idle",
@@ -485,14 +494,21 @@ class StudioBackend:
         session = self.device.voice_session()
         if self._manual_session is not session or not dev["online"] or not voice["enabled"]:
             self._manual_session = None
+        # Dictation can itself open the Windows capture endpoint. Require an idle
+        # interval before treating occupancy as a fresh background mic request.
+        foreground_voice = (dev.get("status") or {}).get("app") == 2
+        if not windows_demand:
+            self._windows_mic_blocked = False
+        elif foreground_voice or hotkey or self._manual_session is not None or voice.get("ime_mic_settling") or voice.get("loopback_active"):
+            self._windows_mic_blocked = True
         if manual_start or self._manual_session is not None:
             reason = "manual"
         elif hotkey:
             reason = "hotkey"
-        elif windows_demand:
-            reason = "windows_app"
         elif voice.get("loopback_active"):
             reason = "loopback"
+        elif windows_demand and not self._windows_mic_blocked:
+            reason = "windows_app"
         else:
             reason = ""
 
@@ -712,17 +728,23 @@ class StudioBackend:
             return reply
 
     def save_voice_config(self, patch: dict[str, Any]) -> dict[str, Any]:
-        updated = self.voice.update_config(patch)
-        for k in ("auto_virtual_mic", "ignore_system_settings"):
-            if k in patch:
-                updated[k] = bool(patch[k])
-            else:
-                updated[k] = bool(self.cfg["voice"].get(k, True))
-        if "ignore_system_settings" in patch:
-            self.mic_monitor.set_ignore_system_settings(bool(patch["ignore_system_settings"]))
-        self.cfg["voice"] = updated
-        _save_config(self.cfg)
-        return {"ok": True, "config": updated}
+        with self._voice_config_lock:
+            updated = self.voice.snapshot()["config"]
+            for key in updated:
+                if key in patch:
+                    updated[key] = patch[key]
+            updated.update(_STUDIO_VOICE_ROUTE)
+            for key in ("auto_virtual_mic", "ignore_system_settings"):
+                updated[key] = bool(patch.get(key, self.cfg["voice"].get(key, True)))
+            with _CONFIG_LOCK:
+                if not _save_config({**self.cfg, "voice": updated}):
+                    return {"ok": False, "error": "config_write_failed"}
+                self.cfg["voice"] = updated
+            self.voice.update_config(updated)
+            self.device.set_voice_realtime(bool(updated.get("pc_ptt") or updated["auto_virtual_mic"]))
+            if "ignore_system_settings" in patch:
+                self.mic_monitor.set_ignore_system_settings(updated["ignore_system_settings"])
+            return {"ok": True, "config": updated}
 
     def save_muse_config(self, body: dict[str, Any]) -> dict[str, Any]:
         if "lan_ip" in body:
@@ -772,6 +794,45 @@ class StudioBackend:
         return self.device.upload_avatar(blob)
 
 
+def _capture_screenshot(device: DeviceClient) -> tuple[bytes | None, str]:
+    if device.online():
+        png, _ = device.capture_wifi_screen()
+        if png:
+            return png, ""
+    return capture_serial_screenshot()
+
+
+def _save_window_screenshot(device: DeviceClient, window: Any) -> dict[str, Any]:
+    import webview
+
+    png, error = _capture_screenshot(device)
+    if not png:
+        return {"ok": False, "error": error or "未能获取设备截图"}
+    dialog = webview.FileDialog.SAVE if hasattr(webview, "FileDialog") else webview.SAVE_DIALOG
+    selected = window.create_file_dialog(
+        dialog, save_filename="passport-screen.png", file_types=("PNG 图片 (*.png)",)
+    )
+    if not selected:
+        return {"ok": False, "cancelled": True}
+    path = Path(selected if isinstance(selected, str) else selected[0])
+    # Preserve an existing screenshot if writing the new one fails midway.
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as temp:
+            temp_path = Path(temp.name)
+            temp.write(png)
+        os.replace(temp_path, path)
+    except OSError as exc:
+        return {"ok": False, "error": f"保存失败，请检查文件夹权限或磁盘空间（{exc.strerror or exc}）"}
+    finally:
+        if temp_path is not None and temp_path.exists():
+            try:
+                temp_path.unlink()
+            except OSError as exc:
+                _log_warning(f"无法清理截图临时文件 {temp_path}: {exc}")
+    return {"ok": True, "path": str(path)}
+
+
 def create_http_server(
     backend: StudioBackend,
     port: int = 0,
@@ -783,11 +844,14 @@ def create_http_server(
     pet_assets = {
         "/assets/vendor/three.module.min.js": (ui_dir / "assets" / "vendor" / "three.module.min.js", "text/javascript; charset=utf-8"),
         "/assets/pet/pet_app.js": (ui_dir / "assets" / "pet" / "pet_app.js", "text/javascript; charset=utf-8"),
+        "/assets/pet/pet_characters.js": (ui_dir / "assets" / "pet" / "pet_characters.js", "text/javascript; charset=utf-8"),
         "/assets/pet/pet_audio.js": (ui_dir / "assets" / "pet" / "pet_audio.js", "text/javascript; charset=utf-8"),
         "/assets/pet/pet_props.js": (ui_dir / "assets" / "pet" / "pet_props.js", "text/javascript; charset=utf-8"),
+        "/assets/pet/pet_plush.js": (ui_dir / "assets" / "pet" / "pet_plush.js", "text/javascript; charset=utf-8"),
         "/assets/pet/char_cat.js": (ui_dir / "assets" / "pet" / "char_cat.js", "text/javascript; charset=utf-8"),
         "/assets/pet/char_shiba.js": (ui_dir / "assets" / "pet" / "char_shiba.js", "text/javascript; charset=utf-8"),
-        "/assets/pet/char_frog.js": (ui_dir / "assets" / "pet" / "char_frog.js", "text/javascript; charset=utf-8"),
+        "/assets/pet/char_rabbit.js": (ui_dir / "assets" / "pet" / "char_rabbit.js", "text/javascript; charset=utf-8"),
+        "/assets/pet/char_penguin.js": (ui_dir / "assets" / "pet" / "char_penguin.js", "text/javascript; charset=utf-8"),
         "/assets/pet/char_xiaozhi.js": (ui_dir / "assets" / "pet" / "char_xiaozhi.js", "text/javascript; charset=utf-8"),
     }
 
@@ -822,6 +886,17 @@ def create_http_server(
             if not isinstance(body, dict):
                 raise ValueError("expected JSON object")
             return body
+
+        def _capture_devices(self, endpoint_id: str | None = None) -> None:
+            try:
+                if endpoint_id is None:
+                    snapshot = list_capture_devices()
+                else:
+                    snapshot = set_default_capture_device(endpoint_id)
+            except (OSError, ValueError, RuntimeError) as exc:
+                self._send_json(200, {"ok": False, "error": str(exc)})
+                return
+            self._send_json(200, {"ok": True, **snapshot})
 
         def do_GET(self) -> None:  # noqa: N802
             if not self._local_request():
@@ -869,6 +944,7 @@ def create_http_server(
                 "/assets/logo.svg": (LOGO_SVG_PATH, "image/svg+xml; charset=utf-8"),
                 "/assets/logo.png": (LOGO_PNG_PATH, "image/png"),
                 "/assets/home_band.png": (HOME_BAND_PATH, "image/png"),
+                "/assets/pet/portraits.webp": (ui_dir / "assets" / "pet" / "portraits.webp", "image/webp"),
             }
             if parsed.path in static_assets:
                 asset_path, mime = static_assets[parsed.path]
@@ -885,7 +961,11 @@ def create_http_server(
                 return
 
             if parsed.path == "/api/state":
-                self._send_json(200, backend.state_payload())
+                state = backend.state_payload()
+                is_maximized = (window_ctrl or {}).get("is_maximized")
+                if is_maximized:
+                    state["window_maximized"] = is_maximized()
+                self._send_json(200, state)
                 return
 
             if parsed.path == "/api/telemetry":
@@ -898,6 +978,9 @@ def create_http_server(
                 return
             if parsed.path == "/api/wave":
                 self._send_json(200, backend.voice.snapshot())
+                return
+            if parsed.path == "/api/voice/capture-devices":
+                self._capture_devices()
                 return
 
             if parsed.path == "/api/muse/diagnose":
@@ -963,12 +1046,7 @@ def create_http_server(
                 return
 
             if parsed.path == "/api/screenshot":
-                png = None
-                if backend.device.online():
-                    png, _ = backend.device.capture_wifi_screen()
-                msg = "无线截屏失败"
-                if png is None:
-                    png, msg = capture_serial_screenshot()
+                png, msg = _capture_screenshot(backend.device)
                 if png:
                     self.send_response(200)
                     self.send_header("Content-Type", "image/png")
@@ -1020,6 +1098,21 @@ def create_http_server(
                 }))
                 return
 
+            if parsed.path == "/api/remote/music/qq/open":
+                self._send_json(200, open_music_page(self.server.server_address[1], backend.device))
+                return
+
+            if parsed.path == "/api/remote/music/qq/play":
+                self._send_json(200, send_selection(backend.device, body))
+                return
+
+            if parsed.path == "/api/remote/music/netease":
+                res = backend.device.rpc("music_netease", {}, retries=1)
+                if res.get("error") == "unknown_op":
+                    res = backend.device.rpc("app_open", {"app": 13}, retries=1)
+                self._send_json(200, res)
+                return
+
             if parsed.path == "/api/remote/app":
                 res = backend.device.rpc("app_open", {"app": int(body.get("app", 6))})
                 self._send_json(200, res)
@@ -1032,6 +1125,14 @@ def create_http_server(
 
             if parsed.path == "/api/voice/config":
                 self._send_json(200, backend.save_voice_config(body))
+                return
+
+            if parsed.path == "/api/voice/capture-devices":
+                endpoint_id = body.get("endpoint_id")
+                if not isinstance(endpoint_id, str) or not endpoint_id.strip():
+                    self._send_json(400, {"ok": False, "error": "请选择麦克风"})
+                else:
+                    self._capture_devices(endpoint_id)
                 return
 
             if parsed.path == "/api/voice/toggle":
@@ -1156,7 +1257,7 @@ def create_http_server(
 
             if parsed.path == "/api/window/action":
                 act = str(body.get("action") or "")
-                fn = window_ctrl.get(act) if isinstance(window_ctrl, dict) and act != "is_visible" else None
+                fn = (window_ctrl or {}).get(act) if act in {"minimize", "toggle_maximize", "hide", "quit"} else None
                 if callable(fn):
                     res = fn()
                     self._send_json(200, res if isinstance(res, dict) else {"ok": True, "maximized": bool(res)})
@@ -1306,6 +1407,11 @@ def run_desktop_app(port: int = 0, browser_only: bool = False, headless_check: b
         background_color="#EEF2F8",
     )
 
+    def save_screenshot():
+        return _save_window_screenshot(backend.device, window)
+
+    window.expose(save_screenshot)
+
     def _on_shown():
         if sys.platform == "win32":
             try:
@@ -1416,6 +1522,7 @@ def run_desktop_app(port: int = 0, browser_only: bool = False, headless_check: b
         "toggle_maximize": _win_toggle_maximize,
         "hide": _win_hide,
         "is_visible": lambda: win_state["visible"],
+        "is_maximized": lambda: win_state["maximized"],
         "quit": _win_quit,
     })
 

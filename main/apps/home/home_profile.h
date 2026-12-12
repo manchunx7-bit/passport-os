@@ -59,6 +59,7 @@ uint32_t home_profile_version(void);
 esp_err_t home_profile_set_text(const home_profile_t *in);
 
 bool home_profile_has_avatar(void);
+size_t home_profile_avatar_size(void);
 
 // 把 SPIFFS 里的头像读进 dst(需 HOME_AVATAR_MAX_BYTES 字节)。调用方不得持有
 // LVGL 锁(文件读取可达几十毫秒)。首次调用会挂载 storage 分区。

@@ -114,6 +114,7 @@ public:
     // ==================== Power ====================
     
     void SetPowerSaveLevel(WifiPowerSaveLevel level);
+    void SetVoiceLowLatency(bool required);
 
     // Key press / app open while offline: rescan without waiting for backoff.
     void ScanNow();
@@ -131,6 +132,7 @@ public:
     WifiManager& operator=(const WifiManager&) = delete;
 
 private:
+    void ApplyPowerSaveLocked();
     WifiManager();
     ~WifiManager();
 
@@ -138,12 +140,10 @@ private:
     void CheckInternet();
     void InvalidateInternet();
     static void InternetWorker(void *arg);
-    static uint32_t NetworkHash(const std::string &ssid);
-    void AllowNetwork(const std::string &ssid);
+    std::mutex internet_mutex_;
     std::atomic<InternetStatus> internet_status_{InternetStatus::Offline};
     std::atomic<unsigned> network_generation_{0};
-    std::atomic<bool> internet_worker_{false};
-    std::atomic<uint32_t> excluded_[10]{};
+    bool internet_worker_ = false;  // guarded by internet_mutex_
 
     WifiManagerConfig config_;
     std::unique_ptr<WifiStation> station_;
@@ -156,6 +156,7 @@ private:
     // 期望省电档:station 未运行时 SetPowerSaveLevel 只记这里,StartStation 重放。
     // 默认 BALANCED 等价 IDF 默认 MIN_MODEM,保持历史行为。
     WifiPowerSaveLevel desired_ps_level_ = WifiPowerSaveLevel::BALANCED;
+    bool voice_low_latency_ = false;
     bool scan_idle_ = false;  // replayed by StartStation like desired_ps_level_
 
     std::function<void(WifiEvent, const std::string&)> event_callback_;

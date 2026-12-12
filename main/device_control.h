@@ -46,6 +46,14 @@ void response_sent(uint64_t token, bool sent);
 void cancel_session();
 size_t tool_count();
 const char *tool_schema(size_t index);
+// "打开音乐" and unnamed music requests: the most recently used music app,
+// or the other one while that is disabled.
+passport_app_id_t default_music_app();
+inline passport_app_id_t pick_music_app(bool qq_last, uint32_t disabled_mask) {
+    const passport_app_id_t last = qq_last ? APP_ID_QQ_MUSIC : APP_ID_NETEASE;
+    const passport_app_id_t other = qq_last ? APP_ID_NETEASE : APP_ID_QQ_MUSIC;
+    return (disabled_mask & (1u << last)) && !(disabled_mask & (1u << other)) ? other : last;
+}
 // Returns an MCP result object, or empty for a tool owned by another module.
 std::string call(const char *name, const cJSON *arguments, uint64_t token);
 }

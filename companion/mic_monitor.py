@@ -1,9 +1,10 @@
-"""Pure-ctypes Windows WASAPI capture session monitor for CABLE Output auto-mic activation."""
+"""Windows recording endpoints and WASAPI capture sessions, using Core Audio via ctypes."""
 
 from __future__ import annotations
 
 import ctypes
 from ctypes import wintypes
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import sys
@@ -78,6 +79,8 @@ if sys.platform == "win32":
 
     _CLSID_MMDeviceEnumerator = _make_guid("{BCDE0395-E52F-467C-8E3D-C4579291692E}")
     _IID_IMMDeviceEnumerator = _make_guid("{A95664D2-9614-4F35-A746-DE8DB63617E6}")
+    _CLSID_PolicyConfigClient = _make_guid("{870AF99C-171D-4F9E-AF0D-E63DF40C2BC9}")
+    _IID_IPolicyConfig = _make_guid("{F8679F50-850A-41CF-9C72-430F290290C8}")
     _IID_IAudioSessionManager2 = _make_guid("{77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F}")
     _IID_IAudioSessionControl2 = _make_guid("{BFB7FF88-7239-4FC9-8FA2-07C950BE9C6D}")
     _PKEY_Device_FriendlyName = _PROPERTYKEY(
@@ -100,6 +103,101 @@ if sys.platform == "win32":
             except Exception:
                 pass
 
+    def _check_hr(hr: int, action: str) -> None:
+        if hr < 0:
+            raise OSError(f"{action}失败（Windows 0x{hr & 0xffffffff:08X}）")
+
+    def _create_instance(clsid: _GUID, iid: _GUID) -> ctypes.c_void_p:
+        ptr = ctypes.c_void_p()
+        hr = ctypes.windll.ole32.CoCreateInstance(
+            ctypes.byref(clsid), None, 23, ctypes.byref(iid), ctypes.byref(ptr)
+        )
+        _check_hr(hr, "打开 Windows 音频服务")
+        return ptr
+
+    def _capture_collection(enum_ptr: ctypes.c_void_p) -> ctypes.c_void_p:
+        collection = ctypes.c_void_p()
+        hr = _vcall(enum_ptr, 3, ctypes.c_long, ctypes.c_int, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p))(
+            enum_ptr, 1, 1, ctypes.byref(collection)  # eCapture, DEVICE_STATE_ACTIVE
+        )
+        _check_hr(hr, "获取录音设备列表")
+        return collection
+
+    def _collection_count(collection: ctypes.c_void_p) -> int:
+        count = wintypes.UINT()
+        hr = _vcall(collection, 3, ctypes.c_long, ctypes.POINTER(wintypes.UINT))(collection, ctypes.byref(count))
+        _check_hr(hr, "读取录音设备数量")
+        return count.value
+
+    def _collection_item(collection: ctypes.c_void_p, index: int) -> ctypes.c_void_p:
+        device = ctypes.c_void_p()
+        hr = _vcall(collection, 4, ctypes.c_long, wintypes.UINT, ctypes.POINTER(ctypes.c_void_p))(
+            collection, index, ctypes.byref(device)
+        )
+        return device if hr >= 0 else ctypes.c_void_p()
+
+    def _friendly_name(device: ctypes.c_void_p) -> str:
+        store = ctypes.c_void_p()
+        hr = _vcall(device, 4, ctypes.c_long, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p))(
+            device, 0, ctypes.byref(store)
+        )
+        if hr < 0:
+            return ""
+        value = _PROPVARIANT()
+        try:
+            hr = _vcall(store, 5, ctypes.c_long, ctypes.POINTER(_PROPERTYKEY), ctypes.POINTER(_PROPVARIANT))(
+                store, ctypes.byref(_PKEY_Device_FriendlyName), ctypes.byref(value)
+            )
+            if hr >= 0 and value.vt == 31 and value.pwszVal:  # VT_LPWSTR
+                return ctypes.wstring_at(value.pwszVal)
+            return ""
+        finally:
+            _OLE32.PropVariantClear(ctypes.byref(value))
+            _release(store)
+
+    def _endpoint_id(device: ctypes.c_void_p) -> str:
+        value = ctypes.c_void_p()
+        hr = _vcall(device, 5, ctypes.c_long, ctypes.POINTER(ctypes.c_void_p))(device, ctypes.byref(value))
+        _check_hr(hr, "读取麦克风标识")
+        try:
+            return ctypes.wstring_at(value)
+        finally:
+            ctypes.windll.ole32.CoTaskMemFree(value)
+
+    def _capture_rows(enum_ptr: ctypes.c_void_p) -> list[dict[str, str]]:
+        rows = []
+        collection = _capture_collection(enum_ptr)
+        try:
+            for index in range(_collection_count(collection)):
+                device = _collection_item(collection, index)
+                if device:
+                    try:
+                        endpoint_id = _endpoint_id(device)
+                        rows.append({"id": endpoint_id, "name": _friendly_name(device) or endpoint_id})
+                    finally:
+                        _release(device)
+            return rows
+        finally:
+            _release(collection)
+
+    def _default_capture_id(enum_ptr: ctypes.c_void_p, role: int) -> str:
+        device = ctypes.c_void_p()
+        hr = _vcall(enum_ptr, 4, ctypes.c_long, ctypes.c_int, ctypes.c_int, ctypes.POINTER(ctypes.c_void_p))(
+            enum_ptr, 1, role, ctypes.byref(device)  # IMMDeviceEnumerator::GetDefaultAudioEndpoint(eCapture)
+        )
+        if hr & 0xffffffff == 0x80070490:  # E_NOTFOUND when no default is present
+            return ""
+        _check_hr(hr, "读取默认麦克风")
+        try:
+            return _endpoint_id(device)
+        finally:
+            _release(device)
+
+    def _write_default(policy: ctypes.c_void_p, endpoint_id: str, role: int) -> None:
+        # IPolicyConfig::SetDefaultEndpoint (Windows 10/11).
+        hr = _vcall(policy, 13, ctypes.c_long, ctypes.c_wchar_p, ctypes.c_int)(policy, endpoint_id, role)
+        _check_hr(hr, "切换 Windows 默认麦克风")
+
     def _pid_to_exe(pid: int) -> str:
         if pid <= 0:
             return "pid-0"
@@ -116,69 +214,20 @@ if sys.platform == "win32":
             _KERNEL32.CloseHandle(handle)
 
     def _probe_wasapi_capture(capture_substr: str) -> tuple[bool, str, list[dict[str, Any]]]:
-        enum_ptr = ctypes.c_void_p()
-        hr = _OLE32.CoCreateInstance(
-            ctypes.byref(_CLSID_MMDeviceEnumerator),
-            None,
-            23,  # CLSCTX_ALL
-            ctypes.byref(_IID_IMMDeviceEnumerator),
-            ctypes.byref(enum_ptr),
-        )
-        if hr != 0 or not enum_ptr.value:
-            raise OSError(f"CoCreateInstance IMMDeviceEnumerator failed: {hr:#x}")
-
+        enum_ptr = _create_instance(_CLSID_MMDeviceEnumerator, _IID_IMMDeviceEnumerator)
         coll_ptr = ctypes.c_void_p()
         found_dev = False
         found_name = ""
         sessions: list[dict[str, Any]] = []
         try:
-            hr = _vcall(
-                enum_ptr, 3, ctypes.c_long, ctypes.c_int, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p)
-            )(enum_ptr, 1, 1, ctypes.byref(coll_ptr))  # eCapture=1, DEVICE_STATE_ACTIVE=1
-            if hr != 0 or not coll_ptr.value:
-                return False, "", []
-            cnt = wintypes.UINT(0)
-            _vcall(coll_ptr, 3, ctypes.c_long, ctypes.POINTER(wintypes.UINT))(coll_ptr, ctypes.byref(cnt))
+            coll_ptr = _capture_collection(enum_ptr)
             needle = capture_substr.lower()
-
-            for i in range(cnt.value):
-                dev_ptr = ctypes.c_void_p()
-                if (
-                    _vcall(coll_ptr, 4, ctypes.c_long, wintypes.UINT, ctypes.POINTER(ctypes.c_void_p))(
-                        coll_ptr, i, ctypes.byref(dev_ptr)
-                    )
-                    != 0
-                    or not dev_ptr.value
-                ):
+            for i in range(_collection_count(coll_ptr)):
+                dev_ptr = _collection_item(coll_ptr, i)
+                if not dev_ptr:
                     continue
                 try:
-                    name = ""
-                    store_ptr = ctypes.c_void_p()
-                    if (
-                        _vcall(dev_ptr, 4, ctypes.c_long, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p))(
-                            dev_ptr, 0, ctypes.byref(store_ptr)
-                        )
-                        == 0
-                        and store_ptr.value
-                    ):
-                        try:
-                            pv = _PROPVARIANT()
-                            if (
-                                _vcall(
-                                    store_ptr,
-                                    5,
-                                    ctypes.c_long,
-                                    ctypes.POINTER(_PROPERTYKEY),
-                                    ctypes.POINTER(_PROPVARIANT),
-                                )(store_ptr, ctypes.byref(_PKEY_Device_FriendlyName), ctypes.byref(pv))
-                                == 0
-                            ):
-                                if pv.vt == 31 and pv.pwszVal:
-                                    name = ctypes.wstring_at(pv.pwszVal)
-                                _OLE32.PropVariantClear(ctypes.byref(pv))
-                        finally:
-                            _release(store_ptr)
-
+                    name = _friendly_name(dev_ptr)
                     if needle not in name.lower():
                         continue
                     found_dev = True
@@ -273,6 +322,77 @@ if sys.platform == "win32":
         finally:
             _release(coll_ptr)
             _release(enum_ptr)
+
+
+_CAPTURE_LOCK = threading.Lock()
+_CAPTURE_ROLES = (0, 1, 2)  # eConsole, eMultimedia, eCommunications
+
+
+@contextmanager
+def _capture_enumerator():
+    if sys.platform != "win32":
+        raise OSError("切换系统默认麦克风仅支持 Windows")
+    # The caller can be a request worker or a thread already initialized as STA.
+    hr = ctypes.windll.ole32.CoInitializeEx(None, 0)
+    if (hr & 0xffffffff) != 0x80010106:  # RPC_E_CHANGED_MODE: use the existing apartment
+        _check_hr(hr, "初始化 Windows 音频服务")
+    try:
+        enumerator = _create_instance(_CLSID_MMDeviceEnumerator, _IID_IMMDeviceEnumerator)
+        try:
+            yield enumerator
+        finally:
+            _release(enumerator)
+    finally:
+        if hr >= 0:
+            ctypes.windll.ole32.CoUninitialize()
+
+
+def list_capture_devices() -> dict[str, Any]:
+    with _CAPTURE_LOCK, _capture_enumerator() as enumerator:
+        return {
+            "devices": _capture_rows(enumerator),
+            "default_id": _default_capture_id(enumerator, 0),
+            "communications_id": _default_capture_id(enumerator, 2),
+        }
+
+
+def _role_defaults(enumerator: ctypes.c_void_p) -> tuple[str, ...]:
+    return tuple(_default_capture_id(enumerator, role) for role in _CAPTURE_ROLES)
+
+
+def set_default_capture_device(endpoint_id: str) -> dict[str, Any]:
+    with _CAPTURE_LOCK, _capture_enumerator() as enumerator:
+        devices = _capture_rows(enumerator)
+        if not any(row["id"] == endpoint_id for row in devices):
+            raise ValueError("所选麦克风已不可用，请重新选择")
+        previous = _role_defaults(enumerator)
+        wanted = (endpoint_id,) * len(_CAPTURE_ROLES)
+        if previous != wanted:
+            policy = _create_instance(_CLSID_PolicyConfigClient, _IID_IPolicyConfig)
+            try:
+                for role in _CAPTURE_ROLES:
+                    if previous[role] != endpoint_id:
+                        _write_default(policy, endpoint_id, role)
+                if _role_defaults(enumerator) != wanted:
+                    raise OSError("Windows 未将所选麦克风设为默认设备")
+            except OSError as exc:
+                # Windows may couple roles. Re-read each before restoring it.
+                for role, old_id in enumerate(previous):
+                    try:
+                        if old_id and old_id != endpoint_id and _default_capture_id(enumerator, role) == endpoint_id:
+                            _write_default(policy, old_id, role)
+                    except OSError:
+                        continue
+                try:
+                    restored = _role_defaults(enumerator) == previous
+                except OSError:
+                    restored = False
+                if not restored:
+                    raise OSError(f"{exc}。未能恢复全部默认麦克风设置，请重新选择") from exc
+                raise
+            finally:
+                _release(policy)
+        return {"devices": devices, "default_id": endpoint_id, "communications_id": endpoint_id}
 
 
 class WindowsMicMonitor:

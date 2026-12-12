@@ -7,6 +7,7 @@
 #include "apps/netease/netease_controls.h"
 #include "apps/netease/netease_lyrics.h"
 #include "apps/netease/netease_player.h"
+#include "apps/netease/qq_menu.h"
 #include "audio_workspace.h"
 
 #include <cstddef>
@@ -21,9 +22,18 @@ constexpr size_t kVisibleRows = 7;
 
 struct Model {
     PlayerTasks tasks;
-    uint64_t ids[kMaxTracks];
-    Song page[kPageSize];
-    Playlist lists[kMaxLists];
+    union {
+        uint64_t ids[kMaxTracks];
+        QqMenu qq_menu;
+    };
+    union {
+        Song page[kPageSize];
+        char qq_url[1024];             // QQ sessions never use the NetEase track page
+    };
+    union {
+        Playlist lists[kMaxLists];
+        qq_catalog::Page qq_incoming;  // filled off-lock, published as one complete page
+    };
     Song now;
 
     Page page_id;
@@ -48,6 +58,7 @@ struct Model {
     int16_t now_index;        // index in ids of the playing track, -1 none
     bool paused;
     bool session;             // decoder session running
+    bool qq, ended;
     char player_note[40];     // "已跳过无法播放的歌曲" etc.
     bool volume_notice;
     uint32_t volume_until_ms;
@@ -58,6 +69,10 @@ struct Model {
 
     alignas(4) uint8_t lyrics[1];  // remainder of the block, see lyrics_bytes()
 };
+
+static_assert(sizeof(QqMenu) <= sizeof(Model::ids));
+static_assert(sizeof(qq_catalog::Page) <= sizeof(Model::lists));
+static_assert(sizeof(Model::qq_url) <= sizeof(Model::page));
 
 constexpr size_t lyrics_bytes() { return audio_workspace::music::kModelBytes - offsetof(Model, lyrics); }
 static_assert(lyrics_bytes() >= 2048, "model leaves too little room for lyrics");

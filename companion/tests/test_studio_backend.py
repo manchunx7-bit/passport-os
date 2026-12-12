@@ -8,6 +8,7 @@ from pathlib import Path
 import socket
 import struct
 import sys
+import tempfile
 import threading
 import unittest
 import urllib.error
@@ -21,6 +22,7 @@ from PIL import Image
 
 from device_client import DeviceClient
 from mic_monitor import WindowsMicMonitor, filter_active_sessions
+from qqmusic_device import play_on_device
 from muse_hub import MuseProxyMonitor, _is_usable_lan_ipv4
 from portrait_encoder import (
     decode_portrait_to_png,
@@ -28,9 +30,35 @@ from portrait_encoder import (
     encode_pt37_rgb565,
     render_preset_image,
 )
-from studio_app import LOGO_ICO_PATH, StudioBackend, build_tray_icon_image, create_http_server
+from studio_app import LOGO_ICO_PATH, StudioBackend, _save_window_screenshot, build_tray_icon_image, create_http_server
 from voice_auth import VoiceSession
 from voice_engine import TYPE_EVENT, VoiceEngine, compute_pcm_bars, decode_adpcm_block, upsample_16k_to_48k
+
+
+class ScreenshotSaveTests(unittest.TestCase):
+    def test_native_save_confirms_write_and_preserves_existing_file_on_failure(self) -> None:
+        window, device = mock.Mock(), mock.Mock()
+        device.capture_wifi_screen.return_value = (b"new image", {})
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "screen.png"
+            path.write_bytes(b"original")
+            window.create_file_dialog.return_value = None
+            self.assertTrue(_save_window_screenshot(device, window)["cancelled"])
+            window.create_file_dialog.return_value = (str(path),)
+            with mock.patch("studio_app.os.replace", side_effect=PermissionError("fixture")):
+                self.assertFalse(_save_window_screenshot(device, window)["ok"])
+            self.assertEqual(path.read_bytes(), b"original")
+            self.assertEqual(list(path.parent.iterdir()), [path])
+            self.assertEqual(_save_window_screenshot(device, window), {"ok": True, "path": str(path)})
+            self.assertEqual(path.read_bytes(), b"new image")
+
+    def test_capture_failure_skips_save_dialog(self) -> None:
+        window, device = mock.Mock(), mock.Mock()
+        device.capture_wifi_screen.return_value = (None, {})
+        with mock.patch("studio_app.capture_serial_screenshot", return_value=(None, "未检测到串口设备")):
+            result = _save_window_screenshot(device, window)
+        self.assertEqual(result, {"ok": False, "error": "未检测到串口设备"})
+        window.create_file_dialog.assert_not_called()
 
 
 class PortraitEncoderTests(unittest.TestCase):
@@ -216,6 +244,27 @@ class MuseHubTests(unittest.TestCase):
 
 
 class VoiceAndHttpTests(unittest.TestCase):
+    def test_studio_uses_virtual_cable_with_legacy_audio_preferences(self) -> None:
+        legacy = {"voice_mode": "monitor", "audio_device": "USB speaker", "hotkey_key": "f9"}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "studio-config.json"
+            path.write_text(json.dumps({"voice": legacy}), encoding="utf-8")
+            with mock.patch("studio_app._config_path", return_value=path), mock.patch("voice_engine._VirtualCableSink"):
+                backend = StudioBackend(start_background=False)
+                try:
+                    cfg = backend.voice.snapshot()["config"]
+                    self.assertEqual((cfg["voice_mode"], cfg["audio_device"]), ("cable", "CABLE Input"))
+                    self.assertEqual(cfg["hotkey_key"], "f9")
+
+                    result = backend.save_voice_config({**legacy, "hotkey_mode": "tap"})
+                    self.assertTrue(result["ok"])
+                    saved = json.loads(path.read_text(encoding="utf-8"))["voice"]
+                    self.assertEqual(saved, result["config"])
+                    self.assertEqual((saved["voice_mode"], saved["audio_device"]), ("cable", "CABLE Input"))
+                    self.assertEqual((saved["hotkey_key"], saved["hotkey_mode"]), ("f9", "tap"))
+                finally:
+                    backend.stop()
+
     def test_adpcm_and_rms_bars(self) -> None:
         # 4B header (predictor=1000, index=10) + 800B zero codes -> 1600 samples
         block = struct.pack("<hBB", 1000, 10, 0) + b"\x00" * 800
@@ -376,7 +425,7 @@ class VoiceAndHttpTests(unittest.TestCase):
             self.assertIn("/assets/logo.svg", html)
             self.assertIn("/favicon.ico", html)
             self.assertNotIn("museDiagSteps", html)
-            markup = html.split("<script>", 1)[0]
+            markup = html.split("<script", 1)[0]
             self.assertNotIn("`", markup)
             for forbidden in ("方案 B", "方案B", "PT37", "PT35", "heap_ok=1", "像素猫", "极简人像", "宇航员", "panXSlider", "panYSlider"):
                 self.assertNotIn(forbidden, html)
@@ -488,6 +537,41 @@ class VoiceAndHttpTests(unittest.TestCase):
             server.server_close()
             backend.stop()
 
+    def test_qq_selection_uses_paired_device_and_netease_handles_older_firmware(self) -> None:
+        backend = StudioBackend(start_background=False)
+        server = create_http_server(backend)
+        port = server.server_address[1]
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        selection = ("/media/" + "a" * 32, "测试曲", "歌手", 73)
+        try:
+            with mock.patch.dict("os.environ", {"PASSPORT_QQ_STUDIO_PORT": str(port)}), \
+                    mock.patch.object(backend.device, "online", return_value=True), \
+                    mock.patch.object(backend.device, "auth_snapshot", return_value={"required": True, "paired": True}) as auth, \
+                    mock.patch.object(backend.device, "rpc", return_value={"ok": True}) as rpc:
+                self.assertTrue(play_on_device(*selection)["ok"])
+                rpc.assert_called_once_with("qq_play", {"media": selection[0], "port": 18767,
+                                            "title": "测试曲", "artist": "歌手", "duration": 73}, retries=1)
+                rpc.reset_mock()
+                self.assertEqual(play_on_device("https://other.invalid", *selection[1:])["error"], "bad_args")
+                auth.return_value["paired"] = False
+                self.assertEqual(play_on_device(*selection)["error"], "not_paired")
+                rpc.assert_not_called()
+                auth.return_value["paired"] = True
+                rpc.return_value = {"ok": False, "error": "unknown_op"}
+                self.assertIn("固件", play_on_device(*selection)["message"])
+                rpc.reset_mock()
+                rpc.side_effect = [{"ok": False, "error": "unknown_op"}, {"ok": True}]
+                req = urllib.request.Request(f"http://127.0.0.1:{port}/api/remote/music/netease",
+                                             data=b"{}", headers={"Content-Type": "application/json"})
+                with urllib.request.urlopen(req, timeout=2) as res:
+                    self.assertTrue(json.load(res)["ok"])
+                self.assertEqual(rpc.call_args_list, [mock.call("music_netease", {}, retries=1),
+                                                      mock.call("app_open", {"app": 13}, retries=1)])
+        finally:
+            server.shutdown()
+            server.server_close()
+            backend.stop()
+
     def test_app_switch_sends_explicit_state_to_paired_device(self) -> None:
         backend = StudioBackend(start_background=False)
         server = create_http_server(backend, port=0)
@@ -543,6 +627,24 @@ class VoiceAndHttpTests(unittest.TestCase):
         finally:
             host.close()
             worker.join(3)
+
+    def test_voice_save_failure_preserves_current_and_persisted_settings(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "studio-config.json"
+            with mock.patch("studio_app._config_path", return_value=path):
+                backend = StudioBackend(start_background=False)
+                try:
+                    self.assertTrue(backend.save_voice_config({"hotkey_key": "f9"})["ok"])
+                    with mock.patch("studio_app.os.replace", side_effect=PermissionError("fixture")), \
+                         mock.patch("studio_app._log_warning"):
+                        result = backend.save_voice_config({"hotkey_key": "f10", "pc_ptt": False})
+                    self.assertEqual(result, {"ok": False, "error": "config_write_failed"})
+                    for config in (backend.cfg["voice"], backend.voice.snapshot()["config"],
+                                   json.loads(path.read_text(encoding="utf-8"))["voice"]):
+                        self.assertEqual(config["hotkey_key"], "f9")
+                        self.assertTrue(config["pc_ptt"])
+                finally:
+                    backend.stop()
 
     def test_muse_pre_connect_ready_and_auto_sync(self) -> None:
         import tempfile
@@ -620,6 +722,11 @@ class VoiceAndHttpTests(unittest.TestCase):
     def test_pet_3d_routes_and_action_api(self) -> None:
         import urllib.error
 
+        config_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(config_dir.cleanup)
+        config_path = mock.patch("studio_app._config_path", return_value=Path(config_dir.name) / "studio.json")
+        config_path.start()
+        self.addCleanup(config_path.stop)
         backend = StudioBackend(start_background=False)
         srv = create_http_server(backend, port=0)
         port = srv.server_address[1]
@@ -630,9 +737,13 @@ class VoiceAndHttpTests(unittest.TestCase):
                 ("/pet", b"AI Passport 3D Pet"),
                 ("/assets/vendor/three.module.min.js", b"WebGLRenderer"),
                 ("/assets/pet/pet_app.js", b"RongrongCat3D"),
+                ("/assets/pet/pet_characters.js", b"CHARACTER_META"),
+                ("/assets/pet/portraits.webp", b"WEBP"),
+                ("/assets/pet/pet_plush.js", b"PlushFurSystem"),
                 ("/assets/pet/char_cat.js", b"RongrongCat3D"),
                 ("/assets/pet/char_shiba.js", b"ShibaDog3D"),
-                ("/assets/pet/char_frog.js", b"MilkFrog3D"),
+                ("/assets/pet/char_rabbit.js", b"LopRabbit3D"),
+                ("/assets/pet/char_penguin.js", b"AuroraPenguin3D"),
                 ("/assets/pet/char_xiaozhi.js", b"XiaozhiBot3D"),
                 ("/assets/pet/pet_props.js", b"Desk3D"),
                 ("/assets/pet/pet_audio.js", b"PetAudio"),

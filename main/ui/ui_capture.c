@@ -91,7 +91,7 @@ static void dump_hex(const uint8_t *data, uint32_t len, uint32_t *line_idx) {
     }
 }
 
-void ui_capture_dump_hex(void) {
+void ui_capture_dump_hex(bool audio_active) {
     lv_display_t *disp = lv_display_get_default();
     if (disp == NULL) {
         printf("--SHOT-ERR no-display--\n");
@@ -106,8 +106,10 @@ void ui_capture_dump_hex(void) {
     const size_t stride = (size_t)SHOT_W * 2u;
     uint8_t *buf = NULL;
     int32_t rows = 0;
-    const int32_t candidates[] = {32, 16, 8, 4};
+    const int32_t candidates[] = {32, 16, 8, 4, 2};
     for (unsigned i = 0; i < sizeof(candidates) / sizeof(candidates[0]); ++i) {
+        // Leave the network and codec room to allocate while the capture is in flight.
+        if (audio_active && candidates[i] > 4) continue;
         buf = (uint8_t *)heap_caps_malloc(stride * (size_t)candidates[i],
                                           MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
         if (buf != NULL) {

@@ -40,12 +40,18 @@ constexpr char kDesktopAgent[] =
     "Chrome/91.0.4472.164 NeteaseMusicDesktop/3.1.29.205117";
 constexpr char kOsVersion[] = "Microsoft-Windows-10-Professional-build-19045-64bit";
 constexpr char kAppVersion[] = "3.1.17.204416";
-constexpr int64_t kRequestDeadlineUs = 20 * 1000 * 1000;
+struct HttpTimeout {
+    int io_ms;
+    int64_t deadline_us;
+};
+constexpr HttpTimeout kRequestTimeout{5000, 20000000};
+// Lyrics are optional and fetched on the way to first PCM.
+constexpr HttpTimeout kLyricTimeout{1200, 2000000};
 char s_device_id[40] = "";
-// TLS needs one ~9 KiB record buffer plus handshake scratch. Refuse early
+// TLS needs one ~17 KiB record buffer plus handshake scratch. Refuse early
 // rather than fail half way through a handshake on a fragmented heap.
-constexpr size_t kTlsLargestBlock = 12 * 1024;
-constexpr size_t kTlsFree = 36 * 1024;
+constexpr size_t kTlsLargestBlock = 20 * 1024;
+constexpr size_t kTlsFree = 44 * 1024;
 
 struct Request {
     char *cookie_out;
@@ -71,7 +77,8 @@ esp_err_t on_event(esp_http_client_event_t *event) {
 // GET (or POST a form body) and stream the reply into scanner.
 // cookie: the full Cookie header value, or null.
 Result request_json(const char *url, const char *cookie, const char *form, const char *agent,
-                    JsonScanner &scanner, Cancelled cancelled, char *cookie_out, size_t cookie_capacity) {
+                    JsonScanner &scanner, Cancelled cancelled, char *cookie_out, size_t cookie_capacity,
+                    HttpTimeout timeout = kRequestTimeout) {
     if (cancelled && cancelled()) return Result::Cancelled;
     const bool tls = std::strncmp(url, "https://", 8) == 0;
     if (tls && (heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) < kTlsLargestBlock ||
@@ -89,7 +96,7 @@ Result request_json(const char *url, const char *cookie, const char *form, const
 #endif
     esp_http_client_config_t cfg{};
     cfg.url = url;
-    cfg.timeout_ms = 5000;
+    cfg.timeout_ms = timeout.io_ms;
     cfg.buffer_size = tls ? 1024 : 4096;
     cfg.buffer_size_tx = 2048;  // request line + ~1.1 KB login cookie
     cfg.user_agent = agent;
@@ -111,7 +118,7 @@ Result request_json(const char *url, const char *cookie, const char *form, const
     if (cookie && cookie[0]) esp_http_client_set_header(client, "Cookie", cookie);
 
     Result result = Result::Network;
-    const int64_t deadline = esp_timer_get_time() + kRequestDeadlineUs;
+    const int64_t deadline = esp_timer_get_time() + timeout.deadline_us;
     do {
         if (esp_http_client_open(client, static_cast<int>(form_length)) != ESP_OK) break;
         if (form_length && esp_http_client_write(client, form, static_cast<int>(form_length)) !=
@@ -126,7 +133,7 @@ Result request_json(const char *url, const char *cookie, const char *form, const
         char chunk[512];
         for (;;) {
             if (cancelled && cancelled()) { result = Result::Cancelled; break; }
-            if (esp_timer_get_time() > deadline) { result = Result::Network; break; }
+            if (esp_timer_get_time() >= deadline) { result = Result::Network; break; }
             const int n = esp_http_client_read(client, chunk, sizeof(chunk));
             if (n < 0) { result = Result::Network; break; }
             if (n == 0) {
@@ -655,7 +662,7 @@ Result lyric(uint64_t id, Lyrics &lyrics, Cancelled cancelled) {
     }, &ctx);
     char url[96];
     std::snprintf(url, sizeof(url), "http://music.163.com/api/song/lyric?id=%" PRIu64 "&lv=1", id);
-    const Result r = get_json(url, nullptr, scanner, cancelled);
+    const Result r = request_json(url, nullptr, nullptr, kUserAgent, scanner, cancelled, nullptr, 0, kLyricTimeout);
     lyrics.finish();
     if (r != Result::Ok) { lyrics.clear(); return r; }
     return ctx.code == 200 ? Result::Ok : Result::Api;

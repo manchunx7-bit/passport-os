@@ -23,7 +23,7 @@ static void tick(uint64_t now) {
     app_state_reduce(&s,&e,now,actions,&count);
 }
 static void assert_started(void) {
-    assert(s.state==APP_ST_LISTENING && count==2);
+    assert(s.state==APP_ST_LISTENING && count==3 && actions[2].type==APP_ACT_UI_SCREEN_ON);
     assert(actions[0].type==APP_ACT_SEND_VOICE_START && actions[1].type==APP_ACT_STREAM_START);
 }
 static void assert_stopped(void) {
@@ -43,10 +43,13 @@ static void pc_hotkey(void) {
     ptt(true,600); assert(count==0); pc(true,true,700);
     ptt(true,1100); assert(count==0);
     tick(2500); assert(count==0 && s.state==APP_ST_LISTENING);
-    // A stray device UP release or press does not hijack the PC session.
-    ev(APP_EV_KEY_PRESS,APP_BTN_UP,15,2510); assert(count==0);
-    ev(APP_EV_KEY_RELEASE,APP_BTN_UP,2900,2520); assert(count==0 && s.pc_ptt);
-    ptt(false,2600); assert_stopped();
+    // Only a fresh physical press stops recording. Held PC renewals cannot reopen it.
+    ev(APP_EV_KEY_RELEASE,APP_BTN_UP,2900,2505); assert(count==0 && s.pc_ptt);
+    ev(APP_EV_KEY_PRESS,APP_BTN_UP,15,2510); assert_stopped();
+    ev(APP_EV_KEY_PRESS,APP_BTN_UP,15,2511); assert(count==0);
+    ev(APP_EV_KEY_RELEASE,APP_BTN_UP,2900,2520); assert(count==0);
+    ptt(true,2550); assert(count==0 && s.state==APP_ST_READY);
+    ptt(false,2600); assert(count==0);
     ptt(false,2610); assert(count==0);
     app_state_snapshot(&s,2620,&snap); assert(!snap.pc_ptt);
     // Lost release datagram: renewals stop, microphone closes after the timeout.
@@ -146,8 +149,9 @@ int main(void) {
     ev(APP_EV_KEY_RELEASE,APP_BTN_UP,2900,9);
     start(10); s.tap_mode=true;
     ev(APP_EV_KEY_RELEASE,APP_BTN_UP,2900,11); assert_stopped();
-    ptt(true,12); assert_started(); ev(APP_EV_KEY_PRESS,APP_BTN_UP,15,13); assert(count==0 && s.pc_ptt);
-    ptt(false,14); assert_stopped();
+    ptt(true,12); assert_started(); ev(APP_EV_KEY_PRESS,APP_BTN_UP,15,13); assert_stopped();
+    ptt(false,14); assert(count==0);
+    ev(APP_EV_KEY_RELEASE,APP_BTN_UP,2900,14);
     start(15); ev(APP_EV_KEY_RELEASE,APP_BTN_UP,2900,16);
     ev(APP_EV_LINK_DOWN,0,0,17); assert(count==2 && actions[0].type==APP_ACT_STREAM_CANCEL);
     pc_hotkey();

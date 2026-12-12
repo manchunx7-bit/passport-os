@@ -47,6 +47,7 @@ static void portraits(void) {
     memset(legacy,0xa5,sizeof(legacy));
     FILE *f=fopen(SPIFFS_BASE "/portrait.bin","wb");assert(f);
     assert(fwrite(legacy,1,sizeof(legacy),f)==sizeof(legacy));fclose(f);
+    assert(home_profile_avatar_size()==sizeof(legacy));
     assert(home_profile_has_avatar());assert(home_profile_read_avatar(readback,sizeof(readback))==ESP_OK);
     for(size_t i=0;i<HOME_PORTRAIT_W*HOME_PORTRAIT_H;i++)
         assert(home_portrait_index(readback,i)==((legacy[i/8]&(128>>(i%8)))?3:0));
@@ -114,6 +115,7 @@ static void portraits(void) {
     assert(home_portrait_upload_size(HOME_AVATAR_RGB565_BYTES));
     assert(home_profile_write_avatar_chunk(rgb565,sizeof(rgb565),true,true,sizeof(rgb565))==ESP_OK);
     assert(home_profile_avatar_is_rgb565());
+    assert(home_profile_avatar_size()==sizeof(rgb565));
     assert(home_profile_read_avatar(readback,sizeof(readback))==ESP_ERR_INVALID_SIZE);
     assert(home_profile_read_avatar(rgb565_readback,sizeof(rgb565_readback))==ESP_OK&&!memcmp(rgb565,rgb565_readback,sizeof(rgb565)));
     assert(home_profile_read_avatar_rgb565(rgb565_pixels,sizeof(rgb565_pixels),0x16171a)==ESP_OK);

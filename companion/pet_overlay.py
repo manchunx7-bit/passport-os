@@ -107,6 +107,7 @@ class _OverlayHost:
         self._delegates: list[Any] = []
         self.privacy_guard = True
         self.privacy = False
+        self._automation_element = None
 
         self._init_win32()
 
@@ -264,8 +265,8 @@ class _OverlayHost:
             self._drag_prev_t = time.monotonic()
             self._apply_click_through(False)
             self._post_js({"type": "drag", "active": True, "vx": 0.0, "vy": 0.0})
-        elif kind == "feed":
-            _emit({"type": "feed"})
+        elif kind in ("feed", "signature"):
+            _emit({"type": kind})
         elif kind == "action":
             patch = msg.get("patch")
             if isinstance(patch, dict):
@@ -281,6 +282,33 @@ class _OverlayHost:
                     self._compute_size_and_pos()
                 _emit({"type": "config_patch", "patch": patch})
 
+    def _focused_password(self) -> bool | None:
+        """Read only the password flag. An absent focus or unsupported flag is unknown."""
+        automation = self._automation_element
+        if automation is None:
+            return None
+        try:
+            element = automation.FocusedElement
+            if element is None:
+                return None
+            flag = element.GetCurrentPropertyValue(automation.IsPasswordProperty, True)
+            return flag if isinstance(flag, bool) else None
+        except Exception:
+            return None
+
+    def _guard_key_batch(self, msg: dict[str, Any]) -> None:
+        cfg = msg.get("config")
+        if isinstance(cfg, dict) and "privacy_guard" in cfg:
+            self.privacy_guard = bool(cfg["privacy_guard"])
+        if not self.privacy_guard or not any(key.get("down") for key in msg.get("keys", [])):
+            return
+        # This runs on the stdin worker, away from both the keyboard hook and WebView STA.
+        password = self._focused_password()
+        if password is True or self.privacy:
+            msg.update(privacy=True, keys=[], key_pulse=0)
+        elif password is None:
+            msg["suppress_glyphs"] = True
+
     def _privacy_loop(self) -> None:
         """Background UI Automation poll: is keyboard focus in a password box (any app, incl. browsers)?"""
         try:
@@ -290,15 +318,10 @@ class _OverlayHost:
             clr.AddReference("UIAutomationClient, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35")
             from System.Windows.Automation import AutomationElement  # type: ignore
         except Exception:
-            return  # no UIA: privacy guard simply stays off
+            return  # Per-batch checks keep glyphs hidden while UIA is unavailable.
+        self._automation_element = AutomationElement
         while not self._stop:
-            on = False
-            if self.privacy_guard:  # also while hidden: key events are still forwarded
-                try:
-                    el = AutomationElement.FocusedElement
-                    on = bool(el is not None and el.Current.IsPassword)
-                except Exception:
-                    on = False
+            on = self.privacy_guard and self._focused_password() is True
             if on != self.privacy:
                 self.privacy = on
                 _emit({"type": "privacy", "on": on})
@@ -381,11 +404,9 @@ class _OverlayHost:
                     if "custom_pos" in cfg and cfg["custom_pos"] != self.custom_pos:
                         self.custom_pos = cfg["custom_pos"]
                         need_layout = True
-                    if "privacy_guard" in cfg:
-                        self.privacy_guard = bool(cfg["privacy_guard"])
                     if need_layout and self.visible:
                         self._compute_size_and_pos()
-                priv = self.privacy and self.privacy_guard
+                priv = bool(msg.get("privacy")) or (self.privacy and self.privacy_guard)
                 if priv:
                     msg = dict(msg, keys=[], key_pulse=0)
                 msg["privacy"] = priv
@@ -400,7 +421,10 @@ class _OverlayHost:
                 if not line:
                     continue
                 try:
-                    self.inbox.put(json.loads(line))
+                    msg = json.loads(line)
+                    if msg.get("type") == "state":
+                        self._guard_key_batch(msg)
+                    self.inbox.put(msg)
                 except Exception:
                     continue
         except Exception:

@@ -24,6 +24,7 @@ enum class RadioPlaybackState {
 };
 
 // A finite stream shares the radio decoder/workspace but has no station UI or auto-skip.
+inline constexpr std::size_t kEpisodeUrlBytes = 2048;  // Includes the terminating NUL.
 inline constexpr std::size_t kEpisodeMeterBars = 18;
 struct EpisodePlayback {
     RadioPlaybackState state;

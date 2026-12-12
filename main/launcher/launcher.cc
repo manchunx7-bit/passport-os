@@ -204,6 +204,25 @@ constexpr IconGlyph kIconGlyphs[] = {
         ".................",
         ".................",
     }},
+    {APP_ID_QQ_MUSIC, {  // headphones
+        ".................",
+        "......#####......",
+        "....#########....",
+        "...###.....###...",
+        "..##.........##..",
+        ".##...........##.",
+        ".##...........##.",
+        ".##...........##.",
+        ".####.......####.",
+        ".#####.....#####.",
+        ".#####.....#####.",
+        ".#####.....#####.",
+        ".#####.....#####.",
+        "..####.....####..",
+        "...##.......##...",
+        ".................",
+        ".................",
+    }},
     {APP_ID_NETEASE, {  // beamed notes
         ".................",
         ".................",
@@ -435,6 +454,12 @@ void draw_app_icon_event(lv_event_t *event) {
 }
 
 void draw_app_icon(passport_app_id_t id, uint32_t color) {
+    if (ui_theme_is_studio() && s_icon_color != color) {
+        lv_area_t card;
+        lv_obj_get_coords(s_card, &card);
+        const lv_area_t tab{card.x1 + 14, card.y1 + 12, card.x1 + 37, card.y1 + 15};
+        lv_obj_invalidate_area(s_card, &tab);
+    }
     s_icon_id = id;
     s_icon_color = color;
     lv_obj_invalidate(s_icon);
@@ -444,9 +469,7 @@ void update_card_content() {
     if (s_selected_index >= app_registry_get_count()) s_selected_index = app_registry_get_count() - 1;
     const passport_app_t *app = app_registry_get_by_index(s_selected_index);
     if (!app) return;
-    lv_obj_set_style_text_font(s_app_title, &ui_font_20, 0);
-    ui_pixel_text_color(s_app_title, UI_TEXT);
-    lv_label_set_text(s_app_title, app_chinese_name(app->id));
+    ui_pixel_label_set_text(s_app_title, app_chinese_name(app->id));
     lv_label_set_text_fmt(s_page_number, "%02u / %02u", (unsigned)s_selected_index + 1,
                           (unsigned)app_registry_get_count());
     uint32_t color = kPhos;
@@ -457,21 +480,20 @@ void update_card_content() {
             case APP_ID_AUDIOBOOK: case APP_ID_GAME: color = UI_TERTIARY; break;
             case APP_ID_PODCAST: case APP_ID_REMINDERS: color = UI_WARNING; break;
             case APP_ID_NETEASE: case APP_ID_POMODORO: color = UI_DANGER; break;
-            case APP_ID_STOPWATCH: case APP_ID_LISTS: case APP_ID_SOUND_JUMP: color = UI_SUCCESS; break;
+            case APP_ID_QQ_MUSIC: case APP_ID_STOPWATCH: case APP_ID_LISTS: case APP_ID_SOUND_JUMP: color = UI_SUCCESS; break;
             default: color = UI_TEXT; break;
         }
     } else if (ui_theme_is_multicolor()) {
         switch (app->id) {
             case APP_ID_RADIO: case APP_ID_GAME: case APP_ID_POMODORO: color = UI_TERTIARY; break;
             case APP_ID_VOICE: case APP_ID_TETRIS: color = UI_SECONDARY; break;
-            case APP_ID_XIAOZHI: case APP_ID_STOPWATCH: case APP_ID_LISTS: color = UI_SUCCESS; break;
+            case APP_ID_XIAOZHI: case APP_ID_QQ_MUSIC: case APP_ID_STOPWATCH: case APP_ID_LISTS: color = UI_SUCCESS; break;
             case APP_ID_REMINDERS: case APP_ID_AUDIOBOOK: color = UI_WARNING; break;
             case APP_ID_NETEASE: color = UI_DANGER; break;
             default: break;
         }
     }
     draw_app_icon(app->id, color);
-    lv_obj_invalidate(s_card);
 
     const size_t count = app_registry_get_count();
     const auto *previous = app_registry_get_by_index((s_selected_index + count - 1) % count);
@@ -621,6 +643,14 @@ void launcher_ui_update_status(void) {
 }
 
 void launcher_ui_on_key(uint8_t btn, app_btn_event_t event) {
+    if (event == BTN_EVT_PRESS && s_icon) {
+        // The ADC has debounced the press. Give feedback while OK single/double
+        // and navigation short/long are still being resolved.
+        bsp_lvgl_lock(-1);
+        card_nudge(btn == BSP_BTN_UP ? 1 : -1);
+        bsp_lvgl_unlock();
+        return;
+    }
     if (event != BTN_EVT_CLICK && event != BTN_EVT_LONG) return;
     const size_t count = app_registry_get_count();
     if (!count) return;
@@ -630,14 +660,12 @@ void launcher_ui_on_key(uint8_t btn, app_btn_event_t event) {
         s_selected_index = (s_selected_index + count - 1) % count;
         bsp_lvgl_lock(-1);
         update_card_content();
-        card_nudge(1);
         bsp_lvgl_unlock();
     } else if (btn == BSP_BTN_DOWN && event == BTN_EVT_CLICK) {
         // Next app: reverse the same short cue.
         s_selected_index = (s_selected_index + 1) % count;
         bsp_lvgl_lock(-1);
         update_card_content();
-        card_nudge(-1);
         bsp_lvgl_unlock();
     } else if (btn == BSP_BTN_OK) {
         const passport_app_t *app = app_registry_get_by_index(s_selected_index);

@@ -16,6 +16,7 @@ bool bg_mic_is_hw_ptt(void);
 // Track recent Studio companion IP so Home UP long-press knows where to stream.
 void bg_mic_note_pc_peer(uint32_t ipv4_net_order);
 bool bg_mic_pc_recent(void);
+void bg_mic_note_voice_ready(uint32_t ipv4_net_order, bool realtime);
 
 // Start or renew an on-demand PC-triggered background mic lease. Returns nullptr on success, or error string.
 const char *bg_mic_start_pc(uint32_t ipv4_net_order, uint16_t udp_port, uint32_t ttl_ms, bool wake_screen);

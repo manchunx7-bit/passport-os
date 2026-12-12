@@ -26,6 +26,8 @@
 #include "ui_sfx.h"
 #include "apps/reminders/reminder_service.h"
 #include "apps/xiaozhi/app_xiaozhi.h"
+#include "apps/netease/qq_music_session.h"
+#include "apps/netease/qq_catalog_config.h"
 #include "nvs.h"
 #include <atomic>
 #include <vector>
@@ -48,6 +50,7 @@ extern const passport_app_t g_sound_jump_app;
 extern const passport_app_t g_muse_app;
 extern const passport_app_t g_pomodoro_app;
 extern const passport_app_t g_netease_app;
+extern const passport_app_t g_qq_music_app;
 extern const passport_app_t g_reminders_app;
 extern const passport_app_t g_lists_app;
 
@@ -61,6 +64,7 @@ const passport_app_t *s_apps[] = {
     &g_xiaozhi_app,
     &g_radio_app,
     &g_netease_app,
+    &g_qq_music_app,
     &g_podcast_app,
     &g_audiobook_app,
     &g_voice_app,
@@ -119,6 +123,7 @@ WifiPowerSaveLevel power_save_level_for(passport_app_id_t id) {
         case APP_ID_RADIO:
         case APP_ID_PODCAST:
         case APP_ID_AUDIOBOOK:
+        case APP_ID_QQ_MUSIC:
         case APP_ID_NETEASE:
         case APP_ID_VOICE:
         case APP_ID_XIAOZHI:
@@ -153,6 +158,7 @@ HeapNeed heap_need(passport_app_id_t id) {
         case APP_ID_AUDIOBOOK:
         case APP_ID_RADIO: return {24 * 1024, 48 * 1024};
         // Same MP3 decoder as Radio; logged-in requests add TLS only while it is closed.
+        case APP_ID_QQ_MUSIC:
         case APP_ID_NETEASE: return {24 * 1024, 48 * 1024};
         case APP_ID_XIAOZHI: return {16 * 1024, 64 * 1024};
         case APP_ID_MUSE: return {20 * 1024, 44 * 1024};
@@ -169,7 +175,7 @@ bool s_fresh_heap = false;
 
 bool heavy_app(passport_app_id_t id) {
     return id == APP_ID_RADIO || id == APP_ID_PODCAST || id == APP_ID_AUDIOBOOK ||
-           id == APP_ID_NETEASE || id == APP_ID_XIAOZHI || id == APP_ID_MUSE;
+           id == APP_ID_NETEASE || id == APP_ID_QQ_MUSIC || id == APP_ID_XIAOZHI || id == APP_ID_MUSE;
 }
 
 // 在旧应用 stop() 之后调用:此时测到的才是新应用可用的堆。
@@ -198,6 +204,7 @@ void show_clean_launch_notice(passport_app_id_t id);
 
 // 息屏与背光管理
 std::atomic<bool> s_screen_on{true};
+std::atomic<bool> s_wake_requested{false};
 std::atomic<passport_app_id_t> s_pending_target{APP_ID_COUNT};
 
 // Caller holds the lifecycle lock. A pending exit still goes through orderly
@@ -349,6 +356,8 @@ void load_app_preferences() {
 } // namespace
 
 void app_registry_init(void) {
+    netease::init_qq_session();
+    netease::init_qq_catalog_config();
     ESP_LOGI(TAG, "Initializing app registry with %u apps...", (unsigned)kAppCount);
     load_app_preferences();
     if (!s_switch_mutex) s_switch_mutex = xSemaphoreCreateRecursiveMutex();
@@ -581,6 +590,36 @@ bool app_registry_request_remote_switch(passport_app_id_t id) {
     return true;
 }
 
+const char *app_registry_open_qq_catalog(const char *host, const char *token, int slot, unsigned version) {
+    SwitchGuard guard;
+    if (!guard.try_take(0)) return "busy";
+    if (disabled(APP_ID_QQ_MUSIC)) return "app_disabled";
+    if (!prepare_remote_navigation()) return "busy";
+    netease::QqCatalogEndpoint endpoint{};
+    snprintf(endpoint.host, sizeof(endpoint.host), "%s", host);
+    snprintf(endpoint.token, sizeof(endpoint.token), "%s", token);
+    if (!netease::save_qq_catalog(&endpoint, slot, version)) return "save_failed";
+    netease::clear_qq_track();
+    s_pending_target = APP_ID_QQ_MUSIC;
+    return nullptr;
+}
+
+const char *app_registry_request_music(const char *media_url, const char *title,
+                                      const char *artist, int duration_seconds) {
+    SwitchGuard guard;
+    if (!guard.try_take(0)) return "busy";
+    const auto target = media_url ? APP_ID_QQ_MUSIC : APP_ID_NETEASE;
+    if (disabled(target)) return "app_disabled";
+    if (!prepare_remote_navigation()) return "busy";
+    if (media_url) {
+        if (!netease::request_qq_track(media_url, title, artist, duration_seconds)) return "track_unavailable";
+    } else {
+        netease::clear_qq_track();
+    }
+    s_pending_target = target;
+    return nullptr;
+}
+
 bool app_registry_request_xiaozhi_conversation(void) {
     SwitchGuard guard;
     if (!guard.try_take(0) || disabled(APP_ID_XIAOZHI) || !prepare_remote_navigation()) return false;
@@ -751,6 +790,10 @@ void app_registry_dispatch_key(uint8_t btn, app_btn_event_t event, uint16_t mv) 
     if (click && source == APP_ID_SETTINGS) feedback(kind);
 }
 
+void app_registry_request_wake(void) {
+    s_wake_requested.store(true);
+}
+
 void app_registry_tick(void) {
     if (bsp_lvgl_lock(50)) {
         if (!s_building_target.load() && s_handoff_screen && lv_screen_active() != s_handoff_screen) {
@@ -758,6 +801,8 @@ void app_registry_tick(void) {
             s_handoff_screen = nullptr;
             resume_target_refresh(lv_display_get_default());
         }
+        if (s_wake_requested.exchange(false) && !app_registry_wake_for_notice())
+            s_wake_requested.store(true);
         bsp_lvgl_unlock();
     }
 

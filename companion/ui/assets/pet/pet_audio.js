@@ -3,6 +3,8 @@
  * Zero external audio assets required; all sounds are soft, rate-limited, and toggleable.
  */
 
+import { CHARACTER_ORDER } from './pet_characters.js';
+
 export class PetAudio {
   constructor() {
     this.enabled = true;
@@ -16,8 +18,7 @@ export class PetAudio {
   }
 
   setCharacter(id) {
-    const valid = ['rongrong', 'shiba', 'frog', 'xiaozhi'];
-    this.character = valid.includes(id) ? id : 'rongrong';
+    this.character = CHARACTER_ORDER.includes(id) ? id : 'rongrong';
   }
 
   _ensureCtx() {
@@ -84,8 +85,10 @@ export class PetAudio {
       this._tone(430, 720, 0.075, 0.022, 'triangle', 0.09);
       return;
     }
-    if (this.character === 'frog') {
-      this.frogLaugh();
+    if (this.character === 'rabbit' || this.character === 'penguin') {
+      const pitch = { rabbit: 640, penguin: 380 }[this.character];
+      this._tone(pitch, pitch * 1.28, 0.08, 0.021);
+      this._tone(pitch * 1.15, pitch, 0.095, 0.018, 'sine', 0.10);
       return;
     }
     // 25 Hz gentle modulated purr rumble
@@ -111,23 +114,14 @@ export class PetAudio {
     lfo.stop(t0 + 0.58);
   }
 
-  frogLaugh() {
-    if (!this._cool('frogLaugh', 650)) return;
-    // Playful croaky rhythmic "ha-ha-he-ha!" belly-laugh bounce
-    this._tone(210, 320, 0.065, 0.028, 'triangle', 0.0);
-    this._tone(240, 360, 0.065, 0.026, 'triangle', 0.09);
-    this._tone(270, 410, 0.065, 0.026, 'triangle', 0.18);
-    this._tone(230, 380, 0.085, 0.024, 'triangle', 0.27);
-  }
-
   boop() {
     if (!this._cool('boop', 260)) return;
     if (this.character === 'xiaozhi') {
       this._tone(640, 460, 0.07, 0.032, 'sine', 0);
-    } else if (this.character === 'frog') {
-      this._tone(185, 310, 0.075, 0.028, 'triangle', 0);
     } else if (this.character === 'shiba') {
       this._tone(460, 740, 0.06, 0.028, 'triangle', 0);
+    } else if (this.character === 'penguin') {
+      this._tone(400, 620, 0.065, 0.024, 'sine', 0);
     } else {
       this._tone(520, 740, 0.065, 0.028, 'sine', 0);
     }
@@ -167,8 +161,8 @@ export class PetAudio {
     if (!this._cool('chirp', 320)) return;
     if (this.character === 'xiaozhi') {
       this._tone(740, 1080, 0.075, 0.028, 'triangle', 0);
-    } else if (this.character === 'frog') {
-      this._tone(240, 420, 0.075, 0.025, 'triangle', 0);
+    } else if (this.character === 'penguin') {
+      this._tone(540, 780, 0.075, 0.022, 'sine', 0);
     } else if (this.character === 'shiba') {
       this._tone(520, 820, 0.065, 0.024, 'triangle', 0);
     } else {
@@ -181,8 +175,6 @@ export class PetAudio {
     const jit = 0.92 + Math.random() * 0.16;
     if (this.character === 'xiaozhi') {
       this._tone(1050 * jit, 720 * jit, 0.022, 0.012, 'triangle', 0);
-    } else if (this.character === 'frog') {
-      this._tone(290 * jit, 180 * jit, 0.026, 0.014, 'triangle', 0);
     } else if (this.character === 'shiba') {
       this._tone(540 * jit, 270 * jit, 0.024, 0.014, 'triangle', 0);
     } else {
@@ -215,9 +207,8 @@ export class PetAudio {
   munch() {
     if (!this._cool('munch', 120)) return;
     const j = 0.92 + Math.random() * 0.16;
-    const low = this.character === 'frog';
-    this._tone((low ? 260 : 420) * j, (low ? 170 : 260) * j, 0.05, 0.022, 'triangle', 0);
-    this._tone((low ? 330 : 560) * j, (low ? 210 : 330) * j, 0.045, 0.016, 'triangle', 0.06);
+    this._tone(420 * j, 260 * j, 0.05, 0.022, 'triangle', 0);
+    this._tone(560 * j, 330 * j, 0.045, 0.016, 'triangle', 0.06);
   }
 
   yawn() {

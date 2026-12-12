@@ -1,4 +1,5 @@
 #include "podcast_catalog.h"
+#include "episode_bookmark.h"
 #include "apps/podcast/media_visuals.h"
 #include "apps/app_base.h"
 #include "apps/radio/radio_player.h"
@@ -32,9 +33,6 @@ enum class Feed : uint8_t { Hot, Recommended, Business, Story, Crosstalk, Search
 
 constexpr std::size_t kMenuChannels = 5;
 constexpr std::size_t kListSlots = 3;
-// The top bit distinguishes the 32 kbps file without changing the stored layout.
-// Earlier builds stored ordinary offsets with this bit clear.
-constexpr uint32_t kBackupBookmark = uint32_t{1} << 31;
 
 struct Bookmark {
     uint32_t episode;
@@ -52,6 +50,7 @@ struct Recent {
 
 struct Request {
     uint32_t program = 0;
+    uint32_t retry_episode = 0;
     unsigned page = 1;
     Discovery discovery = Discovery::Hot;
     char query[voice_intent::kNameBytes]{};
@@ -80,10 +79,11 @@ struct Session {
     bool returning = false;
     bool online = false;
     bool started = false;
-    bool backup_active = false;
+    bool urls_refreshed = false;
+    podcast::WaitingForWifi waiting{};
+    EpisodeResume resume{};
     bool volume_notice = false;
     uint32_t volume_until_ms = 0;
-    uint32_t initial_offset = 0;
     int64_t save_at = 0;
     int64_t stop_deadline = 0;
     const char *message = nullptr;
@@ -244,10 +244,11 @@ void save_progress(Session &v, EpisodePlayback playback) {
     v.save_at = esp_timer_get_time();
     if (!v.started || !v.page_data.count || v.selected >= v.page_data.count) return;
     const auto &ep = v.page_data.episodes[v.selected];
+    if (ep.id == v.bookmark.episode && !v.resume.advances_bookmark(playback)) return;
     if (playback.state == RadioPlaybackState::Finished) playback.offset = 0;
     if (playback.offset >= kBackupBookmark) return;
     const Bookmark next{ep.id, v.page,
-                        playback.offset | (v.backup_active ? kBackupBookmark : 0)};
+                        playback.offset | (v.resume.backup ? kBackupBookmark : 0)};
     if (next.episode != v.bookmark.episode || next.page != v.bookmark.page ||
         next.offset != v.bookmark.offset) {
         nvs_handle_t handle;
@@ -275,17 +276,20 @@ void fetch_task(void *arg) {
 
 void play(Session &v);
 
-bool fetch(Session &v, unsigned page = 1) {
+bool fetch(Session &v, unsigned page = 1, uint32_t retry_episode = 0) {
     if (request) return false;
+    v.waiting = {};
     if (!WifiManager::GetInstance().IsConnected()) {
-        v.message = "请先连接 Wi-Fi";
-        return false;
+        v.waiting = {(v.view == View::Episodes || retry_episode) ? WifiAction::Episodes : WifiAction::Catalog, page, retry_episode};
+        v.message = "等待 Wi-Fi 连接";
+        return true;
     }
     request = new (std::nothrow) Request;
     if (request) {
-        if (v.view == View::Episodes) {
+        if (v.view == View::Episodes || retry_episode) {
             request->program = v.programs.items[v.program].id;
             request->page = page;
+            request->retry_episode = retry_episode;
         } else {
             switch (v.feed) {
                 case Feed::Hot: request->discovery = Discovery::Hot; break;
@@ -304,7 +308,7 @@ bool fetch(Session &v, unsigned page = 1) {
         v.message = "内存不足，请重试";
         return false;
     }
-    v.message = v.view == View::Episodes ? "正在获取单集" : "正在获取播客";
+    v.message = retry_episode || v.view == View::Episodes ? "正在获取单集" : "正在获取播客";
     return true;
 }
 
@@ -360,6 +364,20 @@ bool finish_fetch(Session &v) {
     auto *done = request;
     request = nullptr;
     if (done->cancel.load()) { delete done; return false; }
+    if (done->retry_episode) {
+        const bool current = v.view == View::Player && !v.returning && v.page == done->page &&
+                             v.programs.items[v.program].id == done->program;
+        const bool found = current && done->ok &&
+            select_refreshed_episode(v.page_data, v.selected, done->result, done->retry_episode);
+        delete done;
+        if (found) {
+            v.started = false;
+            play(v);
+            v.urls_refreshed = true;
+        }
+        else if (current) v.message = "单集获取失败，按确定重试";
+        return current;
+    }
     if (v.view == View::Programs && !done->program) {
         if (!done->ok || (!done->programs.count && v.programs.count)) v.message = v.programs.count ? "刷新失败 · 长按上键重试" : "节目获取失败，按确定重试";
         else {
@@ -387,7 +405,7 @@ bool finish_fetch(Session &v) {
     const bool has_episodes = fetched && done->result.count != 0;
     if (has_episodes) {
         v.page = page;
-        v.page_data = done->result;
+        v.page_data = std::move(done->result);
         v.selected = 0;
         v.message = nullptr;
     } else if (fetched) v.message = "此页没有可显示的单集";
@@ -411,7 +429,7 @@ bool finish_fetch(Session &v) {
         for (unsigned i = 0; i < v.page_data.count; ++i) {
             const auto index = (v.selected + i) % v.page_data.count;
             const auto &episode = v.page_data.episodes[index];
-            if (episode.paid || !*episode.url) continue;
+            if (!episode.playable()) continue;
             v.autoplay = false;
             v.selected = index;
             v.view = View::Player;
@@ -827,15 +845,20 @@ void refresh() {
         lv_obj_invalidate(player_deck);
     }
     ui_pixel_label_set_text(player_time, time_buf);
-    ui_pixel_label_set_text(player_quality, v.backup_active ? "32K" : "64K");
+    ui_pixel_label_set_text(player_quality, v.resume.backup ? "32K" : "64K");
     set_footer("确定播放/暂停 · 上下音量", "长按确定返回单集");
 }
 
 void play(Session &v) {
+    v.waiting = {};
     const auto &ep = v.page_data.episodes[v.selected];
-    if (ep.paid || !*ep.url) { v.message = ep.paid ? "此单集需要付费" : "此单集暂无音频"; return; }
+    if (!ep.playable()) { v.message = ep.paid ? "此单集需要付费" : "此单集暂无音频"; return; }
     const bool online = WifiManager::GetInstance().IsConnected();
-    if (!online) { v.message = "请先连接 Wi-Fi"; return; }
+    if (!online) {
+        v.waiting = {WifiAction::Play, v.page, ep.id};
+        v.message = "等待 Wi-Fi 连接";
+        return;
+    }
     if (!v.player_ready) {
         v.player_ready = radio_player_init(true);
         if (!v.player_ready) { v.message = "音频启动失败，按确定重试"; return; }
@@ -846,14 +869,11 @@ void play(Session &v) {
         radio_player_set_network(true);
     }
     if (!radio_player_wait_idle(0)) { v.message = "音频正在暂停，请稍后重试"; return; }
-    constexpr uint32_t kRewindBytes = 16000;
     const bool resume_episode = !v.latest && v.bookmark.episode == ep.id;
-    const uint32_t stored = resume_episode ? v.bookmark.offset : 0;
-    v.backup_active = (stored & kBackupBookmark) && *ep.backup_url;
-    const uint32_t at = bool(stored & kBackupBookmark) == v.backup_active ? stored & ~kBackupBookmark : 0;
-    const uint32_t resume = at > kRewindBytes ? at - kRewindBytes : 0;
-    if (radio_player_play_episode(v.backup_active ? ep.backup_url : ep.url, resume)) {
-        v.initial_offset = resume;
+    const auto resume = EpisodeResume::from_bookmark(resume_episode ? v.bookmark.offset : 0, ep);
+    if (resume.start(ep)) {
+        v.resume = resume;
+        v.urls_refreshed = false;
         v.latest = false;
         v.started = true;
         v.save_at = esp_timer_get_time();
@@ -862,6 +882,20 @@ void play(Session &v) {
         std::snprintf(recent.title, sizeof(recent.title), "%s", v.programs.items[v.program].title);
         save_recent(v, recent);
     } else v.message = "音频启动失败，按确定重试";
+}
+
+bool resume_after_wifi(Session &v) {
+    if (v.waiting.action == WifiAction::None || v.returning || !WifiManager::GetInstance().IsConnected()) return false;
+    const auto pending = v.waiting;
+    v.waiting = {};
+    if (pending.action == WifiAction::Play) {
+        if (v.view == View::Player && v.selected < v.page_data.count &&
+            v.page_data.episodes[v.selected].id == pending.episode) play(v);
+    } else {
+        if (pending.episode) v.urls_refreshed = true;
+        if (!fetch(v, pending.page, pending.episode)) v.autoplay = false;
+    }
+    return true;
 }
 
 void tick(lv_timer_t *t) {
@@ -876,9 +910,11 @@ void tick(lv_timer_t *t) {
         if (v.online != online) {
             v.online = online;
             radio_player_set_network(online);
+            if (online) v.urls_refreshed = false;
             dirty = true;
         }
     }
+    if (resume_after_wifi(v)) dirty = true;
     if (v.stop_deadline && esp_timer_get_time() >= v.stop_deadline) {
         v.stop_deadline = 0;
         if (v.player_ready && radio_player_is_playing()) {
@@ -901,21 +937,19 @@ void tick(lv_timer_t *t) {
         const auto playback = radio_player_episode();
         const bool idle = !radio_player_is_playing() && radio_player_wait_idle(0);
         const auto &episode = v.page_data.episodes[v.selected];
-        if (idle && playback.state == RadioPlaybackState::Error && playback.offset <= v.initial_offset &&
-            !v.backup_active && *episode.backup_url && v.online &&
-            radio_player_play_episode(episode.backup_url, 0)) {
-            v.backup_active = true;
-            v.initial_offset = 0;
-            v.save_at = esp_timer_get_time();
-            v.message = "正在连接备用音源";
-            dirty = true;
-        } else {
-            if ((playback.state == RadioPlaybackState::Playing || playback.state == RadioPlaybackState::Error) &&
-                v.message != nullptr) {
+        if (idle || esp_timer_get_time() - v.save_at >= 60000000) save_progress(v, playback);
+        if (idle && !request && !v.returning && v.online && playback.state == RadioPlaybackState::Error) {
+            if (v.resume.recover(episode, playback)) {
                 v.message = nullptr;
                 dirty = true;
+            } else if (!v.urls_refreshed) {
+                v.urls_refreshed = true;
+                fetch(v, v.page, episode.id);
+                dirty = true;
             }
-            if (idle || esp_timer_get_time() - v.save_at >= 60000000) save_progress(v, playback);
+        } else if (playback.state == RadioPlaybackState::Playing && v.message) {
+            v.message = nullptr;
+            dirty = true;
         }
     }
     if (!screen_on) return;
@@ -1178,11 +1212,12 @@ bool back() {
     const bool nested = session && session->view != View::Menu;
     if (nested) {
         auto &v = *session;
+        v.waiting = {};
+        if (request) request->cancel.store(true);
         if (v.view == View::Player && v.player_ready) {
             v.returning = true;
             v.message = "正在停止播放";
         } else {
-            if (request) request->cancel.store(true);
             v.autoplay = false;
             v.latest = false;
             v.volume_notice = false;
@@ -1206,6 +1241,7 @@ void on_key(uint8_t button, app_btn_event_t event, uint16_t) {
     if ((event != BTN_EVT_CLICK && event != BTN_EVT_LONG) || !bsp_lvgl_lock(100)) return;
     if (!session || exiting.load() || session->returning) { bsp_lvgl_unlock(); return; }
     auto &v = *session;
+    const unsigned previous_listing = v.program, previous_episode = v.selected;
     if (v.view == View::Menu && event == BTN_EVT_CLICK && !request) {
         const unsigned count = menu_count(v);
         if (button == BSP_BTN_UP && v.menu) --v.menu;
@@ -1244,13 +1280,18 @@ void on_key(uint8_t button, app_btn_event_t event, uint16_t) {
             }
         }
     } else if (v.view == View::Player && event == BTN_EVT_CLICK) {
-        if (button == BSP_BTN_OK) {
+        if (button == BSP_BTN_OK && !request) {
             if (v.player_ready && radio_player_is_playing()) {
                 radio_player_set_playing(false);
                 v.message = nullptr;
             } else {
-                if (v.started && radio_player_wait_idle(0)) save_progress(v, radio_player_episode());
-                play(v);
+                const auto state = radio_player_episode();
+                if (v.started && radio_player_wait_idle(0)) save_progress(v, state);
+                const auto &ep = v.page_data.episodes[v.selected];
+                if ((v.started && state.state == RadioPlaybackState::Error) || (!ep.playable() && !ep.paid)) {
+                    v.urls_refreshed = true;
+                    fetch(v, v.page, ep.id);
+                } else play(v);
             }
         } else if (button == BSP_BTN_UP || button == BSP_BTN_DOWN) {
             radio_player_set_volume(static_cast<uint8_t>(std::clamp(
@@ -1258,6 +1299,11 @@ void on_key(uint8_t button, app_btn_event_t event, uint16_t) {
             v.volume_notice = true;
             v.volume_until_ms = lv_tick_get() + 2000;
         }
+    }
+    if (event == BTN_EVT_CLICK && (button == BSP_BTN_UP || button == BSP_BTN_DOWN) &&
+        (v.program != previous_listing || v.selected != previous_episode)) {
+        v.waiting = {};
+        v.autoplay = false;
     }
     refresh();
     bsp_lvgl_unlock();

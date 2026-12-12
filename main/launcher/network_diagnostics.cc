@@ -69,12 +69,12 @@ void refresh() {
     ui_pixel_label_set_text(s_ssid, wifi.IsConnected() ? ssid.c_str() : "未连接无线网络");
 
     const auto st = wifi.GetInternetStatus();
-    static const char *const kNetNames[] = {"未连接", "检查中", "已联网", "需认证", "不可用"};
+    static const char *const kNetNames[] = {"未连接", "检查中", "已联网", "待认证", "未确认"};
     const int st_idx = static_cast<int>(st);
     const char *st_text = (st_idx >= 0 && st_idx < 5) ? kNetNames[st_idx] : "未知";
     uint32_t dot_col = UI_DANGER;
     if (st == InternetStatus::Online) dot_col = UI_SUCCESS;
-    else if (st == InternetStatus::Checking || st == InternetStatus::CaptivePortal) dot_col = UI_WARNING;
+    else if (st != InternetStatus::Offline) dot_col = UI_WARNING;
     ui_pixel_label_set_text(s_net_state, st_text);
     ui_pixel_text_color(s_net_state, dot_col);
     if (dot_col != s_dot_color) {

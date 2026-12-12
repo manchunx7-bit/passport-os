@@ -13,56 +13,16 @@ import {
   Treat3D,
   approach,
   clamp,
+  keyLegend,
   mix,
 } from './pet_props.js';
 import { RongrongCat3D } from './char_cat.js';
 import { ShibaDog3D } from './char_shiba.js';
-import { MilkFrog3D } from './char_frog.js';
+import { LopRabbit3D } from './char_rabbit.js';
+import { AuroraPenguin3D } from './char_penguin.js';
 import { XiaozhiBot3D } from './char_xiaozhi.js';
 
-const CHARACTER_ORDER = ['rongrong', 'shiba', 'frog', 'xiaozhi'];
-const CHARACTER_META = {
-  rongrong: {
-    defaultName: '绒绒',
-    species: '猫咪',
-    skins: [
-      { id: 'calico', label: '三花' },
-      { id: 'ginger', label: '暖橘' },
-      { id: 'blue', label: '蓝白' },
-      { id: 'ragdoll', label: '布偶' },
-    ],
-  },
-  shiba: {
-    defaultName: '豆柴',
-    species: '柴犬',
-    skins: [
-      { id: 'red', label: '赤柴唐草' },
-      { id: 'black', label: '黑柴红巾' },
-      { id: 'cream', label: '奶白波点' },
-      { id: 'sesame', label: '胡麻黄巾' },
-    ],
-  },
-  frog: {
-    defaultName: '奶蛙',
-    species: '奶蛙',
-    skins: [
-      { id: 'classic', label: '经典奶蛙' },
-      { id: 'pepe', label: '抹茶绿蛙' },
-      { id: 'pink', label: '蜜桃奶蛙' },
-      { id: 'dark', label: '暗黑墨蛙' },
-    ],
-  },
-  xiaozhi: {
-    defaultName: '小智',
-    species: '小智',
-    skins: [
-      { id: 'cyber', label: '曜石青' },
-      { id: 'snow', label: '星霜白' },
-      { id: 'amber', label: '落日橘' },
-      { id: 'sakura', label: '樱花粉' },
-    ],
-  },
-};
+import { CHARACTER_META, CHARACTER_ORDER } from './pet_characters.js';
 
 const hasHost = Boolean(window.chrome && window.chrome.webview);
 function postHost(msg) {
@@ -102,6 +62,7 @@ function updateCameraFrame() {
     camAnchor.z + Math.cos(el) * dist,
   );
   camera.lookAt(camAnchor);
+  camera.updateMatrixWorld();
   camera.aspect = aspect;
   camera.updateProjectionMatrix();
 }
@@ -129,21 +90,25 @@ propsGroup.add(desk.group, mic.group, accessories.tomato, accessories.lowBat);
 const treat = new Treat3D();
 scene.add(treat.group);
 
-const rigs = {
-  rongrong: new RongrongCat3D(),
-  shiba: new ShibaDog3D(),
-  frog: new MilkFrog3D(),
-  xiaozhi: new XiaozhiBot3D(),
+const rigTypes = {
+  rongrong: RongrongCat3D,
+  shiba: ShibaDog3D,
+  rabbit: LopRabbit3D,
+  penguin: AuroraPenguin3D,
+  xiaozhi: XiaozhiBot3D,
 };
-for (const [id, rig] of Object.entries(rigs)) {
-  rig.root.visible = id === 'rongrong';
-  stageGroup.add(rig.root);
-}
+const rigs = new Map();
 
 const audio = new PetAudio();
 
 function activeRig() {
-  return rigs[cfg.character] || rigs.rongrong;
+  const id = cfg.character;
+  if (!rigs.has(id)) {
+    const rig = new rigTypes[id]();
+    stageGroup.add(rig.root);
+    rigs.set(id, rig);
+  }
+  return rigs.get(id);
 }
 
 function getPetDisplayName(charId = cfg.character) {
@@ -171,7 +136,7 @@ const cfg = {
   corner: 'right',
   character: 'rongrong',
   cat_skin: 'calico',
-  skins: { rongrong: 'calico', shiba: 'red', frog: 'classic', xiaozhi: 'cyber' },
+  skins: Object.fromEntries(CHARACTER_ORDER.map(id => [id, CHARACTER_META[id].skins[0].id])),
   pet_names: {},
   display_mode: 'always', // 'always' | 'peek' | 'smart'
   scale: 1.0,
@@ -213,6 +178,7 @@ const state = {
   dragVx: 0,
   dragVy: 0,
   byeWave: 0,
+  signatureTime: -1,
   hwMode: 'normal', // 'normal' | 'media' | 'pomodoro' | 'low_battery' | 'charging' | 'offline'
   pawTargets: [new THREE.Vector3(-0.3, 0.14, 0.8), new THREE.Vector3(0.3, 0.14, 0.8)],
   pawKeyActive: [false, false],
@@ -242,6 +208,7 @@ const timers = {
   dizzyUntil: -9,
   boopUntil: -9,
   byeUntil: -9,
+  signatureAt: -9,
   peekUntil: -9,
   nextParticleAt: 0,
   pawTurn: 0,
@@ -255,6 +222,16 @@ const timers = {
   privacyOn: false,
   fade: 0,
 };
+const pawKeys = [null, null];
+const glyphLayer = document.getElementById('key-glyphs');
+
+function releaseKeyboard() {
+  desk.releaseKeys();
+  pawKeys.fill(null);
+  state.pawKeyUntil.fill(-9);
+  timers.lastKeyAt = -99;
+  glyphLayer.replaceChildren();
+}
 
 const badgeEl = document.getElementById('statusBadge');
 function showBadge(text, dur = 2.0) {
@@ -268,6 +245,7 @@ function scheduleIdleFidget(now, minDelay = 26, spread = 30) {
 }
 
 attachAccessoriesToActive();
+desk.setTheme(cfg.character, getActiveSkin());
 
 // ------------------------------------------------------------------ Speech Bubble DOM
 const bubbleEl = document.getElementById('speechBubble');
@@ -483,15 +461,9 @@ function triggerHappy(dur = 2.4, withHearts = false) {
   }
 }
 
-function triggerLaugh(dur = 3.2) {
-  timers.laughUntil = Math.max(timers.laughUntil, timers.now + dur);
-  timers.angryUntil = -9;
-  audio.frogLaugh();
-  const m = activeRig().getMouthWorld();
-  for (let i = 0; i < 3; i++) {
-    particles.spawn('ha', m.x + (Math.random() < 0.5 ? -1 : 1) * (0.28 + Math.random() * 0.22), m.y + 0.16 + Math.random() * 0.15, 0.45,
-      (Math.random() - 0.5) * 0.45, 0.55 + Math.random() * 0.35, 0, 1.05, 0.24);
-  }
+function triggerLaugh(dur = 2.6) {
+  audio.purr();
+  triggerHappy(dur, true);
 }
 
 function triggerBoop() {
@@ -527,7 +499,8 @@ function triggerDizzy(dur = 3.4) {
 const TREAT_META = {
   rongrong: { kind: 'fish', name: '小鱼干' },
   shiba: { kind: 'bone', name: '骨头饼干' },
-  frog: { kind: 'gummy', name: '草莓软糖' },
+  rabbit: { kind: 'gummy', name: '草莓软糖' },
+  penguin: { kind: 'fish', name: '小鱼干' },
   xiaozhi: { kind: 'battery', name: '能量电池' },
 };
 function treatInfo(charId = cfg.character) {
@@ -629,10 +602,6 @@ function updateEating(now) {
 function triggerIdleFidget(now) {
   timers.lastActionAt = now;
   const roll = Math.random();
-  if (cfg.character === 'frog' && roll < 0.18) {
-    triggerLaugh(1.8);
-    return;
-  }
   if (roll < 0.52) {
     timers.curiousUntil = now + 2.6;
     activeRig().triggerNod(0.32);
@@ -651,18 +620,25 @@ function triggerIdleFidget(now) {
 
 function triggerAction(action) {
   timers.lastActionAt = timers.now;
-  if (action === 'laugh') {
-    triggerLaugh(3.2);
-    showBadge(`${getPetDisplayName()} 捧腹大笑!`);
-  } else if (action === 'pet' || action === 'happy') {
-    if (cfg.character === 'frog') {
-      triggerLaugh(3.0);
-      showBadge(`${getPetDisplayName()} 捧腹大笑!`);
-    } else {
-      audio.purr();
-      triggerHappy(2.6, true);
-      showBadge(`${getPetDisplayName()} 开心呼噜~`);
+  if (action === 'signature') {
+    if (timers.now - timers.signatureAt < 2.2) return;
+    timers.happyUntil = timers.laughUntil = timers.dizzyUntil = timers.boopUntil = timers.angryUntil = -9;
+    timers.signatureAt = timers.now;
+    audio.chirp();
+    const m = activeRig().getMouthWorld();
+    const pKind = cfg.character === 'xiaozhi' ? 'heart' : 'star';
+    for (let i = 0; i < 3; i++) {
+      particles.spawn(pKind, m.x + (i - 1) * 0.34, m.y + 0.56 + (i === 1 ? 0.14 : 0), 0.35,
+        (i - 1) * 0.16, 0.48, 0, 1.4, 0.20);
     }
+  } else if (action === 'laugh') {
+    audio.purr();
+    triggerHappy(2.6, true);
+    showBadge(`${getPetDisplayName()} 好开心!`);
+  } else if (action === 'pet' || action === 'happy') {
+    audio.purr();
+    triggerHappy(2.6, true);
+    showBadge(cfg.character === 'rongrong' ? `${getPetDisplayName()} 开心呼噜~` : `${getPetDisplayName()} 很开心`);
   } else if (action === 'boop') {
     triggerBoop();
     showBadge('阿嚏!');
@@ -798,11 +774,8 @@ window.addEventListener('pointerup', () => {
     else if (z === 'belly') triggerLaugh(3.2);
     else if (z === 'tail') triggerGrumpy(2.2);
     else if (z === 'head' || z === 'chin') {
-      if (cfg.character === 'frog') triggerLaugh(3.0);
-      else {
-        audio.purr();
-        triggerHappy(2.2, true);
-      }
+      audio.purr();
+      triggerHappy(2.2, true);
     } else {
       audio.boop();
       activeRig().triggerNod(0.45);
@@ -831,16 +804,19 @@ function buildCtxMenu() {
   const tCount = Math.max(0, Number(cfg.treats || 0));
   ctxMenu.innerHTML = `
     <button class="menu-item" data-act="switch_char">
-      <span>切换伙伴</span><span class="menu-tag">${curName} · ${meta.species}</span>
+      <span>切换伙伴</span><span class="menu-tag" id="menuPetName"></span>
     </button>
     <button class="menu-item" data-act="cycle_skin">
-      <span>外观毛色</span><span class="menu-tag">${skinInfo.label}</span>
+      <span>外观</span><span class="menu-tag">${skinInfo.label}</span>
+    </button>
+    <button class="menu-item" data-act="signature">
+      <span>${meta.signature}</span><span class="menu-tag">${meta.role}</span>
     </button>
     <button class="menu-item" data-act="cycle_mode">
       <span>出现方式</span><span class="menu-tag">${modeLabel}</span>
     </button>
-    <button class="menu-item" data-act="${cfg.character === 'frog' ? 'laugh_now' : 'pet_now'}">
-      <span>${cfg.character === 'frog' ? '捧腹大笑' : '摸摸头'}</span><span class="menu-tag">${cfg.character === 'frog' ? '哈' : '♥'}</span>
+    <button class="menu-item" data-act="pet_now">
+      <span>摸摸头</span><span class="menu-tag">♥</span>
     </button>
     <button class="menu-item" data-act="feed">
       <span>喂${tInfo.name}</span><span class="menu-tag">${tCount > 0 ? `剩 ${tCount} 份` : `还差 ${timers.treatLeft} 键`}</span>
@@ -866,6 +842,7 @@ function buildCtxMenu() {
       <span>隐藏桌宠</span><span class="menu-tag">${cfg.hotkey ? 'Ctrl+Alt+P' : '×'}</span>
     </button>
   `;
+  ctxMenu.querySelector('#menuPetName').textContent = curName;
   ctxMenu.querySelectorAll('.menu-item').forEach((btn) => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -884,6 +861,9 @@ function buildCtxMenu() {
         const order = ['always', 'peek', 'smart'];
         const next = order[(order.indexOf(cfg.display_mode) + 1) % order.length];
         applyConfigPatch({ display_mode: next }, true);
+      } else if (act === 'signature') {
+        if (hasHost) postHost({ type: 'signature' });
+        else triggerAction('signature');
       } else if (act === 'pet_now') {
         triggerAction('pet');
       } else if (act === 'laugh_now') {
@@ -957,7 +937,7 @@ function applyConfigPatch(patch, notifyHost = false) {
   }
 
   Object.assign(cfg, patch);
-  if (!CHARACTER_META[cfg.character]) cfg.character = 'rongrong';
+  if (!CHARACTER_ORDER.includes(cfg.character)) cfg.character = 'rongrong';
   cfg.skins = nextSkins;
   cfg.pet_names = nextNames;
   if (patch.skin) {
@@ -969,24 +949,21 @@ function applyConfigPatch(patch, notifyHost = false) {
     else delete cfg.pet_names[cfg.character];
   }
   cfg.cat_skin = getActiveSkin('rongrong');
+  if (!cfg.enabled || !cfg.on_typing) releaseKeyboard();
 
   audio.setEnabled(cfg.sound);
   audio.setCharacter(cfg.character);
 
-  for (const id of CHARACTER_ORDER) {
-    const sk = getActiveSkin(id);
-    if (rigs[id] && typeof rigs[id].setSkin === 'function') {
-      rigs[id].setSkin(sk);
-    }
-    if (rigs[id]) {
-      rigs[id].root.visible = id === cfg.character;
-    }
-  }
-
   const curSkin = getActiveSkin(cfg.character);
+  if (cfg.character !== prevChar || curSkin !== prevSkin) activeRig().setSkin(curSkin);
+  desk.setTheme(cfg.character, curSkin);
   const curName = getPetDisplayName(cfg.character);
   if (cfg.character !== prevChar) {
+    if (rigs.has(prevChar)) rigs.get(prevChar).root.visible = false;
+    activeRig().root.visible = true;
+    timers.signatureAt = -9;
     attachAccessoriesToActive();
+desk.setTheme(cfg.character, getActiveSkin());
     activeRig().triggerSquash(-0.45);
     showBadge(`已切换：${curName}`);
   } else if (curSkin !== prevSkin) {
@@ -1003,21 +980,43 @@ function applyConfigPatch(patch, notifyHost = false) {
   syncHitThrough();
 }
 
-function triggerPhysicalKey(vk, down) {
-  const t = timers.now;
-  const info = desk.setKeyDown(vk, down);
-  if (!down || !info) return;
-  if (state.mode === 'sleep') triggerGrumpy(2.4);
-  timers.lastKeyAt = t;
-  timers.lastActionAt = t;
-  const paw = info.isSpace ? (timers.pawTurn ^= 1) : info.side;
-  const worldPos = desk.getKeyWorldPos(info);
-  state.pawTargets[paw].copy(worldPos);
-  state.pawKeyUntil[paw] = t + 0.55;
+function strikeKey(paw, info) {
+  timers.signatureAt = -9;
+  timers.lastKeyAt = timers.now;
+  timers.lastActionAt = timers.now;
+  pawKeys[paw] = info;
+  const worldPos = desk.getKeyWorldPos(info, state.pawTargets[paw]);
+  state.pawKeyUntil[paw] = timers.now + 0.30;
   activeRig().strikePaw(paw, worldPos);
   particles.spawn('spark', worldPos.x, worldPos.y + 0.05, worldPos.z,
     (Math.random() - 0.5) * 0.40, 0.42 + Math.random() * 0.30, 0.1, 0.36, 0.11);
   audio.keyClick();
+}
+
+function popKeyGlyph(label, worldPos, side) {
+  const point = projectWorldToCss(worldPos);
+  const glyph = document.createElement('span');
+  glyph.textContent = label;
+  glyph.style.left = `${point.x}px`;
+  glyph.style.top = `${point.y}px`;
+  glyph.style.setProperty('--drift', side === 0 ? '-0.65em' : '0.65em');
+  glyph.addEventListener('animationend', () => glyph.remove(), { once: true });
+  if (glyphLayer.childElementCount >= 8) glyphLayer.firstElementChild.remove();
+  glyphLayer.appendChild(glyph);
+}
+
+function triggerPhysicalKey(event, suppressGlyphs) {
+  const vk = Number(event.vk);
+  const down = Boolean(event.down);
+  const info = desk.setKeyDown(vk, down);
+  if (!down || !info) return;
+  if (state.mode === 'sleep') triggerGrumpy(2.4);
+  const paw = info.isSpace ? (timers.pawTurn ^= 1) : info.side;
+  strikeKey(paw, info);
+  if (!suppressGlyphs && !event.shortcut) {
+    const label = keyLegend(vk, Boolean(event.shift), Boolean(event.caps));
+    if (label) popKeyGlyph(label, state.pawTargets[paw], paw);
+  }
 }
 
 function handleHostMessage(msg) {
@@ -1030,6 +1029,7 @@ function handleHostMessage(msg) {
     const vActive = Boolean(msg.voice_active);
     const vLevel = Number(msg.voice_level || 0);
     if (vActive) {
+      timers.signatureAt = -9;
       if (t - timers.lastVoiceAt > 1.5 && state.mode === 'sleep') {
         triggerGrumpy(2.4);
       }
@@ -1038,25 +1038,25 @@ function handleHostMessage(msg) {
     }
     state.targetLevel = vActive ? clamp(vLevel, 0, 1) : 0;
 
-    if (Array.isArray(msg.keys) && msg.keys.length) {
+    const priv = Boolean(msg.privacy) && cfg.privacy_guard !== false;
+    if (priv && !timers.privacyOn) {
+      timers.signatureAt = -9;
+      releaseKeyboard();
+      showBadge('在输密码 · 我捂住眼睛不看~', 2.2);
+    }
+    if (msg.suppress_glyphs) glyphLayer.replaceChildren();
+    const acceptKeys = cfg.enabled && cfg.on_typing && !priv && !document.hidden;
+    if (acceptKeys && Array.isArray(msg.keys) && msg.keys.length) {
       for (const kev of msg.keys) {
-        triggerPhysicalKey(Number(kev.vk || 0), Boolean(kev.down));
+        triggerPhysicalKey(kev, msg.suppress_glyphs);
       }
-    } else if (typeof msg.key_pulse === 'number' && msg.key_pulse > 0) {
+    } else if (acceptKeys && typeof msg.key_pulse === 'number' && msg.key_pulse > 0) {
       for (let k = 0; k < Math.min(3, msg.key_pulse); k++) {
         const paw = timers.pawTurn;
         timers.pawTurn ^= 1;
         const info = desk.pressRandomForPaw(paw, Math.random() < 0.14);
-        const worldPos = desk.getKeyWorldPos(info);
-        state.pawTargets[paw].copy(worldPos);
-        state.pawKeyUntil[paw] = t + 0.55;
-        activeRig().strikePaw(paw, worldPos);
-        particles.spawn('spark', worldPos.x, worldPos.y + 0.05, worldPos.z,
-          (Math.random() - 0.5) * 0.40, 0.42 + Math.random() * 0.30, 0.1, 0.36, 0.11);
+        strikeKey(paw, info);
       }
-      timers.lastKeyAt = t;
-      timers.lastActionAt = t;
-      audio.keyClick();
     }
 
     if (msg.hw_mode && cfg.hardware_sync) {
@@ -1068,8 +1068,6 @@ function handleHostMessage(msg) {
     } else if (!cfg.hardware_sync) {
       state.hwMode = 'normal';
     }
-    const priv = Boolean(msg.privacy) && cfg.privacy_guard !== false;
-    if (priv && !timers.privacyOn) showBadge('在输密码 · 我捂住眼睛不看~', 2.2);
     timers.privacyOn = priv;
     state.privacy = priv ? 1.0 : 0.0;
     if (typeof msg.treat_left === 'number') timers.treatLeft = Math.max(1, Math.round(msg.treat_left));
@@ -1084,6 +1082,7 @@ function handleHostMessage(msg) {
     timers.lastGlobalGy = gy;
     if (moved || lbtn || rbtn) {
       timers.lastMouseAt = t;
+      timers.lastActionAt = t;
     }
     desk.setMouseState(gx, gy, lbtn, rbtn);
     state.lbtn = lbtn;
@@ -1091,6 +1090,7 @@ function handleHostMessage(msg) {
     handlePointerSample(msg.nx, msg.ny, gx, gy);
   } else if (msg.type === 'drag') {
     state.dragging = Boolean(msg.active);
+    if (state.dragging) timers.signatureAt = -9;
     state.dragVx = Number(msg.vx || 0);
     state.dragVy = Number(msg.vy || 0);
     if (state.dragging) {
@@ -1128,13 +1128,13 @@ const demoChar = params.get('char');
 const demoSkin = params.get('skin');
 const demoName = params.get('name');
 const demoT = parseFloat(params.get('t') ?? ''); // freeze a timed demo (eat / yawn) at t seconds
-if (demoChar && CHARACTER_META[demoChar]) {
+if (CHARACTER_ORDER.includes(demoChar)) {
+  if (rigs.has(cfg.character)) rigs.get(cfg.character).root.visible = false;
   cfg.character = demoChar;
   audio.setCharacter(demoChar);
-  for (const id of CHARACTER_ORDER) {
-    if (rigs[id]) rigs[id].root.visible = id === demoChar;
-  }
+  activeRig().root.visible = true;
   attachAccessoriesToActive();
+desk.setTheme(cfg.character, getActiveSkin());
 }
 if (demoSkin) {
   cfg.skins[cfg.character] = demoSkin;
@@ -1142,12 +1142,14 @@ if (demoSkin) {
   const r = activeRig();
   if (r && typeof r.setSkin === 'function') r.setSkin(getActiveSkin());
 }
+desk.setTheme(cfg.character, getActiveSkin());
 if (demoName) {
   cfg.pet_names[cfg.character] = demoName.trim().slice(0, 16);
 }
 if (demoScene) {
   badgeEl.classList.remove('show');
   timers.badgeUntil = -9;
+  timers.nextBlinkAt = 1e9;
   const bg = params.get('bg');
   if (bg === 'dark') document.body.style.setProperty('background', '#181C24', 'important');
   else if (bg === 'light') document.body.style.setProperty('background', '#F1F5F9', 'important');
@@ -1172,10 +1174,12 @@ if (demoScene) {
   } else if (demoScene === 'type') {
     timers.lastKeyAt = timers.now + 99;
     state.typingBlend = 1;
-    const kL = desk.setKeyDown(0x46, true); // F
-    const kR = desk.setKeyDown(0x4A, true); // J
-    state.pawTargets[0].copy(desk.getKeyWorldPos(kL));
-    state.pawTargets[1].copy(desk.getKeyWorldPos(kR));
+    const kF = desk.setKeyDown(0x46, true); // F
+    const kJ = desk.setKeyDown(0x4A, true); // J
+    pawKeys[kF.side] = kF;
+    pawKeys[kJ.side] = kJ;
+    state.pawTargets[kF.side].copy(desk.getKeyWorldPos(kF));
+    state.pawTargets[kJ.side].copy(desk.getKeyWorldPos(kJ));
     state.pawKeyUntil[0] = timers.now + 99;
     state.pawKeyUntil[1] = timers.now + 99;
   } else if (demoScene === 'mouse') {
@@ -1221,6 +1225,12 @@ if (demoScene) {
     state.privacy = 1;
   } else if (demoScene === 'bye') {
     timers.byeUntil = timers.now + 999;
+  } else if (demoScene === 'signature') {
+    timers.signatureAt = timers.now - (Number.isFinite(demoT) ? demoT : 0.9);
+    const pKind = cfg.character === 'xiaozhi' ? 'heart' : 'star';
+    for (let i = 0; i < 3; i++) {
+      particles.spawn(pKind, (i - 1) * 0.42, 1.98 + (i === 1 ? 0.16 : 0), 0.35, 0, 0.03, 0, 99, 0.21, 0.3);
+    }
   } else if (demoScene === 'angry') {
     timers.angryUntil = timers.now + 99;
     state.angry = 1;
@@ -1237,22 +1247,28 @@ window.addEventListener('resize', () => {
   renderer.setSize(w, h, false);
 });
 
-let prevTime = performance.now() / 1000;
-let lastFrameDraw = 0;
-let prevNow = prevTime;
+let lastFrameDraw = performance.now() / 1000 - 1 / 60;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) releaseKeyboard();
+});
 
 function tick() {
   requestAnimationFrame(tick);
   const now = performance.now() / 1000;
-  const dt = clamp(now - prevTime, 0.001, 0.04);
-  prevTime = now;
   timers.now = now;
 
   // Determine frame pacing tier (60fps active -> 30fps idle -> 15fps sleep)
-  const isTalking = demoScene === 'talk' || (now - timers.lastVoiceAt < 1.2);
-  const isTyping = demoScene === 'type' || (now - timers.lastKeyAt < 3.2);
+  if (demoScene === 'signature' && Number.isFinite(demoT)) {
+    timers.signatureAt = now - demoT;
+  }
+  const elapsed = now - timers.signatureAt;
+  state.signatureTime = elapsed < 2.2 ? elapsed : -1;
+  // A requested trick can use the paws as soon as the current key or syllable ends.
+  const performing = state.signatureTime >= 0;
+  const isTalking = demoScene === 'talk' || (now - timers.lastVoiceAt < (performing ? 0.18 : 1.2));
+  const isTyping = demoScene === 'type' || (now - timers.lastKeyAt < (performing ? 0.18 : 3.2));
   const canFidget = !demoScene && cfg.enabled && cfg.idle_fidgets !== false && cfg.display_mode !== 'smart'
-    && !isTalking && !isTyping && !state.dragging && !timers.menuOpen
+    && !isTalking && !isTyping && !performing && !state.dragging && !timers.menuOpen
     && state.hwMode !== 'low_battery' && now - timers.lastActionAt < 44.0;
   if (canFidget && now >= timers.nextIdleFidgetAt) {
     triggerIdleFidget(now);
@@ -1264,7 +1280,7 @@ function tick() {
     if (Number.isFinite(demoT)) timers.yawnAt = now - demoT;
     else if (now - timers.yawnAt > 2.6) timers.yawnAt = now;
   }
-  const isInteracting = state.dragging || eat.active || now < timers.happyUntil || now < timers.laughUntil || now < timers.angryUntil
+  const isInteracting = state.dragging || eat.active || performing || now < timers.happyUntil || now < timers.laughUntil || now < timers.angryUntil
     || now < timers.dizzyUntil || now < timers.boopUntil || now < timers.curiousUntil || now < timers.byeUntil;
   const isSleeping = demoScene === 'sleep' || demoScene === 'yawn'
     || (!isTalking && !isTyping && !isInteracting && (now - timers.lastActionAt > 45.0));
@@ -1280,13 +1296,13 @@ function tick() {
   timers.wasSleeping = isSleeping;
   const yawning = now - timers.yawnAt < 1.9;
 
-  const minStep = (isTalking || isTyping || isInteracting || yawning) ? 0.0 : isSleeping ? 0.066 : 0.032;
+  const usingMouse = !eat.active && !performing && (demoScene === 'mouse' || now - timers.lastMouseAt < 0.75);
+  const minStep = (isTalking || isTyping || usingMouse || isInteracting || yawning) ? 0.0 : isSleeping ? 0.066 : 0.032;
   if (minStep > 0 && now - lastFrameDraw < minStep && !demoScene) {
     return;
   }
-  const frameDt = clamp(now - (lastFrameDraw || now - dt), 0.001, 0.04);
+  const frameDt = clamp(now - lastFrameDraw, 0.001, 0.08);
   lastFrameDraw = now;
-  prevNow = now;
 
   // Mode transitions
   if (isTalking) state.mode = 'listen';
@@ -1325,8 +1341,7 @@ function tick() {
 
   // Emotion blends
   state.happy = approach(state.happy, now < timers.happyUntil ? 1 : 0, 10, frameDt);
-  const wantLaugh = now < timers.laughUntil || (cfg.character === 'frog' && state.happy > 0.35 && !eat.active);
-  state.laugh = approach(state.laugh, wantLaugh ? 1 : 0, 12, frameDt);
+  state.laugh = approach(state.laugh, now < timers.laughUntil ? 1 : 0, 12, frameDt);
   state.angry = approach(state.angry, now < timers.angryUntil ? 1 : 0, 10, frameDt);
   state.curious = approach(state.curious, now < timers.curiousUntil ? 1 : 0, 10, frameDt);
   state.dizzy = approach(state.dizzy, now < timers.dizzyUntil ? 1 : 0, 10, frameDt);
@@ -1365,12 +1380,7 @@ function tick() {
 
   // Ambient hardware / sleep particles
   if (!demoScene && now >= timers.nextParticleAt) {
-    if (state.laugh > 0.4 && cfg.character === 'frog') {
-      const m = activeRig().getMouthWorld();
-      particles.spawn('ha', m.x + (Math.random() < 0.5 ? -1 : 1) * (0.28 + Math.random() * 0.2), m.y + 0.15, 0.4,
-        (Math.random() - 0.5) * 0.45, 0.55, 0, 0.9, 0.22);
-      timers.nextParticleAt = now + 0.38;
-    } else if (state.mode === 'sleep') {
+    if (state.mode === 'sleep') {
       particles.spawn('zzz', 0.45, 1.95, 0.3, 0.12, 0.42, 0, 1.4, 0.22);
       timers.nextParticleAt = now + 1.1;
     } else if (state.hwMode === 'media') {
@@ -1391,13 +1401,15 @@ function tick() {
   const peekOffset = state.mode === 'peek' ? (cfg.corner === 'left' ? -0.92 : 0.92) : 0.0;
   stageGroup.position.x = approach(stageGroup.position.x, peekOffset, 8, frameDt);
 
-  state.mousing = !eat.active && ((demoScene === 'mouse') || (now - timers.lastMouseAt < 0.75));
-  state.pawKeyActive[0] = now < state.pawKeyUntil[0];
-  state.pawKeyActive[1] = now < state.pawKeyUntil[1];
-
   // Update props & characters
   const isBot = cfg.character === 'xiaozhi';
   desk.update(frameDt);
+  for (let paw = 0; paw < pawKeys.length; paw++) {
+    const key = pawKeys[paw];
+    state.pawKeyActive[paw] = now < state.pawKeyUntil[paw] || Boolean(isTyping && key?.holds);
+    if (!eat.active && key && state.pawKeyActive[paw]) desk.getKeyWorldPos(key, state.pawTargets[paw]);
+  }
+  state.mousing = usingMouse && (!state.pawKeyActive[1] || state.lbtn || state.rbtn);
   desk.getMouseTopWorld(state.mouseTopWorld);
   mic.update(!isBot ? state.listenBlend : 0, state.level, frameDt);
   if (!isBot) {

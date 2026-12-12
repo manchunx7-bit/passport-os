@@ -28,6 +28,7 @@ typedef enum {
     APP_ID_LISTS,
     APP_ID_PODCAST,
     APP_ID_AUDIOBOOK,
+    APP_ID_QQ_MUSIC,  // Append only: IDs are persisted in the Studio visibility mask.
     APP_ID_COUNT
 } passport_app_id_t;
 

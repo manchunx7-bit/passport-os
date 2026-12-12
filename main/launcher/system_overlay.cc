@@ -100,5 +100,5 @@ bool system_overlay_mic_badge(bool active, bool hw_ptt) {
 }
 
 extern "C" void passport_internet_notice(bool captive) {
-    system_overlay_show(captive ? "该网络需网页登录" : "该网络无法上网", 5000);
+    system_overlay_show(captive ? "该网络可能需网页登录" : "已连 Wi-Fi，外网未确认", 5000);
 }

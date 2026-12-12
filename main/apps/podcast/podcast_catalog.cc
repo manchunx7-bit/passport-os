@@ -1,5 +1,6 @@
 #include "podcast_catalog.h"
 #include "apps/radio/radio_json_stream.h"
+#include "apps/radio/radio_player.h"
 #include "cJSON.h"
 #include "esp_crt_bundle.h"
 #include "esp_http_client.h"
@@ -18,6 +19,16 @@ namespace podcast {
 namespace {
 constexpr std::size_t kObjectBytes = 8192;
 constexpr std::size_t kMaxBody = 96 * 1024;
+
+std::unique_ptr<char[]> make_audio_url(const char *value) {
+    if (!value) return {};
+    const bool https = std::strncmp(value, "https://", 8) == 0;
+    const std::size_t size = std::strlen(value) + (https ? 0 : 1);
+    if (!size || size > kEpisodeUrlBytes) return {};
+    std::unique_ptr<char[]> url(new (std::nothrow) char[size]);
+    if (!url || !audio_url(value, url.get(), size)) return {};
+    return url;
+}
 
 uint32_t number(const cJSON *object, const char *key) {
     const cJSON *item = cJSON_GetObjectItemCaseSensitive(object, key);
@@ -48,10 +59,10 @@ void append_episode(const char *object, Page &page) {
     if (!entry.paid) {
         const char *primary = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(item.get(), "playUrl64"));
         const char *backup = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(item.get(), "playUrl32"));
-        if (audio_url(primary, entry.url, sizeof(entry.url))) {
-            if (audio_url(backup, entry.backup_url, sizeof(entry.backup_url)) &&
-                std::strcmp(entry.url, entry.backup_url) == 0) entry.backup_url[0] = '\0';
-        } else audio_url(backup, entry.url, sizeof(entry.url));
+        entry.url = make_audio_url(primary);
+        entry.backup_url = make_audio_url(backup);
+        if (entry.url && entry.backup_url && !std::strcmp(entry.url.get(), entry.backup_url.get()))
+            entry.backup_url.reset();
     }
 }
 
@@ -111,6 +122,8 @@ struct CatalogReader {
                     tracks.Feed(&c, 1, [](const char *) {});
                 }
             } else {
+                if (matched && (marker[matched] == ':' || marker[matched] == '{') &&
+                    (c == ' ' || c == '\t' || c == '\r' || c == '\n')) continue;
                 matched = c == marker[matched] ? matched + 1 : unsigned(c == marker[0]);
                 if (marker[matched]) continue;
                 matched = 0;

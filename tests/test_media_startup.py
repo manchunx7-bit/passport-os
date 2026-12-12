@@ -133,7 +133,11 @@ static bool s_hls;
 struct Source {bool complete() const {return true;} bool hls() const {return s_hls;}};
 struct Reader {std::atomic<bool> finished;Buffer buffer;Source source{};};
 static Reader *active;static unsigned waits, refills;static bool s_finite_stream;
-static void vTaskDelay(unsigned){assert(++waits<8);active->buffer.bytes+=4096;}
+static bool slow;
+static std::atomic<uint32_t> s_episode_offset{0};
+static int64_t esp_timer_get_time(){return waits * INT64_C(500000);}
+#define ESP_LOGW(...)
+static void vTaskDelay(unsigned){assert(++waits<50);active->buffer.bytes+=slow ? 16 : 4096;}
 '''
 for name, path, marker in (
     ('music', 'main/apps/netease/netease_player.cc', '        if (buffering) s_buffering'),
@@ -143,7 +147,7 @@ for name, path, marker in (
     start = player.index('const bool finished = reader.finished.load')
     end = player.index(marker, start)
     gates += f'bool {name}(size_t bytes,bool finished){{Reader reader{{finished,{{bytes}}}};active=&reader;waits=0;'
-    gates += 'constexpr size_t capacity=16384;bool buffering=true;[[maybe_unused]] bool reached_end=false;while(true){'
+    gates += 'constexpr size_t capacity=16384,pending=0,pending_input=0,kInputSize=4096;constexpr uint32_t stream_offset=0;constexpr int64_t decoding_since=0,buffer_started=0,buffer_wait_us=20000000;bool buffering=true;[[maybe_unused]] bool reached_end=false,buffer_timed_out=false;while(true){'
     gates += player[start:end] + 'return true;}return false;}\n'
 gates += r'''
 int main(){
@@ -160,15 +164,128 @@ int main(){
  assert(radio(12288,false)&&waits==0);
  s_finite_stream=true;
  assert(radio(8192,false)&&waits==0);
+ slow=true;
+ assert(!radio(0,false)&&waits==40);
  puts("Production buffer gates: startup, live recovery watermark, finite playback and EOF PASS");
 }
 '''
+# A full FIFO used to rely on polling. Run both real reader loops against a
+# latched task notification and exercise wakeups during consumption and teardown.
+readers = r'''
+#include "apps/radio/radio_stream_buffer.h"
+#include <chrono>
+#include <condition_variable>
+#include <cstdio>
+#include <mutex>
+#include <thread>
+#define ESP_LOGW(...)
+#define ESP_LOGI(...)
+#define pdMS_TO_TICKS(x) (x)
+constexpr unsigned pdTRUE=1, portMAX_DELAY=~0u;
+constexpr size_t kInputSize=4, kReaderReadSize=4;
+void vTaskDelay(unsigned) { assert(false); }
+void vTaskSuspend(void*) {}
+int64_t esp_timer_get_time(){return 0;}
+bool request_still_current(int,int){return true;}
+struct Signal {
+    std::mutex mutex;
+    std::condition_variable cv;
+    bool pending = false;
+    unsigned waits = 0;
+} signal;
+void xTaskNotifyGive(Signal *s) {
+    std::lock_guard<std::mutex> lock(s->mutex);
+    s->pending = true;
+    s->cv.notify_all();
+}
+void ulTaskNotifyTake(unsigned clear, unsigned timeout) {
+    assert(clear == pdTRUE && timeout == portMAX_DELAY);
+    std::unique_lock<std::mutex> lock(signal.mutex);
+    ++signal.waits;
+    signal.cv.notify_all();
+    assert(signal.cv.wait_for(lock, std::chrono::seconds(2), []{ return signal.pending; }));
+    signal.pending = false;
+}
+struct Source {
+    unsigned produced = 0;
+    bool complete(){return produced == 8;}
+    int read(uint8_t *target, size_t size) {
+        if (complete()) return 0;
+        for (size_t i=0; i<size; ++i) target[i] = ++produced;
+        return size;
+    }
+};
+struct Reader {
+    uint8_t storage[4]{};
+    radio_stream::Buffer buffer{storage, sizeof(storage)};
+    Source source;
+    radio_stream::IcyFilter icy;
+    int generation=0, station=0;
+    std::atomic<bool> stop{}, finished{};
+    std::atomic<unsigned> max_read_ms{}, network_bytes{};
+};
+using StreamReader = Reader;
+'''
+for app_dir, filename, task, handle, stop_flag, pending in (
+    ('netease', 'netease_player', 'reader_task', 'reader_handle', 'cancel', 'pending'),
+    ('radio', 'radio_player', 'stream_reader_task', 'reader_task', 'request', 'pending_input'),
+):
+    player = (root / f'main/apps/{app_dir}/{filename}.cc').read_text()
+    start = player.index(f'void {task}(void *arg)')
+    readers += player[start:player.index('\n}', start) + 2] + '\n'
+    start = player.rindex('\n', 0, player.index('reader.buffer.read(')) + 1
+    end = player.index('\n', player.index('if (received) xTaskNotifyGive', start))
+    stop = player.index('reader.stop.store(true')
+    stopped = player.index('while (!reader.finished', stop)
+    readers += f'''
+void check_{app_dir}(bool cancel_full) {{
+    Reader reader;
+    auto *{handle} = &signal;
+    struct {{std::atomic<bool> stop{{false}};}} {stop_flag};
+    signal.pending = !cancel_full;  // stale/early notification must recheck FIFO
+    signal.waits = 0;
+    std::thread worker({task}, &reader);
+    uint8_t input[kInputSize]{{}};
+    constexpr size_t {pending}=0, input_room=kInputSize;
+    auto consume = [&] {{
+        {player[start:end]}
+        assert(received == sizeof(input));
+    }};
+    auto wait_full = [&](unsigned minimum_waits) {{
+        std::unique_lock<std::mutex> lock(signal.mutex);
+        assert(signal.cv.wait_for(lock, std::chrono::seconds(2), [&] {{
+            return signal.waits >= minimum_waits;
+        }}));
+    }};
+    wait_full(cancel_full ? 1 : 2);
+    if (cancel_full) {{
+        {player[stop:stopped]}
+    }} else {{
+        consume();
+        assert(input[0] == 1 && input[3] == 4);
+        wait_full(3);
+        consume();
+        assert(input[0] == 5 && input[3] == 8);
+    }}
+    worker.join();
+    assert(reader.finished && reader.source.produced == (cancel_full ? 4u : 8u));
+}}
+'''
+readers += '''
+int main() {
+    for (bool cancel_full : {false, true}) {
+        check_radio(cancel_full);
+        check_netease(cancel_full);
+    }
+    puts("Radio/music full FIFO: retained notifications, byte-exact playback, EOF and blocked-reader shutdown PASS");
+}
+'''
 with tempfile.TemporaryDirectory(prefix='passport-media-startup-') as temporary:
-    for name, text in (('music', code), ('gates', gates)):
+    for name, text in (('music', code), ('gates', gates), ('readers', readers)):
         src = Path(temporary) / (name + '.cc')
         exe = src.with_suffix('')
         src.write_text(text)
         subprocess.run(['c++', '-std=c++17', '-Wall', '-Wextra', '-Werror',
-                        '-Wno-unused-variable', '-fsanitize=address,undefined', '-g',
+                        '-Wno-unused-variable', '-fsanitize=address,undefined', '-pthread', '-g',
                         '-Itests/registry_mocks', '-Imain', '-Icomponents/bsp/include', str(src), '-o', str(exe)], cwd=root, check=True)
         subprocess.run([str(exe)], cwd=root, check=True)

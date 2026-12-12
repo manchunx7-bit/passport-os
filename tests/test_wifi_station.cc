@@ -72,7 +72,8 @@ int main() {
  {
   // Offline, waiting out a long backoff: a key press scans at once and
   // restarts the backoff, at most every 15 s; a scan in flight is left alone.
-  WifiStation station;station.SetNetworkAllowed([](const std::string &){return false;});station.SetScanIntervalRange(10,60);station.Start();
+  saved.Clear();
+  WifiStation station;station.SetScanIntervalRange(10,60);station.Start();
   for(int i=0;i<4;++i)scan(station,{});
   assert(station.timer_handle_->active&&station.timer_handle_->delay==60*1000*1000);
   const int scans=mock_scan_starts;
@@ -88,7 +89,7 @@ int main() {
  {
   // Screen off, nothing streaming: offline scans wait 5 minutes, a key press
   // still scans at once, and leaving idle restores the normal backoff.
-  WifiStation station;station.SetNetworkAllowed([](const std::string &){return false;});station.SetScanIntervalRange(10,60);station.Start();
+  WifiStation station;station.SetScanIntervalRange(10,60);station.Start();
   station.SetScanIdle(true);scan(station,{});
   assert(station.timer_handle_->delay==int64_t(WifiStation::kIdleScanIntervalSeconds)*1000*1000);
   mock_now_us+=400*1000*1000;station.ScanNow();assert(station.timer_handle_->delay==100*1000);
@@ -113,7 +114,8 @@ int main() {
   station.Stop();
  }
  {
-  WifiStation station;station.SetNetworkAllowed([](const std::string &){return false;});mock_scan_error=ESP_FAIL;station.Start();
+  saved.Clear();
+  WifiStation station;mock_scan_error=ESP_FAIL;station.Start();
   assert(station.timer_handle_->active);mock_scan_error=ESP_OK;
   station.timer_handle_->callback(station.timer_handle_->arg);
   scan(station,{});assert(station.timer_handle_->active);
@@ -122,6 +124,15 @@ int main() {
   station.Stop();
  }
  assert(mock_timers==0);
+ {
+  // The phone hotspot is saved but absent. Home must remain eligible on every rescan.
+  saved.Clear();saved.AddSsid("phone","password");saved.AddSsid("home","password");
+  WifiStation station;station.Start();
+  scan(station,{ap("home",-55)});assert(station.GetSsid()=="home");connected(station);
+  disconnected(station);
+  scan(station,{ap("home",-55)});assert(station.GetSsid()=="home");connected(station);
+  station.Stop();
+ }
  {
   saved.Clear();saved.AddSsid("hidden","password");saved.AddSsid("home","password");saved.AddSsid("phone","password");
   WifiStation station;station.SetPreferredSsid([]{return std::string("phone");});station.remember_bssid_=1;station.Start();

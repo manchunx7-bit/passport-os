@@ -1,12 +1,21 @@
 """Check the build script stays portable and the safe-flashing docs stay complete."""
 from pathlib import Path
 import os
+import re
 import stat
 import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = (ROOT / 'build.sh').read_text(encoding='utf-8')
+
+# The host transport fixture can recognize a stream even when its decoder
+# has been left out of the real SDK registry. Check the two sides together.
+radio_source = (ROOT / 'main/apps/radio/radio_source.cc').read_text(encoding='utf-8')
+playback_types = set(re.findall(r'ESP_AUDIO_SIMPLE_DEC_TYPE_(\w+)', radio_source))
+defaults = (ROOT / 'sdkconfig.defaults').read_text(encoding='utf-8')
+registered = set(re.findall(r'^CONFIG_AUDIO_(?:DECODER|SIMPLE_DEC)_(\w+)_SUPPORT=y$', defaults, re.M))
+assert playback_types <= registered, f'Decoder missing from sdkconfig.defaults: {playback_types - registered}'
 
 
 def make_idf(directory, build_log, activation_log=None):
@@ -20,7 +29,8 @@ def make_idf(directory, build_log, activation_log=None):
     idf_py.write_text(
         '#!/bin/sh\n'
         'if [ "$1" = "--version" ]; then echo "ESP-IDF v5.5.3"; exit 0; fi\n'
-        f'printf "%s\\n" "$@" > "{build_log}"\n',
+        f'printf "%s\\n" "$@" > "{build_log}"\n'
+        'exit "${TEST_IDF_EXIT:-0}"\n',
         encoding='utf-8')
     idf_py.chmod(idf_py.stat().st_mode | stat.S_IXUSR)
     return directory
@@ -34,11 +44,11 @@ def make_project(directory):
     return directory / 'build.sh'
 
 
-def run(script, **environment):
+def run(script, *args, **environment):
     base = {key: value for key, value in os.environ.items()
             if key not in ('IDF_DIR', 'IDF_PATH')}
     base.update(environment)
-    return subprocess.run(['bash', str(script)], env=base,
+    return subprocess.run(['bash', str(script), *args], env=base,
                           capture_output=True, text=True)
 
 
@@ -83,6 +93,11 @@ with tempfile.TemporaryDirectory(prefix='passport-build-') as tmp:
     assert result.returncode == 0, result.stdout + result.stderr
     assert other_activation.read_text(encoding='utf-8').strip() == 'activated'
     assert other_log.exists()
+
+    result = run(script, 'release', HOME=str(tmp / 'empty-home'), IDF_DIR=str(other),
+                 TEST_IDF_EXIT='37')
+    assert result.returncode == 37, result.stdout + result.stderr
+    assert 'verify_firmware.py' not in result.stderr
 
     # Explicit IDF_DIR wins over IDF_PATH.
     other_log.unlink()

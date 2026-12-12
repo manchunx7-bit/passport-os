@@ -6,10 +6,12 @@
 #include "apps/home/home_portrait.h"
 #include "apps/home/home_profile.h"
 #include "apps/lists/list_service.h"
+#include "apps/netease/qq_catalog_config.h"
 #include "apps/pomodoro/app_pomodoro.h"
 #include "apps/reminders/reminder_core.h"
 #include "apps/reminders/reminder_service.h"
 #include "apps/voice/time_sync.h"
+#include "bsp_audio_workspace.h"
 #include "bsp_battery.h"
 #include "bsp_display.h"
 #include "esp_app_desc.h"
@@ -37,6 +39,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <memory>
+#include <mutex>
 #include <new>
 
 namespace {
@@ -52,6 +55,7 @@ constexpr uint8_t kAvatarFlagLast = 0x02;
 constexpr int kMaxPacketsPerPoll = 4;
 
 int s_sock = -1;
+std::mutex s_socket_lifetime;
 bool s_avatar_active = false;
 uint16_t s_avatar_next_seq = 0;
 size_t s_avatar_total = 0;
@@ -69,6 +73,7 @@ uint32_t read_le32(const uint8_t *p) {
 
 void close_socket(void) {
     if (s_sock >= 0) {
+        std::lock_guard<std::mutex> guard(s_socket_lifetime);
         lwip_close(s_sock);
         s_sock = -1;
     }
@@ -102,7 +107,10 @@ bool ensure_socket(void) {
         lwip_close(fd);
         return false;
     }
-    s_sock = fd;
+    {
+        std::lock_guard<std::mutex> guard(s_socket_lifetime);
+        s_sock = fd;
+    }
     ESP_LOGI(TAG, "Companion UDP API ready on port %d", COMPANION_UDP_PORT);
     return true;
 }
@@ -310,11 +318,19 @@ void handle_status_or_discover(const cJSON *root, const cJSON *id_item,
     if (from_hex(cJSON_GetObjectItemCaseSensitive(root, "voice_challenge"), challenge, sizeof(challenge)) &&
         companion_auth::voice_lease(slot, peer.sin_addr.s_addr, now_ms(), challenge, salt)) {
         add_hex(rep, "voice_salt", salt, sizeof(salt));
+        // Older companions do not send a preference and expect fast hotkey response.
+        const cJSON *realtime = cJSON_GetObjectItemCaseSensitive(root, "voice_realtime");
+        bg_mic_note_voice_ready(peer.sin_addr.s_addr, !cJSON_IsFalse(realtime));
     }
     auto &wifi = WifiManager::GetInstance();
     cJSON_AddStringToObject(rep, "fw", esp_app_get_description()->version);
     add_auth_identity(rep);
     cJSON_AddBoolToObject(rep, "known", true);
+    cJSON_AddBoolToObject(rep, "qq_music", true);
+    cJSON_AddBoolToObject(rep, "qq_catalog", true);
+    cJSON_AddBoolToObject(rep, "qq_seven", true);
+    cJSON_AddBoolToObject(rep, "qq_scan", true);
+    cJSON_AddBoolToObject(rep, "qq_selected", app_registry_get_active() == APP_ID_QQ_MUSIC);
     cJSON_AddStringToObject(rep, "ip", wifi.GetIpAddress().c_str());
     cJSON_AddStringToObject(rep, "ssid", wifi.GetSsid().c_str());
     cJSON_AddNumberToObject(rep, "rssi", wifi.GetRssi());
@@ -323,7 +339,17 @@ void handle_status_or_discover(const cJSON *root, const cJSON *id_item,
     cJSON_AddNumberToObject(rep, "free_heap", static_cast<double>(esp_get_free_heap_size()));
     cJSON_AddNumberToObject(rep, "largest_heap",
                             static_cast<double>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)));
-    cJSON_AddBoolToObject(rep, "heap_ok", heap_caps_check_integrity_all(false));
+    // Only this task handles status. A diagnostic caller can request a fresh scan.
+    static int64_t heap_checked_ms = -1;
+    static bool heap_ok = false;
+    const int64_t now = now_ms();
+    if (heap_checked_ms < 0 || now - heap_checked_ms >= 30000 ||
+        cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(root, "heap_check"))) {
+        heap_ok = heap_caps_check_integrity_all(false);
+        heap_checked_ms = now;
+    }
+    cJSON_AddBoolToObject(rep, "heap_ok", heap_ok);
+    cJSON_AddNumberToObject(rep, "heap_check_age_ms", static_cast<double>(now - heap_checked_ms));
     cJSON_AddNumberToObject(rep, "volume", settings_get_volume());
     cJSON_AddNumberToObject(rep, "brightness", settings_get_brightness());
     cJSON_AddNumberToObject(rep, "theme", static_cast<int>(settings_get_theme()));
@@ -357,21 +383,18 @@ void handle_status_or_discover(const cJSON *root, const cJSON *id_item,
         }
     }
 
-    std::unique_ptr<passport_muse_snapshot_t> snap(new (std::nothrow) passport_muse_snapshot_t{});
-    if (snap) {
-        passport_muse_snapshot(snap.get());
+    cJSON *mu = cJSON_AddObjectToObject(rep, "muse");
+    if (mu) {
+        const auto status = passport_muse_status();
         char phost[16] = {};
         uint16_t pport = 0;
         passport_muse_proxy_config(phost, sizeof(phost), &pport);
-        cJSON *mu = cJSON_AddObjectToObject(rep, "muse");
-        if (mu) {
-            cJSON_AddNumberToObject(mu, "stage", static_cast<int>(snap->stage));
-            cJSON_AddBoolToObject(mu, "token_set", snap->sdk_token_set);
-            cJSON_AddBoolToObject(mu, "paired", snap->paired);
-            cJSON_AddStringToObject(mu, "proxy_host", phost);
-            cJSON_AddNumberToObject(mu, "proxy_port", pport);
-            cJSON_AddNumberToObject(mu, "reply_rev", snap->reply_revision);
-        }
+        cJSON_AddNumberToObject(mu, "stage", static_cast<int>(status.stage));
+        cJSON_AddBoolToObject(mu, "token_set", status.sdk_token_set);
+        cJSON_AddBoolToObject(mu, "paired", status.paired);
+        cJSON_AddStringToObject(mu, "proxy_host", phost);
+        cJSON_AddNumberToObject(mu, "proxy_port", pport);
+        cJSON_AddNumberToObject(mu, "reply_rev", status.reply_revision);
     }
 
     send_json_reply(peer, peer_len, rep);
@@ -440,6 +463,34 @@ void handle_app_open(const cJSON *root, const cJSON *id_item,
     cJSON *rep = make_reply_base(id_item, true);
     if (rep) cJSON_AddNumberToObject(rep, "app", app_id);
     send_json_reply(peer, peer_len, rep);
+}
+
+void handle_qq_play(const cJSON *root, const cJSON *id_item,
+                    const struct sockaddr_in &peer, socklen_t peer_len) {
+    const auto *path = cJSON_GetObjectItemCaseSensitive(root, "media");
+    const auto *port = cJSON_GetObjectItemCaseSensitive(root, "port");
+    const auto *title = cJSON_GetObjectItemCaseSensitive(root, "title");
+    const auto *artist = cJSON_GetObjectItemCaseSensitive(root, "artist");
+    const auto *duration = cJSON_GetObjectItemCaseSensitive(root, "duration");
+    constexpr char prefix[] = "/media/";
+    constexpr char token_chars[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_";
+    constexpr size_t prefix_size = sizeof(prefix) - 1;
+    const char *err = "invalid_track";
+    if (cJSON_IsString(path) && std::strncmp(path->valuestring, prefix, prefix_size) == 0 &&
+        std::strlen(path->valuestring + prefix_size) == 32 &&
+        std::strspn(path->valuestring + prefix_size, token_chars) == 32 &&
+        cJSON_IsNumber(port) && (port->valuedouble == 18767 || port->valuedouble == 18772) &&
+        cJSON_IsString(title) && title->valuestring[0] && cJSON_IsString(artist) &&
+        cJSON_IsNumber(duration) && duration->valuedouble == duration->valueint &&
+        duration->valueint >= 0 && duration->valueint <= 86400) {
+        char ip[INET_ADDRSTRLEN];
+        if (inet_ntop(AF_INET, &peer.sin_addr, ip, sizeof(ip))) {
+            char url[96];
+            std::snprintf(url, sizeof(url), "http://%s:%d%s", ip, port->valueint, path->valuestring);
+            err = app_registry_request_music(url, title->valuestring, artist->valuestring, duration->valueint);
+        }
+    }
+    send_json_reply(peer, peer_len, make_reply_base(id_item, !err, err));
 }
 
 void handle_muse_get(const cJSON *id_item, const struct sockaddr_in &peer, socklen_t peer_len) {
@@ -813,13 +864,12 @@ void handle_screen_capture(const cJSON *root, const cJSON *id_item,
 
     constexpr int32_t kW = 240;
     constexpr int32_t kH = 320;
-    constexpr int32_t kBandRows = 8;
+    const int32_t band_rows = audio_workspace::owner.load() == audio_workspace::Owner::None ? 8 : 4;
     constexpr int32_t kPktRows = 2;
     constexpr size_t kRowBytes = kW * 2;
-    constexpr size_t kBandBytes = kRowBytes * kBandRows;  // 3840 B
     constexpr size_t kStripBytes = kRowBytes * kPktRows; // 960 B
 
-    std::unique_ptr<uint8_t[]> band(new (std::nothrow) uint8_t[kBandBytes]);
+    std::unique_ptr<uint8_t[]> band(new (std::nothrow) uint8_t[kRowBytes * band_rows]);
     std::unique_ptr<uint8_t[]> pkt(new (std::nothrow) uint8_t[5 + kStripBytes]);
     if (!band || !pkt) {
         send_json_reply(peer, peer_len, make_reply_base(id_item, false, "oom"));
@@ -831,7 +881,7 @@ void handle_screen_capture(const cJSON *root, const cJSON *id_item,
     bool ok = true;
     bool yielded = false;
 
-    for (int32_t y = 0; y < kH; y += kBandRows) {
+    for (int32_t y = 0; y < kH; y += band_rows) {
         // A new datagram gets the next turn on the input task. Keep it queued
         // for normal authentication and dispatch after this capture returns.
         uint8_t peek = 0;
@@ -843,14 +893,14 @@ void handle_screen_capture(const cJSON *root, const cJSON *id_item,
             ok = false;
             break;
         }
-        const bool rendered = ui_capture_render_band(y, kBandRows, band.get(), &expected_scr);
+        const bool rendered = ui_capture_render_band(y, band_rows, band.get(), &expected_scr);
         bsp_lvgl_unlock();
         if (!rendered) {
             ok = false;
             break;
         }
 
-        for (int32_t off = 0; off < kBandRows; off += kPktRows) {
+        for (int32_t off = 0; off < band_rows; off += kPktRows) {
             pkt[0] = kScreenMagic;
             pkt[1] = fid;
             write_le16(pkt.get() + 2, static_cast<uint16_t>(y + off));
@@ -1052,6 +1102,7 @@ void handle_pair_finish(const cJSON *root, const cJSON *id_item,
 void handle_unpair(int slot, const cJSON *id_item,
                    const struct sockaddr_in &peer, socklen_t peer_len) {
     const bool ok = companion_auth::unpair(slot);
+    if (ok) netease::forget_qq_catalog(slot);
     send_json_reply(peer, peer_len, make_reply_base(id_item, ok, ok ? nullptr : "save_failed"));
 }
 
@@ -1142,6 +1193,23 @@ void handle_json_rpc(const char *json, const struct sockaddr_in &peer, socklen_t
         send_json_reply(peer, peer_len, rep);
     } else if (!std::strcmp(op, "app_open")) {
         handle_app_open(root, id_item, peer, peer_len);
+    } else if (!std::strcmp(op, "qq_catalog")) {
+        const auto *token = cJSON_GetObjectItemCaseSensitive(root, "token");
+        const auto *version = cJSON_GetObjectItemCaseSensitive(root, "menu_version");
+        char host[INET_ADDRSTRLEN]{};
+        const char *err = "bad_args";
+        if ((!version || (cJSON_IsNumber(version) && (version->valuedouble == 1 || version->valuedouble == 2))) &&
+            cJSON_IsString(token) && strlen(token->valuestring) == 32 &&
+            strspn(token->valuestring, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_") == 32 &&
+            inet_ntop(AF_INET, &peer.sin_addr, host, sizeof(host))) {
+            err = app_registry_open_qq_catalog(host, token->valuestring, slot, version ? version->valueint : 1);
+        }
+        send_json_reply(peer, peer_len, make_reply_base(id_item, !err, err));
+    } else if (!std::strcmp(op, "qq_play")) {
+        handle_qq_play(root, id_item, peer, peer_len);
+    } else if (!std::strcmp(op, "music_netease")) {
+        const char *err = app_registry_request_music(nullptr, nullptr, nullptr, 0);
+        send_json_reply(peer, peer_len, make_reply_base(id_item, !err, err));
     } else if (!std::strcmp(op, "xiaozhi_converse")) {
         const bool accepted = app_registry_request_xiaozhi_conversation();
         send_json_reply(peer, peer_len, make_reply_base(id_item, accepted, accepted ? nullptr : "busy"));
@@ -1221,6 +1289,26 @@ void handle_envelope(const uint8_t *buf, size_t len,
 
 }  // namespace
 
+bool companion_api_wait_readable(uint32_t timeout_ms) {
+    {
+        // Descriptor reuse on disconnect must wait until select has returned.
+        // Regular send/receive stays on input_task and never takes this lock.
+        std::lock_guard<std::mutex> guard(s_socket_lifetime);
+        if (s_sock >= 0) {
+            fd_set read_set;
+            FD_ZERO(&read_set);
+            FD_SET(s_sock, &read_set);
+            timeval timeout{static_cast<long>(timeout_ms / 1000),
+                            static_cast<long>((timeout_ms % 1000) * 1000)};
+            const int ready = lwip_select(s_sock + 1, &read_set, nullptr, nullptr, &timeout);
+            if (ready >= 0) return ready > 0;
+        }
+    }
+    // Offline or select could not allocate its wait resources under memory pressure.
+    vTaskDelay(pdMS_TO_TICKS(timeout_ms));
+    return false;
+}
+
 void companion_api_poll(void) {
     bg_mic_tick();
     if (!WifiManager::GetInstance().IsConnected()) {
@@ -1232,7 +1320,12 @@ void companion_api_poll(void) {
     for (int i = 0; i < kMaxPacketsPerPoll; ++i) {
         uint8_t peek = 0;
         const int ready = lwip_recvfrom(s_sock, &peek, 1, MSG_PEEK | MSG_DONTWAIT, nullptr, nullptr);
-        if (ready <= 0) break;
+        if (ready < 0) break;
+        if (ready == 0) {
+            // An empty UDP datagram is readable until it is removed.
+            lwip_recvfrom(s_sock, &peek, 1, MSG_DONTWAIT, nullptr, nullptr);
+            continue;
+        }
 
         std::unique_ptr<uint8_t[]> buf(new (std::nothrow) uint8_t[kRxBufCap]);
         if (!buf) break;

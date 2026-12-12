@@ -4,7 +4,7 @@
 
 namespace netease {
 
-enum class Page : uint8_t { Message, Login, Lists, Tracks, Player };
+enum class Page : uint8_t { Message, Login, Lists, Tracks, Player, QqMenu };
 enum class PlayerAction : uint8_t { None, Previous, Next, Toggle, VolumeUp, VolumeDown };
 
 // The volume notice is only feedback, never an alternate input mode.

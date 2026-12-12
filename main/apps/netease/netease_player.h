@@ -19,6 +19,7 @@ enum class PlayEnd : uint8_t {
     Expired,      // CDN refused the URL (403/404): fetch a fresh one
     Failed,       // unsupported data or decoder error
     NoMemory,
+    PlaybackError, // could not deliver audio; hold this song for retry
 };
 
 struct PlayRequest {
@@ -27,6 +28,7 @@ struct PlayRequest {
     uint32_t total_bytes;  // full file size if known (0 = learn it)
     uint32_t duration_ms;  // from song detail; drives elapsed time
     bool (*interrupted)();
+    const char *referer = "https://music.163.com/";
 };
 
 struct PlayOutcome {

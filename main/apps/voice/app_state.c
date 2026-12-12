@@ -29,6 +29,7 @@ static bool start_voice(app_state_t *s, uint64_t now, bool from_pc, app_action_t
     s->toast_until_ms = 0;
     emit(out, n, APP_ACT_SEND_VOICE_START);
     emit(out, n, APP_ACT_STREAM_START);
+    if (from_pc) emit(out, n, APP_ACT_UI_SCREEN_ON);
     return true;
 }
 void app_state_init(app_state_t *s) {
@@ -77,8 +78,9 @@ void app_state_reduce(app_state_t *s, const app_event_t *ev, uint64_t now, app_a
     case APP_EV_KEY_PRESS:
         // ADC guard rejects cross-key ghosts. A fresh press is required after failures.
         if (ev->u.key.btn != APP_BTN_UP || ev->u.key.mv > UP_PRESS_MAX_MV || s->tap_key_down) break;
-        if (s->state == APP_ST_LISTENING && s->session_tap) {
+        if (s->state == APP_ST_LISTENING && (s->pc_ptt || s->session_tap)) {
             s->tap_key_down = true;
+            if (s->pc_ptt) s->pc_ptt_need_release = true;
             end_voice(s, now, false, out, n);
         } else if (start_voice(s, now, false, out, n)) {
             s->tap_key_down = s->session_tap;

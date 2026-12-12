@@ -328,7 +328,7 @@ static void on_frame(void *ctx, int status, const uint8_t *data, size_t len, boo
             rx->status = status;
         }
         if (!rx->cap) {
-            row_data(rx, data, len, end && status >= 0);
+            if (rx->status < 400) row_data(rx, data, len, end && status >= 0);
         } else if (len && rx->len + len >= rx->cap) {
             rx->overflow = true;
         } else if (len) {
@@ -568,7 +568,9 @@ static void pump(void)
     bool skipped_big = s_skipped_big;
     bool receive_oom = s_receive_oom;
     xSemaphoreGive(s_rx_lock);
-    if (status >= 400 || (status < 0 && s_turn.phase != T_REPLY)) {
+    const bool retry_subscription = s_turn.phase == T_REPLY &&
+        (status == 502 || status == 503 || status == 504);
+    if ((status >= 400 && !retry_subscription) || (status < 0 && s_turn.phase != T_REPLY)) {
         subscription_error(status);
         return;
     }
@@ -584,7 +586,7 @@ static void pump(void)
             if (!have) break;
             on_row(&s_pump_pending);
         }
-        if (closed || status < 0 || !s_stream[RX_SUB]) {
+        if (closed || status < 0 || retry_subscription || !s_stream[RX_SUB]) {
             if (!s_turn.reconnecting) {
                 s_turn.reconnecting = true;
                 s_turn.t_disconnected = now;

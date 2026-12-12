@@ -34,6 +34,7 @@ LINK_TIMEOUT_SEC = 6.0
 SESSION_GAP_SEC = 1.0      # audio after this much silence counts as a new session
 MAX_CONCEAL_BLOCKS = 3     # longer holes are treated as a pause, not filled
 WRITE_CHUNK_MS = 10
+AUDIO_DEVICE_REFRESH_SEC = 5.0
 
 _K_STEP = (
     7, 8, 9, 10, 11, 12, 13, 14, 16, 17,
@@ -314,14 +315,15 @@ def list_output_devices(force_refresh: bool = False) -> list[dict[str, Any]]:
     global _AUDIO_DEV_CACHE_TS, _AUDIO_DEV_CACHE
     now = time.monotonic()
     with _AUDIO_DEV_CACHE_LOCK:
-        if not force_refresh and _AUDIO_DEV_CACHE and (now - _AUDIO_DEV_CACHE_TS) < 30.0:
+        if not force_refresh and _AUDIO_DEV_CACHE_TS and (now - _AUDIO_DEV_CACHE_TS) < AUDIO_DEVICE_REFRESH_SEC:
             return [dict(item) for item in _AUDIO_DEV_CACHE]
     try:
         import sounddevice as sd
+        devices = sd.query_devices()
     except Exception:
-        return []
+        devices = []
     out = []
-    for idx, dev in enumerate(sd.query_devices()):
+    for idx, dev in enumerate(devices):
         if dev.get("max_output_channels", 0) > 0:
             name = str(dev.get("name", ""))
             out.append({
@@ -344,16 +346,30 @@ class _VirtualCableSink:
 
     def __init__(self, device_substr: str = "CABLE Input") -> None:
         self._substr = device_substr
-        self._stop = False
+        self._stop = threading.Event()
         self._ready = False
         self._error = ""
         self._stream_sr = SAMPLE_RATE
         self._prev_sample = 0
         self._jb = JitterBuffer(SAMPLE_RATE)
-        self._thread: threading.Thread | None = None
-        self._start_stream()
+        first_attempt = threading.Event()
+        self._thread = threading.Thread(target=self._run, args=(first_attempt,), name="voice-cable-sink", daemon=True)
+        self._thread.start()
+        first_attempt.wait(timeout=2.0)
 
-    def _start_stream(self) -> None:
+    def _run(self, first_attempt: threading.Event) -> None:
+        while not self._stop.is_set():
+            try:
+                self._write_to_output(first_attempt)
+            except Exception as exc:
+                self._error = f"无法连接 {self._substr}：{exc}"
+            finally:
+                self._ready = False
+                first_attempt.set()
+            if self._stop.wait(AUDIO_DEVICE_REFRESH_SEC):
+                break
+
+    def _write_to_output(self, first_attempt: threading.Event) -> None:
         try:
             import sounddevice as sd
         except Exception as exc:
@@ -394,42 +410,25 @@ class _VirtualCableSink:
             self._error = f"未找到 {self._substr} 虚拟声卡"
             return
 
-        opened_evt = threading.Event()
-
-        def _writer() -> None:
-            last_err = ""
-            for _prio, target_idx, api_name, target_sr in candidates:
-                if self._stop:
-                    break
-                try:
-                    with sd.RawOutputStream(
-                        device=target_idx,
-                        samplerate=target_sr,
-                        channels=1,
-                        dtype="int16",
-                        blocksize=0,
-                        latency="low",
-                    ) as stream:
-                        self._stream_sr = target_sr
-                        self._prev_sample = 0
-                        self._jb = JitterBuffer(target_sr)
-                        self._ready = True
-                        self._error = ""
-                        opened_evt.set()
-                        frames = target_sr * WRITE_CHUNK_MS // 1000
-                        while not self._stop:
-                            # Blocking write paces this loop at the device clock.
-                            stream.write(self._jb.pull(frames).tobytes())
-                        return
-                except Exception as exc:
-                    last_err = f"{api_name or target_idx}: {exc}"
-            self._ready = False
-            self._error = last_err or f"无法打开 {self._substr} 虚拟声卡"
-            opened_evt.set()
-
-        self._thread = threading.Thread(target=_writer, name="voice-cable-sink", daemon=True)
-        self._thread.start()
-        opened_evt.wait(timeout=2.0)
+        for _prio, target_idx, api_name, target_sr in candidates:
+            if self._stop.is_set():
+                return
+            try:
+                with sd.RawOutputStream(device=target_idx, samplerate=target_sr, channels=1,
+                                        dtype="int16", blocksize=0, latency="low") as stream:
+                    self._stream_sr = target_sr
+                    self._prev_sample = 0
+                    self._jb = JitterBuffer(target_sr)
+                    self._ready = True
+                    self._error = ""
+                    first_attempt.set()
+                    frames = target_sr * WRITE_CHUNK_MS // 1000
+                    while not self._stop.is_set():
+                        stream.write(self._jb.pull(frames).tobytes())
+                    return
+            except Exception as exc:
+                self._ready = False
+                self._error = f"{api_name or target_idx}: {exc}"
 
     @property
     def ready(self) -> bool:
@@ -459,7 +458,7 @@ class _VirtualCableSink:
         return self._jb.stats()
 
     def close(self) -> None:
-        self._stop = True
+        self._stop.set()
 
 
 # ---------------------------------------------------------------------------
@@ -476,6 +475,7 @@ class VoiceEngine:
         self._lease_enabled = lease_enabled
         self._session: VoiceSession | None = None
         self._owns_injection = False
+        self._injection_released_at = float("-inf")
         self._output_dir = output_dir or (Path(__file__).resolve().parent.parent / "output")
         self._enabled = True
         self._config = {
@@ -502,6 +502,8 @@ class VoiceEngine:
         self._recording = False
         self._rec_started_ts = 0.0
         self._record_source = ""
+        self._record_peer: tuple[str, int] | None = None
+        self._resume_capture: tuple[tuple[str, int], str, bool] | None = None
         self._duration_s = 0.0
         self._packets_rx = 0
         self._packets_missed = 0
@@ -567,9 +569,12 @@ class VoiceEngine:
             return self._session is session and self._recording and self._record_source == "bg_mic"
 
     def _finish_recording(self, reason: str) -> None:
+        self._record_peer = None
+        self._resume_capture = None
         self._record_source = ""
         if self._owns_injection:
             self._injector.stop()
+            self._injection_released_at = time.monotonic()
             self._owns_injection = False
         self._pc_ptt_session = False
         if self._recording:
@@ -594,7 +599,14 @@ class VoiceEngine:
             self._disconnect()
             self._session = session
         if self._recording and now - max(self._last_audio_ts, self._rec_started_ts) >= LINK_TIMEOUT_SEC:
+            peer = self._record_peer
+            source, inject = self._record_source, self._owns_injection
             self._finish_recording("收音超时")
+            if peer and session is not None:
+                self._resume_capture = (peer, source, inject)
+        if self._resume_capture and self._resume_capture[0][1] == VOICE_UDP_PORT:
+            if now - self._last_rx_ts >= LINK_TIMEOUT_SEC:
+                self._resume_capture = None
 
     def set_pc_ptt_callback(self, cb: Callable[[bool], None] | None) -> None:
         with self._lock:
@@ -619,6 +631,11 @@ class VoiceEngine:
             changed = {k for k, value in patch.items() if self._config.get(k) != value}
             if changed & {"hotkey_key", "hotkey_mode", "inject_enabled", "audio_device", "pc_ptt"}:
                 self._finish_recording("语音设置已切换")
+            if "voice_mode" in changed:
+                self._resume_capture = None
+                if self._owns_injection:
+                    self._injector.stop()
+                    self._owns_injection = False
             for k in ("hotkey_key", "hotkey_mode", "pc_ptt", "inject_enabled", "voice_mode", "audio_device", "auto_capsule", "agc"):
                 if k in patch:
                     self._config[k] = patch[k]
@@ -708,6 +725,7 @@ class VoiceEngine:
                 "linked": linked,
                 "device_ip": self._device_addr[0] if self._device_addr else "",
                 "recording": self._recording,
+                "ime_mic_settling": self._owns_injection or now - self._injection_released_at < 0.6,
                 "duration_s": round(dur, 1),
                 "packets_rx": self._packets_rx,
                 "packets_missed": self._packets_missed,
@@ -833,9 +851,9 @@ class VoiceEngine:
             self._device_addr = src
             self._last_rx_ts = time.monotonic()
         if data[0] == TYPE_EVENT:
-            self._handle_event(data[1:])
+            self._handle_event(data[1:], src)
         elif data[0] == TYPE_AUDIO:
-            self._handle_audio(data[1:])
+            self._handle_audio(data[1:], src)
 
     def _send_voice(self, packet: bytes, peer: tuple[str, int]) -> bool:
         with self._lock:
@@ -856,7 +874,24 @@ class VoiceEngine:
                 self._pc_ptt_session = active
             return sent
 
-    def _handle_event(self, payload: bytes) -> None:
+    def _start_recording(self, peer: tuple[str, int] | None, source: str, inject: bool, message: str) -> None:
+        self._resume_capture = None
+        self._record_peer = peer
+        self._record_source = source
+        if not self._recording:
+            self._begin_audio_session()
+            self._recording = True
+            self._rec_started_ts = time.monotonic()
+            self._last_audio_ts = 0.0
+            self._recent_events.appendleft({"time": time.strftime("%H:%M:%S"), "text": message})
+        if inject and self._can_inject_keys() and not self._pc_ptt_session and not self._owns_injection:
+            self._owns_injection = True
+            self._injector.start()
+
+    def _can_inject_keys(self) -> bool:
+        return self._config["voice_mode"] == "cable" and bool(self._config["inject_enabled"])
+
+    def _handle_event(self, payload: bytes, peer_addr: tuple[str, int] | None = None) -> None:
         try:
             text = payload.decode("utf-8", errors="ignore").strip()
             for line in text.splitlines():
@@ -866,6 +901,7 @@ class VoiceEngine:
                 etype = ev.get("type") or ev.get("event")
                 if etype == "device.hello":
                     with self._lock:
+                        self._resume_capture = None
                         self._pc_ptt_session = False
                         peer = self._device_addr
                         sock = self._sock
@@ -890,17 +926,7 @@ class VoiceEngine:
                     with self._lock:
                         if not self._enabled:
                             continue
-                        self._record_source = source
-                        if not self._recording:
-                            self._begin_audio_session()
-                            self._recording = True
-                            self._rec_started_ts = time.monotonic()
-                            self._last_audio_ts = 0.0
-                            self._recent_events.appendleft({"time": time.strftime("%H:%M:%S"), "text": ev_text})
-                        if (inject_flag and self._config["inject_enabled"] and not self._pc_ptt_session
-                                and not self._owns_injection):
-                            self._owns_injection = True
-                            self._injector.start()
+                        self._start_recording(peer_addr, source, inject_flag, ev_text)
                 elif etype == "voice.end":
                     with self._lock:
                         self._finish_recording("语音结束")
@@ -908,7 +934,7 @@ class VoiceEngine:
                     with self._lock:
                         self._device_drops = int(ev.get("drop") or 0)
                 elif etype == "key.action" and ev.get("action") == "enter":
-                    if self._config["inject_enabled"]:
+                    if self._can_inject_keys():
                         self._injector.click_enter()
         except Exception:
             pass
@@ -923,17 +949,22 @@ class VoiceEngine:
         if sink:
             sink.begin_session()
 
-    def _handle_audio(self, payload: bytes) -> None:
+    def _handle_audio(self, payload: bytes, peer_addr: tuple[str, int] | None = None) -> None:
         if len(payload) < 2 + ADPCM_BLOCK_BYTES:
             return
         seq = payload[0]
         now = time.monotonic()
-        if self._last_audio_ts and now - self._last_audio_ts > SESSION_GAP_SEC:
-            self._begin_audio_session()  # voice.start lost or a new lease after a pause
-        self._last_audio_ts = now
         raw = decode_adpcm_block(payload[2 : 2 + ADPCM_BLOCK_BYTES])
         if not raw:
             return
+        # A timeout releases the shortcut. Only audio from the source of the
+        # authenticated start can re-arm it while that capture is outstanding.
+        if self._resume_capture and self._resume_capture[0] == peer_addr:
+            _, source, inject = self._resume_capture
+            self._start_recording(peer_addr, source, inject, "收音已恢复")
+        if self._last_audio_ts and now - self._last_audio_ts > SESSION_GAP_SEC:
+            self._begin_audio_session()  # voice.start lost or a new lease after a pause
+        self._last_audio_ts = now
         conceal: list[int] = []
         with self._lock:
             if self._last_seq is not None:

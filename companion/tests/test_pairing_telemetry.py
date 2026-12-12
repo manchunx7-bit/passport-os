@@ -47,6 +47,7 @@ class FakeAuthDevice:
         self.avatar = bytearray()
         self.plain_ops: list[str] = []
         self.signed_ops: list[str] = []
+        self.last_status: dict = {}
         self.battery = 64
         self._stop = False
         self._t = threading.Thread(target=self._loop, daemon=True)
@@ -154,6 +155,9 @@ class FakeAuthDevice:
         self.signed_ops.append(req["op"])
         rep = {"id": rid, "ok": True}
         if req["op"] in ("status", "discover"):
+            self.last_status = req
+            if "voice_challenge" in req:
+                rep["voice_salt"] = "a1" * 16
             rep.update({"fw": "test", "battery": self.battery, "battery_mv": 3900, "rssi": -58,
                         "free_heap": 50000, "reminders_rev": 1, "lists_rev": 1, "profile_ver": 1,
                         "muse": {"stage": 0, "reply_rev": 0}, "known": True, **self._ident()})
@@ -308,6 +312,20 @@ class SignedRpcTests(unittest.TestCase):
         self._pair(c)
         c.refresh_all()
         self.assertTrue(got and got[-1]["battery"] == 64)
+
+    def test_idle_radio_keeps_hardware_ptt_session(self) -> None:
+        c = _client(self.dev)
+        c.refresh_all()
+        self._pair(c)
+        c.refresh_all()
+        initial = c.voice_session()
+        self.assertIsNotNone(initial)
+        self.assertIs(self.dev.last_status["voice_realtime"], True)
+        for realtime in (False, True):
+            c.set_voice_realtime(realtime)
+            c.refresh_all()
+            self.assertIs(self.dev.last_status["voice_realtime"], realtime)
+            self.assertIs(c.voice_session(), initial)
 
 
 class TelemetryTests(unittest.TestCase):

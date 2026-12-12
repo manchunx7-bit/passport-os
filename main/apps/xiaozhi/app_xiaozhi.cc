@@ -548,11 +548,7 @@ void do_abort() {
     // 先掐声音，再通知服务端：体感上"立刻安静"
     s_conversation_active = false;
     xiaozhi::AudioService::GetInstance().AbortPlayback();
-    if (proto().IsConnected()) {
-        proto().TriggerAbort();
-    } else {
-        on_state_changed(State::Idle);
-    }
+    abort_protocol_or_reconnect();
 }
 
 void do_stop_app() {
@@ -808,7 +804,7 @@ void tick() {
         ESP_LOGW(TAG, "Thinking timeout, aborting this turn");
         s_thinking_since_ms = 0;
         s_conversation_active = false;
-        proto().TriggerAbort();
+        abort_protocol_or_reconnect();
         xiaozhi::ui_set_ai_text("超时未收到回复，请再说一次。");
     }
 

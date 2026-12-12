@@ -96,6 +96,9 @@ python3 tests/test_radio_catalog.py
     -Imain tests/test_radio_hls.cc -o "$test_dir/radio-hls"
 "$test_dir/radio-hls"
 python3 tests/test_radio_source.py
+python3 tests/test_radio_output.py
+python3 tests/test_episode_bookmark.py
+python3 tests/test_episode_wifi.py
 "${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror -pthread \
     -fsanitize=address,undefined -g -Imain tests/test_radio_stream_buffer.cc -o "$test_dir/radio-buffer"
 "$test_dir/radio-buffer"
@@ -149,12 +152,19 @@ python3 tests/test_public_build.py
 "$test_dir/battery"
 python3 tests/test_netease_parse.py
 python3 tests/test_media_startup.py
+python3 tests/test_netease_recovery.py
 python3 tests/test_companion_api.py
 "${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Imain     -Itests/companion_auth_mocks tests/test_companion_auth.cc main/companion_auth.cc     tests/companion_auth_mocks/companion_auth_port_mock.cc -o "$test_dir/companion-auth"
 "$test_dir/companion-auth"
 "${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined \
     -Itests/registry_mocks -Imain tests/test_netease_controls.cc -o "$test_dir/netease-controls"
 "$test_dir/netease-controls"
+"${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -Imain \
+    tests/test_qq_menu.cc -o "$test_dir/qq-menu"
+"$test_dir/qq-menu"
+"${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -Imain \
+    tests/test_qq_direct.cc main/apps/netease/netease_json.cc main/apps/netease/netease_lyrics.cc -o "$test_dir/qq-direct"
+"$test_dir/qq-direct"
 "${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -Itests/registry_mocks -Imain \
     tests/test_netease_intent.cc main/apps/netease/netease_json.cc -o "$test_dir/netease-intent"
 "$test_dir/netease-intent"

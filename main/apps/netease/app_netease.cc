@@ -4,18 +4,24 @@
 // for logged-in requests and the MP3 decoder never coexist. Its stack, the
 // compressed FIFO and the model all live in the shared audio workspace.
 #include "apps/app_base.h"
+#include "launcher/app_registry.h"
 #include "apps/netease/netease_api.h"
 #include "apps/netease/netease_catalog.h"
 #include "apps/netease/netease_lyrics.h"
 #include "apps/netease/netease_model.h"
 #include "apps/netease/netease_player.h"
+#include "apps/netease/qq_music_session.h"
+#include "apps/netease/qq_direct.h"
+#include "apps/netease/qq_catalog_config.h"
 #include "apps/netease/netease_ui.h"
 #include "apps/netease/netease_url_cache.h"
 #include "apps/netease/netease_voice_search.h"
 #include "apps/xiaozhi/xiaozhi_store.h"
 #include "audio_workspace.h"
 #include "bsp_button.h"
+#include "esp_attr.h"
 #include "esp_heap_caps.h"
+#include "esp_system.h"
 #include "esp_log.h"
 #include "esp_random.h"
 #include "esp_timer.h"
@@ -80,6 +86,56 @@ voice_intent::Request *s_intent = nullptr;  // heap; taken at start, run once af
 esp_timer_handle_t s_sleep_timer = nullptr;
 std::atomic<bool> s_sleep_due{false};
 int64_t s_started_us = 0;  // serial timing only
+
+// RTC preserves the selected source across the launcher's clean software restart.
+struct QqSelection {
+    uint32_t checksum;
+    Song song;
+    char url[sizeof(Model::qq_url)];
+};
+RTC_NOINIT_ATTR QqSelection s_qq_saved;
+portMUX_TYPE s_qq_lock = portMUX_INITIALIZER_UNLOCKED;
+bool s_qq_checked = false;
+constexpr uint64_t kPendingQqPlay = 0x5151504c;
+
+// Continuous QQ playback: the list page a song was chosen from, shuffled without
+// repeats, then the following pages (wrapping to page 1). Heap, QQ sessions only;
+// only the music worker reads or writes it.
+struct QqQueue {
+    qq_catalog::Page rows;
+    qq_catalog::Kind kind;
+    char id[voice_intent::kNameBytes];  // playlist/region id, or a voice search query
+    uint16_t page;    // 0 = no list (a single track from Studio repeats)
+    uint16_t played;  // one bit per row
+};
+static_assert(qq_catalog::kPageSize <= 16);
+QqQueue *s_qq_queue = nullptr;
+
+uint32_t qq_checksum() {
+    uint32_t hash = 2166136261u;
+    auto add = [&](const void *data, size_t n) {
+        const auto *bytes = static_cast<const uint8_t *>(data);
+        while (n--) hash = (hash ^ *bytes++) * 16777619u;
+    };
+    add(&s_qq_saved.song, sizeof(s_qq_saved.song));
+    add(s_qq_saved.url, sizeof(s_qq_saved.url));
+    return hash ? hash : 1;
+}
+
+void read_qq(Model &m) {
+    init_qq_session();
+    m.qq = true;
+    portENTER_CRITICAL(&s_qq_lock);
+    if (s_qq_saved.checksum && s_qq_saved.checksum == qq_checksum()) {
+        if (s_qq_saved.song.id == kPendingQqPlay) {
+            m.now = s_qq_saved.song;
+            std::memcpy(m.qq_url, s_qq_saved.url, sizeof(m.qq_url));
+            s_qq_saved.song.id = 0;
+            s_qq_saved.checksum = qq_checksum();
+        }
+    }
+    portEXIT_CRITICAL(&s_qq_lock);
+}
 
 int elapsed_ms() { return static_cast<int>((esp_timer_get_time() - s_started_us) / 1000); }
 
@@ -608,17 +664,34 @@ void play_from(uint16_t index) {
         unsigned network_retries = 0;
         bool refreshed = false;
         for (;;) {
-            {
-                Guard g;
-                model().session = true;
+            PlayOutcome o{PlayEnd::Expired, offset, total, false};
+            if (!t.url[0]) {
+                if (s_urls) s_urls->clear();
+                bool trial = false;
+                refreshed = true;
+                const Result r = song_url(s_cookie, t.id, t.url, sizeof(t.url), &trial, interrupted);
+                if (r == Result::Ok) {
+                    t.url_at = esp_timer_get_time();
+                    prefer_plain_http(t);
+                } else if (r == Result::Cancelled) {
+                    o.end = PlayEnd::Interrupted;
+                }
             }
-            const PlayOutcome o = play({t.url, offset, total, t.song.duration_ms, interrupted}, model().tasks);
-            {
+            if (t.url[0]) {
+                {
+                    Guard g;
+                    model().session = true;
+                }
+                o = play({t.url, offset, total, t.song.duration_ms, interrupted}, model().tasks);
                 Guard g;
                 model().session = false;
             }
             total = o.total_bytes;
-            if (o.played) { failures = 0; network_retries = 0; }
+            if (o.played) failures = 0;
+            if (o.played && o.position > offset) {
+                network_retries = 0;
+                refreshed = false;
+            }
             if (o.end == PlayEnd::Finished) {
                 index = step_index(index, 1);
                 break;
@@ -648,15 +721,7 @@ void play_from(uint16_t index) {
                     if (c.cmd == Cmd::Toggle) {
                         offset = o.position;
                         // Old CDN URLs expire: refresh before resuming with Range.
-                        if (esp_timer_get_time() - t.url_at > kUrlLifetimeUs) {
-                            bool trial = false;
-                            if (song_url(s_cookie, t.id, t.url, sizeof(t.url), &trial, interrupted) != Result::Ok) {
-                                set_note("播放地址获取失败 · 确定重试");
-                                continue;
-                            }
-                            t.url_at = esp_timer_get_time();
-                            prefer_plain_http(t);
-                        }
+                        if (esp_timer_get_time() - t.url_at > kUrlLifetimeUs) t.url[0] = 0;
                         continue;
                     }
                 }
@@ -664,7 +729,7 @@ void play_from(uint16_t index) {
                 if (retarget(c)) break;
                 return;
             }
-            if (o.end == PlayEnd::Expired && t.downgraded) {
+            if (o.end == PlayEnd::Expired && t.url[0] && t.downgraded) {
                 // Some signed URLs are only valid over HTTPS.
                 ESP_LOGW(kTag, "CDN refused plain HTTP; retrying over HTTPS");
                 restore_https(t);
@@ -672,15 +737,9 @@ void play_from(uint16_t index) {
                 continue;
             }
             if (o.end == PlayEnd::Expired && !refreshed) {
-                if (s_urls) s_urls->clear();
-                refreshed = true;
-                bool trial = false;
-                if (song_url(s_cookie, t.id, t.url, sizeof(t.url), &trial, interrupted) == Result::Ok) {
-                    t.url_at = esp_timer_get_time();
-                    prefer_plain_http(t);
-                    offset = o.position;
-                    continue;
-                }
+                t.url[0] = 0;
+                offset = o.position;
+                continue;
             }
             if (o.end == PlayEnd::NetworkLost && network_retries < 3) {
                 ++network_retries;
@@ -695,11 +754,18 @@ void play_from(uint16_t index) {
                 break;
             }
             // Out of retries, memory or connectivity: hold here until the user acts.
-            set_note(o.end == PlayEnd::NoMemory ? "内存暂时不足 · 确定重试" : "网络中断 · 确定继续");
+            set_note(!t.url[0] ? "播放地址获取失败 · 确定重试" :
+                     o.end == PlayEnd::PlaybackError ? "音频播放中断 · 确定重试" :
+                     o.end == PlayEnd::NoMemory ? "内存暂时不足 · 确定重试" : "网络中断 · 确定继续");
             Command c;
             if (!wait_paused(c)) return;
             set_note(nullptr);
-            if (c.cmd == Cmd::Toggle) { offset = o.position; network_retries = 0; continue; }
+            if (c.cmd == Cmd::Toggle) {
+                if (o.end == PlayEnd::Expired) t.url[0] = 0;
+                offset = o.position;
+                network_retries = 0;
+                continue;
+            }
             if (retarget(c)) break;
             return;
         }
@@ -881,14 +947,361 @@ void play_requested() {
     play_from(0);
 }
 
+// Any key command (pause, back to a new list, exit) cancels preparing the next song.
+bool qq_cancelled() { return shutting_down() || (s_queue && uxQueueMessagesWaiting(s_queue) > 0); }
+
+bool qq_refill(QqQueue &q) {
+    if (q.kind == qq_catalog::Kind::Search) {  // after the few best matches, keep going with 热歌榜
+        q.kind = qq_catalog::Kind::Hot;
+        q.id[0] = 0;
+        q.rows.more = false;
+    }
+    const unsigned next = q.rows.more ? q.page + 1u : 1u;
+    if (qq_direct::fetch(q.kind, q.id, next, q.rows, qq_cancelled) || !q.rows.count) {
+        q.rows.count = 0;
+        return false;
+    }
+    q.page = static_cast<uint16_t>(next);
+    q.played = 0;
+    return true;
+}
+
+// Resolves a random unplayed song of the queue into the player (first, when a
+// valid unplayed row, goes first). False when nothing playable could be prepared.
+bool qq_advance(int first = -1) {
+    QqQueue *q = s_qq_queue;
+    if (!q || !q->page) return false;
+    set_note("正在准备下一首");
+    for (unsigned attempt = 0; attempt < 12 && !qq_cancelled(); ++attempt) {
+        int i = qq_pick_unplayed(q->played, q->rows.count, esp_random());
+        if (attempt == 0 && first >= 0 && unsigned(first) < q->rows.count && !(q->played >> first & 1u)) i = first;
+        if (i < 0) {
+            if (!qq_refill(*q)) break;
+            continue;
+        }
+        q->played = static_cast<uint16_t>(q->played | 1u << i);
+        const qq_catalog::Item &item = q->rows.items[i];
+        {
+            Guard g;
+            model().lyrics_ready = false;  // the pool is rewritten below
+        }
+        unsigned seconds = 0;
+        if (const char *error = qq_direct::resolve(item.id, model().qq_url, sizeof(model().qq_url), s_lyrics,
+                                                   qq_cancelled, &seconds)) {
+            ESP_LOGW(kTag, "QQ next skipped: %s", error);
+            continue;
+        }
+        Guard g;
+        Model &m = model();
+        std::memcpy(m.qq_menu.current_track_id, item.id, sizeof(m.qq_menu.current_track_id));
+        std::memcpy(m.now.name, item.title, sizeof(m.now.name));
+        std::memcpy(m.now.artist, item.artist, sizeof(m.now.artist));
+        m.now.duration_ms = (item.duration ? item.duration : seconds) * 1000u;
+        m.lyrics_ready = true;
+        m.ended = m.paused = false;
+        m.player_note[0] = 0;
+        player_reset_status();
+        return true;
+    }
+    if (!qq_cancelled()) set_note("无法播放下一首 · 确定重试");
+    return false;
+}
+
+// QQ CDN links are signed and expire (e.g. after a long pause). Fetch a fresh one
+// for the current catalog song; a Studio track has no song id and cannot refresh.
+bool qq_refresh_url() {
+    char id[sizeof(QqMenu::current_track_id)];
+    {
+        Guard g;
+        if (!g.ok) return false;
+        std::memcpy(id, model().qq_menu.current_track_id, sizeof(id));
+    }
+    if (!id[0]) return false;
+    const char *error = qq_direct::resolve(id, model().qq_url, sizeof(model().qq_url), nullptr, qq_cancelled);
+    ESP_LOGI(kTag, "QQ URL refresh %s", error ? error : "ok");
+    return !error;
+}
+
+void play_qq_session() {
+    uint32_t offset = 0, total = 0;
+    unsigned retries = 0;
+    const Song &song = model().now;
+    while (!shutting_down()) {
+        if (!service_reminder_audio()) return;
+        {
+            Guard g;
+            model().session = true;
+            model().ended = false;
+            model().player_note[0] = 0;
+        }
+        const PlayOutcome outcome = play({model().qq_url, offset, total, song.duration_ms,
+                                          interrupted, nullptr}, model().tasks);
+        {
+            Guard g;
+            model().session = false;
+            model().ended = outcome.end == PlayEnd::Finished;
+        }
+        ESP_LOGI(kTag, "QQ session end=%d pcm=%d elapsed_ms=%lu bytes=%lu/%lu free=%u largest=%u",
+                 int(outcome.end), int(outcome.played), (unsigned long)player_elapsed_ms(),
+                 (unsigned long)outcome.position, (unsigned long)outcome.total_bytes,
+                 (unsigned)esp_get_free_heap_size(), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+        if (shutting_down()) return;
+        if (outcome.played && outcome.position > offset) retries = 0;
+        offset = outcome.position;
+        total = outcome.total_bytes;
+        if (outcome.end == PlayEnd::Interrupted && s_sleep_due.load(std::memory_order_acquire)) {
+            set_note("定时已到，已暂停");  // voice stop timer: pause like the OK key
+        } else if (outcome.end == PlayEnd::Interrupted) {
+            if (reminders::sound_pending()) continue;
+            Command c;
+            if (xQueuePeek(s_queue, &c, 0) != pdTRUE) {
+                s_interrupt.store(false);
+                continue;
+            }
+            if (c.cmd != Cmd::Toggle) return;  // let the catalog worker handle it
+            xQueueReceive(s_queue, &c, 0);
+        } else if (outcome.end == PlayEnd::Finished) {
+            offset = total = 0;
+            // Keep playing: the next song of the list, or the single Studio track again.
+            if (!s_qq_queue || !s_qq_queue->page || qq_advance()) {
+                retries = 0;
+                continue;
+            }
+        } else if (outcome.end == PlayEnd::Expired && model().qq_menu.current_track_id[0]) {
+            // Same position, fresh signed link; if that fails, OK retries.
+            if (retries < kMaxConsecutiveFailures && (++retries, qq_refresh_url())) continue;
+            set_note("地址失效 · 确定重试");
+        } else if ((outcome.end == PlayEnd::Expired || outcome.end == PlayEnd::NetworkLost) &&
+                   retries < kMaxConsecutiveFailures) {
+            // Reopen the original Studio URL so a redirect can supply a fresh CDN link.
+            set_note("网络波动，正在重连");
+            nap(1000 * ++retries, true);
+            continue;
+        } else {
+            set_note(outcome.end == PlayEnd::NoMemory ? "内存暂时不足" :
+                     outcome.end == PlayEnd::Expired ? "地址失效 · 可在桌面重选" :
+                     outcome.end == PlayEnd::NetworkLost ? "网络中断 · 确定重试" : "音频播放失败 · 确定重试");
+        }
+        {
+            Guard g;
+            model().paused = !model().ended;
+        }
+        for (;;) {
+            Command c;
+            while (xQueuePeek(s_queue, &c, pdMS_TO_TICKS(100)) != pdTRUE) {
+                if (shutting_down() || !service_reminder_audio()) return;
+            }
+            if (c.cmd != Cmd::Toggle) return;
+            xQueueReceive(s_queue, &c, 0);
+            s_interrupt.store(false);
+            s_sleep_due.store(false, std::memory_order_release);  // a timer that fired while paused is moot
+            // A failed refresh or advance leaves no link: get one before playing, else keep waiting.
+            if (model().qq_url[0] || qq_refresh_url() || qq_advance()) break;
+        }
+        retries = 0;
+        {
+            Guard g;
+            model().paused = false;
+        }
+        retries = 0;
+    }
+}
+
+// A page and its successor occupy the unused NetEase ID and playlist buffers.
+// The only writer of the incoming page and media URL is this music worker.
+void qq_catalog_command(uint16_t generation) {
+    Model &m = model();
+    QqMenu &menu = m.qq_menu;
+    qq_catalog::Kind kind;
+    unsigned page;
+    bool resolve;
+    char id[sizeof(qq_catalog::Item::id)]{};
+    {
+        Guard g;
+        if (!g.ok || menu.generation != generation || m.page_id != Page::Message) return;
+        s_browse_cancel.store(false);
+        kind = menu.kind();
+        page = menu.page;
+        resolve = menu.resolving;
+        if (resolve) {
+            if (menu.selected >= menu.rows.count) return;
+            std::memcpy(id, menu.rows.items[menu.selected].id, sizeof(id));
+            m.lyrics_ready = false;  // the UI stops reading the pool before it is rewritten
+        } else {
+            std::snprintf(id, sizeof(id), "%s", menu.request_id());
+        }
+    }
+    const char *error = resolve
+        // Lyrics ride on the song detail request; a failure only shows the "no lyrics" line.
+        ? qq_direct::resolve(id, m.qq_url, sizeof(m.qq_url), s_lyrics, browse_cancelled)
+        : qq_direct::fetch(kind, id, page, m.qq_incoming, browse_cancelled);
+    {
+        Guard g;
+        if (!g.ok || browse_cancelled() || menu.generation != generation) return;
+        if (error) {
+            std::snprintf(m.message, sizeof(m.message), "%s", error);
+            m.can_retry = true;
+            return;
+        }
+        if (!resolve) {
+            menu.rows = m.qq_incoming;
+            if (menu.selected >= menu.row_count()) menu.selected = 0;
+            m.page_id = Page::QqMenu;
+            return;
+        }
+        const auto &item = menu.rows.items[menu.selected];
+        if (s_qq_queue) {
+            s_qq_queue->rows = menu.rows;
+            s_qq_queue->kind = kind;
+            std::snprintf(s_qq_queue->id, sizeof(s_qq_queue->id), "%s", menu.request_id());
+            s_qq_queue->page = static_cast<uint16_t>(page);
+            s_qq_queue->played = static_cast<uint16_t>(1u << menu.selected);
+        }
+        std::memcpy(menu.current_track_id, item.id, sizeof(menu.current_track_id));
+        std::memcpy(m.now.name, item.title, sizeof(m.now.name));
+        std::memcpy(m.now.artist, item.artist, sizeof(m.now.artist));
+        m.now.duration_ms = item.duration * 1000u;
+        m.lyrics_ready = true;
+        m.ended = m.paused = false;
+        m.volume_notice = false;
+        m.page_id = Page::Player;
+        player_reset_status();
+    }
+    play_qq_session();
+}
+
+// A Xiaozhi QQ Music request: fill the continuous-play queue from the named list
+// and start it. Back during preparation returns to the QQ menu.
+void qq_play_requested() {
+    const voice_intent::Request request = *s_intent;
+    delete s_intent;
+    s_intent = nullptr;
+    using voice_intent::Source;
+    using qq_catalog::Kind;
+    QqQueue *q = s_qq_queue;
+    if (!q || browse_cancelled() || uxQueueMessagesWaiting(s_queue)) return;
+    if (!wait_wifi()) return;
+    Kind kind = Kind::Hot;
+    const char *id = "";
+    switch (request.source) {
+    case Source::QqHot: kind = Kind::Hot; break;
+    case Source::QqPop: kind = Kind::Pop; break;
+    case Source::QqNewSongs: kind = Kind::NewSongs; id = "5"; break;  // 最新
+    case Source::QqGuess: kind = Kind::Guess; break;
+    case Source::Favorites: kind = Kind::Favorites; break;
+    case Source::Search: kind = Kind::Search; id = request.name; break;
+    case Source::Playlist: kind = Kind::Playlist; break;
+    default: return;
+    }
+    {
+        Guard g;
+        if (!g.ok) return;
+        Model &m = model();
+        m.qq_menu.resolving = true;  // Back returns to the menu instead of leaving the app
+        m.can_retry = false;
+        m.page_id = Page::Message;
+        std::snprintf(m.message, sizeof(m.message), "%s", "正在获取歌曲");
+    }
+    const char *error = nullptr;
+    if (kind == Kind::Playlist) {
+        // The user's own playlist: exact title, else a title containing the spoken
+        // name, else (titles of 2+ characters) one contained in it.
+        char best[sizeof(qq_catalog::Item::id)] = "";
+        int best_score = 0;
+        for (unsigned page = 1; page <= 3 && best_score < 3 && !error; ++page) {
+            error = qq_direct::fetch(Kind::Playlists, "", page, model().qq_incoming, browse_cancelled);
+            const qq_catalog::Page &lists = model().qq_incoming;
+            for (unsigned i = 0; !error && i < lists.count; ++i) {
+                const char *title = lists.items[i].title;
+                const int score = !std::strcmp(title, request.name) ? 3
+                                : std::strstr(title, request.name) ? 2
+                                : std::strlen(title) >= 6 && std::strstr(request.name, title) ? 1 : 0;
+                if (score > best_score) {
+                    best_score = score;
+                    std::memcpy(best, lists.items[i].id, sizeof(best));
+                }
+            }
+            if (!lists.more) break;
+        }
+        if (!error && !best_score) error = "没找到这个歌单";
+        if (best_score) qq_direct::text(q->id, sizeof(q->id), best);
+    } else {
+        qq_direct::text(q->id, sizeof(q->id), id);
+    }
+    if (!error) error = qq_direct::fetch(kind, q->id, 1, q->rows, browse_cancelled);
+    if (!error && !q->rows.count) error = kind == Kind::Search ? "没找到相关歌曲" : "列表暂无歌曲";
+    if (browse_cancelled()) return;
+    if (error) {
+        q->page = 0;
+        show_message(error, false);
+        return;
+    }
+    q->kind = kind;
+    q->page = 1;
+    q->played = 0;
+    arm_stop_timer(request.stop_minutes);
+    // A search plays its best match first; lists start at the top unless shuffled.
+    if (!qq_advance(request.shuffle && kind != Kind::Search ? -1 : 0)) {
+        if (!browse_cancelled() && !qq_cancelled()) show_message("暂时无法播放这些歌曲", false);
+        return;
+    }
+    {
+        Guard g;
+        if (!g.ok || browse_cancelled()) return;
+        model().qq_menu.resolving = false;
+        model().page_id = Page::Player;
+        model().volume_notice = false;
+    }
+    play_qq_session();
+}
+
+// Reuse the music worker and the existing QR view. Back invalidates late replies.
+void qq_login(uint16_t generation) {
+    {
+        Guard g;
+        if (!g.ok || model().qq_menu.generation != generation || model().page_id != Page::Login) return;
+        s_browse_cancel.store(false);
+    }
+    const char *error = qq_direct::login(browse_cancelled, [](const char *link, bool scanned) {
+        Guard g;
+        if (!g.ok || browse_cancelled() || model().page_id != Page::Login) return;
+        Model &m = model();
+        std::snprintf(m.qr_url, sizeof(m.qr_url), "%s", link);
+        std::snprintf(m.login_status, sizeof(m.login_status), "%s", scanned ? "已扫码，请在微信确认" : "等待微信扫码");
+        app_registry_keep_awake();
+    });
+    Guard g;
+    Model &m = model();
+    if (!g.ok || browse_cancelled() || m.qq_menu.generation != generation || m.page_id != Page::Login) return;
+    m.qr_url[0] = 0;
+    if (!error) {
+        m.logged_in = true;
+        m.qq_menu.selected = 0;
+        m.page_id = Page::QqMenu;
+    } else {
+        m.page_id = Page::Message;
+        m.can_retry = true;
+        s_retry = Cmd::Login;
+        std::snprintf(m.message, sizeof(m.message), "%s", error);
+    }
+}
+
 void music_task(void *) {
     // Boot's TLS handshake is CPU-bound; above the LVGL task it froze the
     // half-drawn first page for ~0.9 s. Let the page paint first.
-    const UBaseType_t priority = uxTaskPriorityGet(nullptr);
-    vTaskPrioritySet(nullptr, 3);
-    dispatch({Cmd::Boot, 0});
-    vTaskPrioritySet(nullptr, priority);
-    play_requested();
+    if (model().qq) {
+        if (s_intent && model().logged_in) qq_play_requested();  // voice wins over a staged Studio track
+        else if (model().qq_url[0]) play_qq_session();
+        else if (!model().logged_in) qq_login(0);
+        // A voice request made while logged out runs once the WeChat login succeeds.
+        if (s_intent && model().logged_in) qq_play_requested();
+    } else {
+        const UBaseType_t priority = uxTaskPriorityGet(nullptr);
+        vTaskPrioritySet(nullptr, 3);
+        dispatch({Cmd::Boot, 0});
+        vTaskPrioritySet(nullptr, priority);
+        play_requested();
+    }
     while (!shutting_down()) {
         // Here nothing is playing: a stop timer firing now has nothing to stop.
         s_sleep_due.store(false, std::memory_order_release);
@@ -896,7 +1309,9 @@ void music_task(void *) {
         Command c;
         if (xQueueReceive(s_queue, &c, pdMS_TO_TICKS(200)) != pdTRUE) continue;
         s_interrupt.store(false, std::memory_order_release);
-        dispatch(c);
+        if (!model().qq) dispatch(c);
+        else if (c.cmd == Cmd::OpenList) qq_catalog_command(c.arg);
+        else if (c.cmd == Cmd::Login) qq_login(c.arg);
     }
     s_task_running.store(false, std::memory_order_release);
     xSemaphoreGive(s_stopped);
@@ -918,6 +1333,8 @@ void release_all() {
     s_intent = nullptr;
     if (s_player_ready) { player_deinit(); s_player_ready = false; }
     if (s_lyrics) { s_lyrics->~Lyrics(); s_lyrics = nullptr; }
+    delete s_qq_queue;
+    s_qq_queue = nullptr;
     delete s_urls;
     s_urls = nullptr;
     std::free(s_cookie);
@@ -931,12 +1348,12 @@ void release_all() {
 
 void app_init() {}
 
-void app_start() {
+void app_start(bool qq) {
     s_started_us = esp_timer_get_time();
     // Taken even if this start fails, so the request cannot fire on a later visit.
     delete s_intent;
     s_intent = nullptr;
-    const voice_intent::Request request = voice_intent::take(APP_ID_NETEASE);
+    const voice_intent::Request request = voice_intent::take(qq ? APP_ID_QQ_MUSIC : APP_ID_NETEASE);
     if (request.source != voice_intent::Source::None) s_intent = new (std::nothrow) voice_intent::Request(request);
     if (s_task_running.load() || s_meta_running.load()) {
         // A previous session never finished stopping: leave its resources alone.
@@ -956,17 +1373,31 @@ void app_start() {
     static_assert(alignof(Model) <= 16);
     std::memset(audio_workspace::music::model(), 0, audio_workspace::music::kModelBytes);
     Model &m = model();
+    if (qq) read_qq(m);
+    remember_music_app(qq);
     m.open_list = -1;
     m.now_index = -1;
     m.page_id = Page::Message;
     std::snprintf(m.message, sizeof(m.message), "正在启动");
+    if (m.qq) {
+        new (&m.qq_menu) QqMenu{};
+        new (&m.qq_incoming) qq_catalog::Page{};
+        m.logged_in = qq_direct::signed_in();
+        m.page_id = m.qq_url[0] ? Page::Player : m.logged_in ? Page::QqMenu : Page::Login;
+        std::snprintf(m.login_status, sizeof(m.login_status), "正在获取登录码");
+        s_retry = Cmd::Boot;
+        player_reset_status();
+    }
     s_lock = xSemaphoreCreateMutex();
     s_stopped = xSemaphoreCreateBinary();
     s_queue = xQueueCreate(8, sizeof(Command));
-    s_cookie = static_cast<char *>(std::calloc(1, kCookieBytes));
-    s_urls = new (std::nothrow) UrlCache;  // optional; single-song fallback on OOM
+    if (!m.qq) {
+        s_cookie = static_cast<char *>(std::calloc(1, kCookieBytes));
+        s_urls = new (std::nothrow) UrlCache;  // optional; single-song fallback on OOM
+    }
     s_lyrics = new (m.lyrics_object) Lyrics(m.lyrics, lyrics_bytes());
-    s_player_ready = s_lock && s_stopped && s_queue && s_cookie && player_init();
+    if (m.qq) s_qq_queue = new (std::nothrow) QqQueue{};  // optional; without it a song repeats
+    s_player_ready = s_lock && s_stopped && s_queue && (m.qq || s_cookie) && player_init();
     if (!s_player_ready) {
         ESP_LOGE(kTag, "Start failed. free=%u largest=%u", (unsigned)esp_get_free_heap_size(),
                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
@@ -974,7 +1405,7 @@ void app_start() {
         ui_show_unavailable("内存不足，请稍后再试");
         return;
     }
-    ui_create(s_lyrics);
+    ui_create(s_lyrics, m.qq);
     s_active.store(true);
     s_task_running.store(true);
     s_task = xTaskCreateStatic(music_task, "netease", kMusicStackBytes,
@@ -1044,10 +1475,87 @@ void move(uint16_t &value, uint16_t count, int delta) {
     value = static_cast<uint16_t>((value + count + delta) % count);
 }
 
+// Called with the model mutex. Back and Retry invalidate older HTTP results.
+void qq_request_login(Model &m) {
+    s_browse_cancel.store(true);
+    xQueueReset(s_queue);
+    m.page_id = Page::Login;
+    m.qr_url[0] = 0;
+    m.can_retry = false;
+    std::snprintf(m.login_status, sizeof(m.login_status), "正在获取登录码");
+    post(Cmd::Login, ++m.qq_menu.generation, true);
+}
+
+void qq_request(Model &m, bool resolve) {
+    s_retry = Cmd::OpenList;
+    auto &menu = m.qq_menu;
+    menu.resolving = resolve;
+    s_browse_cancel.store(true);
+    xQueueReset(s_queue);
+    m.page_id = Page::Message;
+    m.can_retry = false;
+    std::snprintf(m.message, sizeof(m.message), "%s", resolve ? "正在获取歌曲" : "正在加载列表");
+    if (!post(Cmd::OpenList, ++menu.generation, true)) {
+        m.can_retry = true;
+        std::snprintf(m.message, sizeof(m.message), "设备正忙");
+    }
+}
+
+bool qq_back(Model &m) {
+    auto &menu = m.qq_menu;
+    if (menu.confirm_logout) {
+        menu.confirm_logout = false;
+        m.page_id = Page::QqMenu;
+        return true;
+    }
+    if (m.page_id == Page::Login || (m.page_id == Page::Message && s_retry == Cmd::Login)) {
+        ++menu.generation;
+        s_browse_cancel.store(true);
+        m.qr_url[0] = 0;
+        m.page_id = Page::QqMenu;
+        menu.selected = 0;
+        s_retry = Cmd::Boot;
+        return true;
+    }
+    if (m.page_id == Page::Player) {
+        m.page_id = Page::QqMenu;
+        m.volume_notice = false;
+        return true;
+    }
+    if (m.page_id == Page::Message) {
+        ++menu.generation;
+        s_browse_cancel.store(true);
+        if (menu.resolving) {
+            m.page_id = Page::QqMenu;
+            return true;
+        }
+    }
+    m.page_id = Page::QqMenu;
+    return menu.back();
+}
+
+void qq_choose(Model &m) {
+    const QqAction action = m.qq_menu.choose();
+    if (action == QqAction::Login && m.logged_in) {
+        m.qq_menu.confirm_logout = true;
+        m.can_retry = false;
+        m.page_id = Page::Message;
+        std::snprintf(m.message, sizeof(m.message), "退出本机 QQ 音乐登录？");
+    } else if (action == QqAction::Login) qq_request_login(m);
+    else if (action != QqAction::Stay) qq_request(m, action == QqAction::Play);
+}
+
 bool app_on_back() {
     if (!s_active.load()) return false;  // failed startup must remain escapable
     if (!model_lock(200)) return true;  // busy model must never cause an accidental exit
     Model &m = model();
+    if (m.qq) {
+        const bool handled = qq_back(m);
+        ++m.revision;
+        model_unlock();
+        if (handled) ui_request_refresh();
+        return handled;
+    }
     if (m.page_id == Page::Lists) { model_unlock(); return false; }
     if (m.page_id == Page::Login || m.page_id == Page::Message) {
         // Cancel the in-flight login/list request before rebuilding the home
@@ -1068,17 +1576,38 @@ bool app_on_back() {
     }
     ++m.revision;
     model_unlock();
+    ui_request_refresh();
     return true;
 }
 
 void app_on_key(uint8_t btn, app_btn_event_t event, uint16_t) {
-    if (!s_active.load() || (event != BTN_EVT_CLICK && event != BTN_EVT_LONG)) return;
+    if (!s_active.load()) return;
+    if (event == BTN_EVT_PRESS && btn == BSP_BTN_OK) {
+        ui_confirm_press();
+        return;
+    }
+    if (event != BTN_EVT_CLICK && event != BTN_EVT_LONG) return;
     if (!model_lock(200)) return;
     Model &m = model();
     const bool click = event == BTN_EVT_CLICK;
     const int delta = btn == BSP_BTN_UP ? -1 : 1;
     switch (m.page_id) {
     case Page::Message:
+        if (m.qq) {
+            if (click && btn == BSP_BTN_OK && m.qq_menu.confirm_logout) {
+                if (qq_direct::logout()) {
+                    m.logged_in = false;
+                    m.qq_menu = QqMenu{};
+                    m.page_id = Page::QqMenu;
+                } else {
+                    std::snprintf(m.message, sizeof(m.message), "退出失败，确定重试");
+                }
+            } else if (click && btn == BSP_BTN_OK && m.can_retry) {
+                if (s_retry == Cmd::Login) qq_request_login(m);
+                else qq_request(m, m.qq_menu.resolving);
+            }
+            break;
+        }
         if (click && btn == BSP_BTN_OK && m.can_retry) {
             m.can_retry = false;
             std::snprintf(m.message, sizeof(m.message), "正在重试");
@@ -1088,7 +1617,18 @@ void app_on_key(uint8_t btn, app_btn_event_t event, uint16_t) {
         }
         break;
     case Page::Login:
-        if (click && btn == BSP_BTN_OK) post(Cmd::SkipLogin);
+        if (click && btn == BSP_BTN_OK) {
+            if (m.qq) qq_back(m);
+            else post(Cmd::SkipLogin);
+        }
+        break;
+    case Page::QqMenu:
+        if (click && btn == BSP_BTN_OK) qq_choose(m);
+        else if (click) {
+            uint16_t selected = m.qq_menu.selected;
+            move(selected, m.qq_menu.row_count(), delta);
+            m.qq_menu.selected = static_cast<uint8_t>(selected);
+        }
         break;
     case Page::Lists: {
         const uint16_t rows = m.list_count + 1u;  // + login/logout
@@ -1133,8 +1673,8 @@ void app_on_key(uint8_t btn, app_btn_event_t event, uint16_t) {
         break;
     case Page::Player:
         switch (player_action(btn, event)) {
-        case PlayerAction::Previous: post(Cmd::Prev, 0, m.session); break;
-        case PlayerAction::Next: post(Cmd::Next, 0, m.session); break;
+        case PlayerAction::Previous: if (!m.qq) post(Cmd::Prev, 0, m.session); break;
+        case PlayerAction::Next: if (!m.qq) post(Cmd::Next, 0, m.session); break;
         case PlayerAction::Toggle: post(Cmd::Toggle, 0, m.session); break;
         case PlayerAction::VolumeUp:
         case PlayerAction::VolumeDown:
@@ -1148,9 +1688,52 @@ void app_on_key(uint8_t btn, app_btn_event_t event, uint16_t) {
     }
     ++m.revision;
     model_unlock();
+    ui_request_refresh();
 }
 
 }  // namespace
+
+void init_qq_session() {
+    const bool warm = esp_reset_reason() == ESP_RST_SW;
+    portENTER_CRITICAL(&s_qq_lock);
+    if (!s_qq_checked && !warm) s_qq_saved = {};
+    s_qq_checked = true;
+    portEXIT_CRITICAL(&s_qq_lock);
+}
+
+bool request_qq_track(const char *media_url, const char *title, const char *artist, int duration_sec) {
+    if (!media_url || !title || !*title || duration_sec < 0 || duration_sec > 86400) return false;
+    if (std::strncmp(media_url, "https://", 8) && std::strncmp(media_url, "http://", 7)) return false;
+    const size_t url_len = strnlen(media_url, sizeof(s_qq_saved.url));
+    if (url_len >= sizeof(s_qq_saved.url) || std::strpbrk(media_url, " \r\n\t")) return false;
+    // Cut a long CJK artist/title only at a UTF-8 code point boundary.
+    auto copy = [](char *dest, size_t cap, const char *src) {
+        size_t n = strnlen(src, cap - 1);
+        while (n && (static_cast<uint8_t>(src[n]) & 0xc0) == 0x80) --n;
+        std::memcpy(dest, src, n);
+        dest[n] = 0;
+    };
+    Song song{};
+    song.duration_ms = uint32_t(duration_sec) * 1000;
+    song.id = kPendingQqPlay;
+    copy(song.name, sizeof(song.name), title);
+    copy(song.artist, sizeof(song.artist), artist ? artist : "");
+    portENTER_CRITICAL(&s_qq_lock);
+    s_qq_checked = true;
+    s_qq_saved = {};
+    s_qq_saved.song = song;
+    std::memcpy(s_qq_saved.url, media_url, url_len + 1);
+    s_qq_saved.checksum = qq_checksum();
+    portEXIT_CRITICAL(&s_qq_lock);
+    return true;
+}
+
+void clear_qq_track() {
+    portENTER_CRITICAL(&s_qq_lock);
+    s_qq_checked = true;
+    s_qq_saved = {};
+    portEXIT_CRITICAL(&s_qq_lock);
+}
 
 Model &model() { return *reinterpret_cast<Model *>(audio_workspace::music::model()); }
 
@@ -1165,13 +1748,30 @@ void model_unlock() { xSemaphoreGive(s_lock); }
 extern const passport_app_t g_netease_app;
 const passport_app_t g_netease_app = {
     .id = APP_ID_NETEASE,
-    .name = "音乐播放器",
+    .name = "网易云音乐",
     .en_name = "MUSIC",
     .desc = "扫码登录，收听我的歌单",
     .tag = "Wi-Fi",
     .theme_color = 0xE60026,
     .init = netease::app_init,
-    .start = netease::app_start,
+    .start = [] { netease::app_start(false); },
+    .stop = netease::app_stop,
+    .on_key = netease::app_on_key,
+    .prepare_stop = netease::app_prepare_stop,
+    .on_back = netease::app_on_back,
+};
+
+// Both cards use one task, decoder and audio workspace, with serialized teardown.
+extern const passport_app_t g_qq_music_app;
+const passport_app_t g_qq_music_app = {
+    .id = APP_ID_QQ_MUSIC,
+    .name = "QQ音乐",
+    .en_name = "QQ MUSIC",
+    .desc = "通过电脑 Studio 收听 QQ 音乐",
+    .tag = "Wi-Fi",
+    .theme_color = 0x16B777,
+    .init = netease::app_init,
+    .start = [] { netease::app_start(true); },
     .stop = netease::app_stop,
     .on_key = netease::app_on_key,
     .prepare_stop = netease::app_prepare_stop,

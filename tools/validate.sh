@@ -47,10 +47,14 @@ run_firmware_checks() (
     idf.py -B "${validation_build_dir}" merge-bin \
         -o "${validation_build_dir}/FoloToy-AI-Passport-full.bin"
     python3 tools/verify_firmware.py "${validation_build_dir}" --public
-    mkdir -p "${repo_root}/build"
-    install -m 0644 \
-        "${validation_build_dir}/FoloToy-AI-Passport-full.bin" \
-        "${repo_root}/build/FoloToy-AI-Passport-full.bin"
+    for image in FoloToy-AI-Passport-full.bin passport-os.bin; do
+        (cd "${validation_build_dir}" && sha256sum "$image" > "$image.sha256")
+    done
+    mkdir -p "${repo_root}/build/verified-firmware"
+    for image in FoloToy-AI-Passport-full.bin passport-os.bin; do
+        install -m 0644 "${validation_build_dir}/$image" "${validation_build_dir}/$image.sha256" \
+            "${repo_root}/build/verified-firmware/"
+    done
     echo "Firmware build: PASS"
 )
 

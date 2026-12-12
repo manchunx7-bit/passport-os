@@ -301,17 +301,19 @@ static const char *avatar_path(void) {
     return s_avatar_bank < 0 ? AVATAR_PATH : s_avatar_paths[s_avatar_bank];
 }
 
-bool home_profile_has_avatar(void) {
-    if (storage_busy() || avatar_load() != ESP_OK) return false;
+size_t home_profile_avatar_size(void) {
+    if (storage_busy() || avatar_load() != ESP_OK) return 0;
     struct stat st;
-    return stat(avatar_path(), &st) == 0 &&
-        home_portrait_upload_size(st.st_size);
+    if (stat(avatar_path(), &st) != 0 || !home_portrait_upload_size(st.st_size)) return 0;
+    return (size_t)st.st_size;
+}
+
+bool home_profile_has_avatar(void) {
+    return home_profile_avatar_size() != 0;
 }
 
 bool home_profile_avatar_is_rgb565(void) {
-    if (storage_busy() || avatar_load() != ESP_OK) return false;
-    struct stat st;
-    return stat(avatar_path(), &st) == 0 && (size_t)st.st_size == HOME_AVATAR_RGB565_BYTES;
+    return home_profile_avatar_size() == HOME_AVATAR_RGB565_BYTES;
 }
 
 esp_err_t home_profile_read_avatar_rgb565(uint8_t *dst, size_t cap, uint32_t bg_rgb888) {
@@ -319,9 +321,10 @@ esp_err_t home_profile_read_avatar_rgb565(uint8_t *dst, size_t cap, uint32_t bg_
     esp_err_t err = avatar_load();
     if (err != ESP_OK) return err;
     struct stat st;
-    if (stat(avatar_path(), &st) != 0) return ESP_ERR_NOT_FOUND;
+    const char *path = avatar_path();
+    if (stat(path, &st) != 0) return ESP_ERR_NOT_FOUND;
     if ((size_t)st.st_size != HOME_AVATAR_RGB565_BYTES) return ESP_ERR_INVALID_SIZE;
-    FILE *fp = fopen(avatar_path(), "rb");
+    FILE *fp = fopen(path, "rb");
     if (!fp) return ESP_ERR_NOT_FOUND;
     uint8_t header[HOME_PORTRAIT_HEADER_BYTES];
     if (fread(header, 1, sizeof(header), fp) != sizeof(header) ||
@@ -368,10 +371,11 @@ esp_err_t home_profile_read_avatar(uint8_t *dst, size_t cap) {
     esp_err_t err = avatar_load();
     if (err != ESP_OK) return err;
     struct stat st;
-    if (stat(avatar_path(), &st) != 0) return ESP_ERR_NOT_FOUND;
+    const char *path = avatar_path();
+    if (stat(path, &st) != 0) return ESP_ERR_NOT_FOUND;
     if (!home_portrait_upload_size(st.st_size))
         return ESP_ERR_INVALID_SIZE;
-    FILE *fp = fopen(avatar_path(), "rb");
+    FILE *fp = fopen(path, "rb");
     if (!fp) return ESP_ERR_NOT_FOUND;
     size_t got = 0;
     if ((size_t)st.st_size == HOME_AVATAR_RGB565_BYTES) {

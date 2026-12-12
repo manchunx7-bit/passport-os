@@ -5,8 +5,8 @@
   and a swaying tail. Voice is the highlight - see pet_sim for the speech-bubble effect.
 * PetBrain is a pure state machine (no OS calls) deciding when to show which mood.
 * DesktopPet (Windows) owns a per-pixel-alpha, click-through, top-most, non-activating
-  layered window plus a low-level keyboard hook that only counts key presses (never
-  records which keys), ignoring injected keys and modifiers.
+  layered window. Its 3D keyboard uses transient virtual-key events for keycap animation.
+  The GDI+ fallback uses only press timing.
 """
 
 from __future__ import annotations
@@ -197,14 +197,16 @@ def extract_hardware_mood(device_snap: dict[str, Any] | None) -> dict[str, Any]:
 CHARACTER_SKINS: dict[str, tuple[str, ...]] = {
     "rongrong": ("calico", "ginger", "blue", "ragdoll"),
     "shiba": ("red", "black", "cream", "sesame"),
-    "frog": ("classic", "pepe", "pink", "dark"),
+    "rabbit": ("cream", "cocoa", "mist", "peach"),
+    "penguin": ("midnight", "ice", "plum", "silver"),
     "xiaozhi": ("cyber", "snow", "amber", "sakura"),
 }
 
 DEFAULT_PET_NAMES: dict[str, str] = {
     "rongrong": "绒绒",
     "shiba": "豆柴",
-    "frog": "奶蛙",
+    "rabbit": "棉棉",
+    "penguin": "极光",
     "xiaozhi": "小智",
 }
 
@@ -271,8 +273,6 @@ class DesktopPet:
             "treats": 0,
             "custom_pos": None,
         }
-        if config:
-            self.update_config(config, notify=False)
         self.brain = PetBrain(self.config["on_voice"], self.config["on_typing"])
         self.sim = CatSim()
         self._thread: threading.Thread | None = None
@@ -291,22 +291,28 @@ class DesktopPet:
         self.renderer_mode = "gdip"
         self.error = ""
         self.supported = sys.platform == "win32"
+        if config:
+            self.update_config(config, notify=False)
 
     def set_page_url(self, url: str) -> None:
         self._page_url = str(url or "")
 
     def update_config(self, patch: dict[str, Any], notify: bool = False) -> dict[str, Any]:
-        for k in ("enabled", "on_voice", "on_typing", "sound", "idle_fidgets", "click_through", "hardware_sync",
-                  "hotkey", "privacy_guard", "fullscreen_hide"):
-            if k in patch:
-                self.config[k] = bool(patch[k])
+        with self._lock:
+            for k in ("enabled", "on_voice", "on_typing", "sound", "idle_fidgets", "click_through", "hardware_sync",
+                      "hotkey", "privacy_guard", "fullscreen_hide"):
+                if k in patch:
+                    self.config[k] = bool(patch[k])
+            if not self.config["enabled"] or not self.config["on_typing"]:
+                self._pending_vk_events.clear()
+                self._pending_keys = 0
+            if not self.config["privacy_guard"]:
+                self.privacy = False
         if "treats" in patch:
             try:
                 self.config["treats"] = max(0, min(TREAT_MAX, int(patch["treats"])))
             except (TypeError, ValueError):
                 pass
-        if not self.config.get("privacy_guard", True):
-            self.privacy = False
         if not self.config.get("fullscreen_hide", True):
             self.fullscreen = False
         if patch.get("corner") in ("right", "left"):
@@ -315,6 +321,10 @@ class DesktopPet:
                 self.config["custom_pos"] = None
         if patch.get("character") in CHARACTER_SKINS:
             self.config["character"] = patch["character"]
+        elif patch.get("character") is not None and self.config.get("character") not in CHARACTER_SKINS:
+            self.config["character"] = "rongrong"
+        if self.config.get("character") not in CHARACTER_SKINS:
+            self.config["character"] = "rongrong"
         cur_char = str(self.config.get("character") or "rongrong")
         skins = dict(self.config.get("skins") or {k: v[0] for k, v in CHARACTER_SKINS.items()})
         if isinstance(patch.get("skins"), dict):
@@ -361,9 +371,8 @@ class DesktopPet:
                     self.config["custom_pos"] = [int(cp[0]), int(cp[1])]
                 except (TypeError, ValueError):
                     pass
-        if hasattr(self, "brain"):
-            self.brain.on_voice = self.config["on_voice"]
-            self.brain.on_typing = self.config["on_typing"]
+        self.brain.on_voice = self.config["on_voice"]
+        self.brain.on_typing = self.config["on_typing"]
         if notify and self._on_config_change is not None:
             try:
                 self._on_config_change(dict(self.config))
@@ -407,7 +416,7 @@ class DesktopPet:
     def treat_keys_left(self) -> int:
         return max(1, TREAT_EVERY_KEYS - self._treat_keys)
 
-    def _count_treat_key(self) -> None:
+    def _count_treat_key_locked(self) -> None:
         if int(self.config.get("treats", 0)) >= TREAT_MAX:
             self._treat_keys = 0
             return
@@ -415,10 +424,9 @@ class DesktopPet:
         if self._treat_keys >= TREAT_EVERY_KEYS:
             # Runs inside the LL keyboard hook: no disk I/O here, the pet loop persists it.
             self._treat_keys = 0
-            with self._lock:
-                self.config["treats"] = int(self.config.get("treats", 0)) + 1
-                self._pending_actions.append("treat_earned")
-                self._notify_pending = True
+            self.config["treats"] = int(self.config.get("treats", 0)) + 1
+            self._pending_actions.append("treat_earned")
+            self._notify_pending = True
 
     def _flush_notify(self) -> None:
         if self._notify_pending:
@@ -437,15 +445,17 @@ class DesktopPet:
         return True
 
     def set_privacy(self, on: bool) -> None:
-        self.privacy = bool(on) and bool(self.config.get("privacy_guard", True))
-        if self.privacy:
-            with self._lock:
+        with self._lock:
+            self.privacy = bool(on) and bool(self.config.get("privacy_guard", True))
+            if self.privacy:
                 self._pending_vk_events.clear()
                 self._pending_keys = 0
 
     def trigger_action(self, action: str) -> bool:
         act = str(action or "").strip().lower()
-        if act not in ("pet", "happy", "laugh", "boop", "curious", "sleep", "dizzy", "angry", "preview", "feed"):
+        if act not in ("pet", "happy", "laugh", "boop", "curious", "sleep", "dizzy", "angry", "preview", "feed", "signature"):
+            return False
+        if act == "signature" and (not self.config.get("enabled") or self.renderer_mode != "3d" or self.fullscreen or self.privacy):
             return False
         if act == "preview":
             self.preview()
@@ -476,26 +486,33 @@ class DesktopPet:
             demo_vks = (0x46, 0x4A, 0x44, 0x4B, 0x53, 0x4C, 0x20, 0x0D)
             idx = int(getattr(self, "_preview_idx", 0))
             self._preview_idx = idx + 1
-            self.on_key(now, vk=demo_vks[idx % len(demo_vks)], down=True)
+            vk = demo_vks[idx % len(demo_vks)]
+            self.on_key(now, vk=vk, down=True)
+            self.on_key(now, vk=vk, down=False)
         return False, 0.0
 
-    def on_key(self, now: float, vk: int = 0, down: bool = True) -> None:
-        """A real key press/release (no text logged or stored) - drives visibility and 3D keycap paws."""
-        if self.privacy:
-            # Password field: the pet covers its eyes; nothing about these keys leaves the hook.
-            return
-        if down:
-            self.brain.key_pressed(now)
-            self.sim.key(now)
-            if not self._preview_until or now >= self._preview_until:
-                self._count_treat_key()
-            with self._lock:
+    def on_key(self, now: float, vk: int = 0, down: bool = True, *,
+               shift: bool = False, caps: bool = False, shortcut: bool = False) -> None:
+        """Drive the paws and local keycap labels from the physical key event."""
+        with self._lock:
+            if self.privacy or self.fullscreen or not self.config["enabled"] or not self.config["on_typing"]:
+                return
+            if down:
+                self.brain.key_pressed(now)
+                self.sim.key(now)
+                if not self._preview_until or now >= self._preview_until:
+                    self._count_treat_key_locked()
                 self._pending_keys = min(8, self._pending_keys + 1)
-                if vk:
-                    self._pending_vk_events.append({"vk": int(vk), "down": True})
-        elif vk and self.config.get("on_typing", True):
-            with self._lock:
-                self._pending_vk_events.append({"vk": int(vk), "down": False})
+            if vk:
+                event = {"vk": int(vk), "down": down}
+                if down and shortcut:
+                    event["shortcut"] = True
+                elif down:
+                    if shift:
+                        event["shift"] = True
+                    if caps:
+                        event["caps"] = True
+                self._pending_vk_events.append(event)
 
     def _pop_inputs(self) -> tuple[int, list[str]]:
         with self._lock:
@@ -712,6 +729,8 @@ class _Win3DOverlayBridge:
                     self.o.set_privacy(bool(msg.get("on")))
                 elif kind == "feed":
                     self.o.feed()
+                elif kind == "signature":
+                    self.o.trigger_action("signature")
         except Exception:
             pass
 
@@ -757,7 +776,7 @@ class _Win3DOverlayBridge:
         self.o.renderer_mode = "3d"
         self.o.error = ""
 
-        # Lightweight LL keyboard hook (same privacy guarantee: counts timing only, never key codes)
+        # Physical keycaps only. Composed text and the active application's input are never read.
         u = ctypes.WinDLL("user32", use_last_error=True)
         k = ctypes.WinDLL("kernel32", use_last_error=True)
         LRESULT = ctypes.c_ssize_t
@@ -774,6 +793,10 @@ class _Win3DOverlayBridge:
         u.CallNextHookEx.restype = LRESULT
         u.CallNextHookEx.argtypes = [wintypes.HHOOK, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM]
         u.UnhookWindowsHookEx.argtypes = [wintypes.HHOOK]
+        u.GetAsyncKeyState.argtypes = [ctypes.c_int]
+        u.GetAsyncKeyState.restype = ctypes.c_short
+        u.GetKeyState.argtypes = [ctypes.c_int]
+        u.GetKeyState.restype = ctypes.c_short
         u.MsgWaitForMultipleObjects.argtypes = [wintypes.DWORD, ctypes.c_void_p, wintypes.BOOL,
                                                 wintypes.DWORD, wintypes.DWORD]
         k.GetModuleHandleW.restype = wintypes.HMODULE
@@ -783,8 +806,16 @@ class _Win3DOverlayBridge:
                 info = ctypes.cast(lparam, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
                 injected = info.flags & 0x10
                 modifier = info.vkCode in (0x10, 0x11, 0x12, 0x14, 0x5B, 0x5C, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5)
-                if not injected and not modifier:
-                    self.o.on_key(time.monotonic(), vk=int(info.vkCode), down=(wparam in (0x0100, 0x0104)))
+                if not injected and not modifier and not self.o.privacy:
+                    down = wparam in (0x0100, 0x0104)
+                    # Low-level hook callbacks run before this key updates async state.
+                    # Query only the modifiers already held when the non-modifier key arrives.
+                    shortcut = down and (bool(info.flags & 0x20) or any(
+                        u.GetAsyncKeyState(mod_vk) & 0x8000 for mod_vk in (0x11, 0x12, 0x5B, 0x5C)
+                    ))
+                    self.o.on_key(time.monotonic(), vk=int(info.vkCode), down=down, shortcut=shortcut,
+                                  shift=down and bool(u.GetAsyncKeyState(0x10) & 0x8000),
+                                  caps=down and bool(u.GetKeyState(0x14) & 1))
             return u.CallNextHookEx(None, code, wparam, lparam)
 
         cb = HOOKPROC(hook_proc)
@@ -796,6 +827,7 @@ class _Win3DOverlayBridge:
         controls = _Win32PetControls(self.o)
         was_enabled = bool(self.o.config.get("enabled", True))
         bye_until = 0.0
+        signature_until = 0.0
         greet_pending = False
 
         def pump() -> None:
@@ -843,26 +875,30 @@ class _Win3DOverlayBridge:
                     active, level = False, 0.0
 
                 params = self.o.brain.tick(now, active, level)
+                key_pulse, actions = self.o._pop_inputs()
+                if "signature" in actions:
+                    signature_until = now + 2.4
                 dmode = self.o.config.get("display_mode", "always")
                 want_visible = bool(
                     fake is not None
                     or now < bye_until
-                    or (enabled and not self.o.fullscreen and (dmode != "smart" or params is not None))
+                    or (enabled and not self.o.fullscreen and (dmode != "smart" or params is not None or now < signature_until))
                 )
                 if want_visible != self._visible:
                     self._visible = want_visible
                     self._send({"type": "show", "visible": want_visible})
                 if greet_pending and self._visible:
                     greet_pending = False
-                    with self.o._lock:
-                        self.o._pending_actions.append("greet")
+                    actions.append("greet")
 
                 if now - last_hw_t >= 1.0:
                     last_hw_t = now
                     hw_mode = self.o._hw_mood()
 
-                key_pulse, actions = self.o._pop_inputs()
-                vk_events = self.o._pop_vk_events() if self.o.config.get("on_typing", True) else []
+                vk_events = self.o._pop_vk_events()
+                if not want_visible or self.o.fullscreen:
+                    vk_events = []
+                    key_pulse = 0
                 cfg_now = dict(self.o.config)
                 cfg_changed = cfg_now != self._last_sent_cfg
                 if cfg_changed:

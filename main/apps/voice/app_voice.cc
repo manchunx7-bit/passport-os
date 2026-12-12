@@ -54,9 +54,11 @@ void run_voice_actions(const app_action_t *acts, uint8_t n) {
         case APP_ACT_NONE:
         case APP_ACT_UI_REFRESH:
         case APP_ACT_UI_SCREEN_OFF:
-        case APP_ACT_UI_SCREEN_ON:
         case APP_ACT_UI_PANEL_OFF:
         case APP_ACT_UI_PANEL_ON:
+            break;
+        case APP_ACT_UI_SCREEN_ON:
+            app_registry_request_wake();
             break;
         case APP_ACT_SEND_VOICE_START:
             len = app_protocol_voice_start(buf, sizeof(buf), "ima_adpcm");

@@ -54,6 +54,7 @@ esp_err_t esp_mbedtls_dynamic_set_rx_buf_static(mbedtls_ssl_context *s) {
 ''')
     (d/'test.cpp').write_text(r'''
 #include "muse_tls_memory.h"
+#include "bsp_audio_workspace.h"
 #include <cassert>
 #include <cstddef>
 #include <limits>
@@ -64,18 +65,27 @@ void sdk_free(mbedtls_ssl_context *);
 extern "C" void *esp_mbedtls_mem_calloc(size_t,size_t);
 extern "C" void esp_mbedtls_mem_free(void *);
 int main(){
+    namespace netbuf = audio_workspace::network_buffer;
     mbedtls_ssl_context a{},b{};
     assert(muse_tls_reserve_rx(nullptr)==ESP_ERR_INVALID_STATE);
+    assert(netbuf::acquire(netbuf::Use::RadioFifo));
+    netbuf::storage[8191] = 0x77;
+    assert(muse_tls_reserve_rx(&a)==ESP_ERR_INVALID_STATE && !a.buf && netbuf::storage[8191]==0x77);
+    netbuf::release(netbuf::Use::RadioFifo);
     void *p=esp_mbedtls_mem_calloc(1,100);assert(p);esp_mbedtls_mem_free(p);
     extra_allocation=true;other_task=true;
     for(int i=0;i<1000;++i){
         unsigned before=heap_allocs;
         assert(muse_tls_reserve_rx(&a)==ESP_OK);
+        assert(a.buf==netbuf::storage && !netbuf::acquire(netbuf::Use::RadioFifo));
         assert(heap_allocs==before+1); // only the unrelated TLS task uses heap
         assert(muse_tls_reserve_rx(&b)==ESP_ERR_INVALID_STATE);
         sdk_free(&a);
     }
     assert(erased==1000 && heap_allocs==heap_frees);
+    assert(netbuf::acquire(netbuf::Use::RadioFifo));
+    assert(netbuf::storage[8191]==0);
+    netbuf::release(netbuf::Use::RadioFifo);
     other_task=false;
     for(size_t size:{size_t(0),size_t(9217),std::numeric_limits<size_t>::max()}){
         requested=size;assert(muse_tls_reserve_rx(&a)==ESP_ERR_NO_MEM);
@@ -85,7 +95,7 @@ int main(){
 }
 '''.replace('#include <limits>','#include <limits>\n#include <initializer_list>'))
     subprocess.run(['c++','-std=c++17','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-g',
-      '-I'+str(d),'-I'+str(root/'components/passport_muse/sdk'),
+      '-I'+str(d),'-I'+str(root/'components/passport_muse/sdk'),'-I'+str(root/'components/bsp/include'),
       str(root/'components/passport_muse/sdk/muse_tls_memory.cpp'),str(d/'heap.cpp'),str(d/'sdk.cpp'),str(d/'test.cpp'),
       '-Wl,--wrap=esp_mbedtls_mem_calloc','-Wl,--wrap=esp_mbedtls_mem_free','-o',str(d/'test')],check=True)
     subprocess.run([str(d/'test')],check=True)

@@ -67,7 +67,6 @@ public:
     static constexpr int kIdleScanIntervalSeconds = 300;
     void SetHostname(const std::string& hostname) { hostname_ = hostname; }
     void SetPreferredSsid(std::function<std::string()> provider) { preferred_ssid_ = std::move(provider); }
-    void SetNetworkAllowed(std::function<bool(const std::string&)> predicate) { network_allowed_ = std::move(predicate); }
 
     // How many times to retry the strongest same-SSID AP before falling back to
     // a weaker one. Only effective when remember_bssid is off (default). A value
@@ -102,7 +101,6 @@ private:
     std::function<void()> on_scan_begin_;
     std::vector<WifiApRecord> connect_queue_;
     std::function<std::string()> preferred_ssid_;
-    std::function<bool(const std::string&)> network_allowed_;
     bool was_connected_ = false;  // Track if we were connected before disconnection
 
     void HandleScanResult();

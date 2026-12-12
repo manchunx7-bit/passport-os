@@ -311,6 +311,14 @@ static void recover_subscription(void) {
     feed(RX_SUB,-1,NULL,0,true); pump(); assert(s_turn.reconnecting && s_turn.phase==T_REPLY);
     now+=SYNC_RETRY_US; pump(); assert(s_stream[RX_SUB] && requests[RX_SUB].ctx!=ctx);
     old(ctx,403,NULL,0,true); assert(s_rx[RX_SUB].status==0);
+    const int note_request = requests[RX_NOTE].id;
+    const int first_retry = requests[RX_SUB].id;
+    const char *error_body = "{\"event\":\"message.assistant\",\"payload\":{\"message_id\":\"bad\",\"reply_to_message_id\":\"note\",\"display_text\":\"not a reply\"}}\n";
+    feed(RX_SUB,503,error_body,strlen(error_body),false); pump();
+    assert(s_turn.phase==T_REPLY && s_turn.reconnecting && !strcmp(s_turn.text,"Still working"));
+    assert(!s_pending_count);
+    now+=SYNC_RETRY_US; pump();
+    assert(requests[RX_SUB].id!=first_retry && requests[RX_NOTE].id==note_request);
     final("result","first","Result after reconnect"); assert_replied("Result after reconnect");
     assert(!s_turn.reconnecting);
     /* A new turn drops all correlation and receives no stale task result. */
@@ -319,6 +327,11 @@ static void recover_subscription(void) {
     feed(RX_SUB,-1,NULL,0,true); pump(); link_ready=false; now+=SYNC_TIMEOUT_US+1; pump();
     assert(s_turn.phase==T_IDLE && strstr(s_turn.error,"SYNC INTERRUPTED"));
     assert(!strcmp(s_turn.text,"Fresh")); link_ready=true;
+    begin(); release(); note_ack(); feed(RX_SUB,503,NULL,0,true); pump();
+    now+=SYNC_TIMEOUT_US+1; pump();
+    assert(s_turn.phase==T_IDLE && strstr(s_turn.error,"SYNC INTERRUPTED"));
+    begin(); release(); note_ack(); feed(RX_SUB,403,NULL,0,true); pump();
+    assert(s_turn.phase==T_IDLE && strstr(s_turn.error,"403"));
 }
 static void large_whole_rows(void) {
     begin(); release(); note_ack();

@@ -12,11 +12,12 @@ import sys
 import threading
 import time
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from playwright.sync_api import expect, sync_playwright
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from studio_app import StudioBackend, create_http_server
+from studio_app import APP_NAMES, StudioBackend, create_http_server
 
 
 class Device:
@@ -98,6 +99,13 @@ class Device:
         st = self.state["status"]
         reminders = self.state["reminders"]["items"]
         items = self.state["lists"]["active_list"]["items"]
+        if op == "app_set_enabled":
+            if getattr(self, "switch_busy", False):
+                self.switch_busy = False
+                return {"ok": False, "error": "busy"}
+            bit = 1 << data["app"]
+            st["disabled_apps"] = st["disabled_apps"] & ~bit if data["enabled"] else st["disabled_apps"] | bit
+            return dict(ok=True, disabled_apps=st["disabled_apps"])
         if op == "settings_set":
             st.update(data)
             return dict(ok=True, **data)
@@ -132,8 +140,30 @@ class Device:
 def run(channel=None, screenshots=None):
     dev = Device()
     voice = {"enabled": True, "paired_voice": True, "linked": False, "bind_error": ""}
+    voice["config"] = {"voice_mode": "monitor", "hotkey_key": "f9", "hotkey_mode": "tap",
+                       "pc_ptt": False, "inject_enabled": False, "audio_device": "CABLE Input"}
+    physical_mic = {"id": "{0.0.1.00000000}.{ef2bd383-b541-4e43-b594-da23984dd6ca}",
+                    "name": "桌面麦克风 (USB Audio)"}
+    virtual_mic = {"id": "{0.0.1.00000000}.{aabb540e-884e-43c9-a889-e119f8260d07}",
+                   "name": "CABLE Output (VB-Audio Virtual Cable)"}
+    capture = {"devices": [physical_mic, virtual_mic], "default_id": virtual_mic["id"],
+               "communications_id": physical_mic["id"]}
+    capture_writes = []
+
+    def switch_capture(endpoint_id):
+        capture_writes.append(endpoint_id)
+        if not any(device["id"] == endpoint_id for device in capture["devices"]):
+            raise OSError("所选麦克风已断开")
+        capture.update(default_id=endpoint_id, communications_id=endpoint_id)
+        return deepcopy(capture)
+
     mic = {"active": False, "manual_active": False}
     manual_calls = []
+    pet = {"supported": True, "renderer": "3d", "config": {"character": "rongrong"}}
+
+    def save_pet(patch):
+        pet["config"].update(patch)
+        return {"ok": True, "config": dict(pet["config"])}
 
     def manual(active):
         manual_calls.append(active)
@@ -142,19 +172,35 @@ def run(channel=None, screenshots=None):
 
     backend = SimpleNamespace(
         device=dev,
-        state_payload=lambda: {"device": deepcopy(dev.state), "voice": dict(voice), "auto_mic": dict(mic)},
+        state_payload=lambda: {"app_names": APP_NAMES, "device": deepcopy(dev.state), "voice": deepcopy(voice),
+                               "auto_mic": dict(mic), "pet": deepcopy(pet)},
         set_manual_bg_mic=manual,
+        save_pet_config=save_pet,
         telemetry=SimpleNamespace(history=lambda **_: {}),
         voice=SimpleNamespace(snapshot=lambda: {}),
     )
     backend._volume_lock = threading.Lock()
     backend._audible_volume = {}
     backend.set_speaker = StudioBackend.set_speaker.__get__(backend)
-    server = create_http_server(backend, window_ctrl={"is_visible": lambda: False})
+    maximized = False
+
+    def toggle_maximize():
+        nonlocal maximized
+        maximized = not maximized
+        return {"ok": True, "maximized": maximized}
+
+    server = create_http_server(backend, window_ctrl={
+        "is_visible": lambda: False, "is_maximized": lambda: maximized,
+        "minimize": lambda: None, "toggle_maximize": toggle_maximize, "hide": lambda: None,
+    })
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        with sync_playwright() as pw:
+        with (
+            patch("studio_app.list_capture_devices", side_effect=lambda: deepcopy(capture)),
+            patch("studio_app.set_default_capture_device", side_effect=switch_capture),
+            sync_playwright() as pw,
+        ):
             browser = pw.chromium.launch(channel=channel, headless=True)
             page = browser.new_page(
                 viewport={"width": 1152, "height": 800}, timezone_id="UTC"
@@ -163,6 +209,8 @@ def run(channel=None, screenshots=None):
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
             origin = f"http://127.0.0.1:{server.server_port}"
+            state_url = origin + "/api/state"
+            page.route(state_url, lambda route: route.abort())
             page.goto(origin)
 
             def tab(name):
@@ -182,7 +230,31 @@ def run(channel=None, screenshots=None):
                     screenshots.mkdir(parents=True, exist_ok=True)
                     page.screenshot(path=screenshots / f"{name}.png")
 
+            expect(el("topCapsuleText")).to_have_text("Studio 服务暂未响应")
+            expect(el("offlineBanner")).to_contain_text("本机 Studio 服务")
+            expect(el("volumeSlider")).to_be_disabled()
+            expect(el("volumeVal")).to_have_text("—")
+            expect(el("brightnessVal")).to_have_text("—")
+            expect(el("keySoundUnknown")).to_be_visible()
+            expect(el("mirrorRefreshBtn")).to_be_disabled()
+            expect(page.locator(".remote-app-btn:enabled")).to_have_count(0)
+            dev.state["online"] = False
+            page.unroute(state_url)
+            expect(el("offlineBanner")).to_contain_text("相同的局域网")
+            expect(el("mVoicePill")).to_have_text("未连接")
+            expect(el("screenshotBtn")).to_be_enabled()
+            shot("studio-waiting-device")
+            dev.state["online"] = True
             expect(el("volumeVal")).to_have_text("23%")
+            expect(el("mirrorRefreshBtn")).to_be_enabled()
+            page.route(state_url, lambda route: route.fulfill(status=503, json={}))
+            expect(el("offlineBanner")).to_contain_text("上次同步于")
+            expect(el("volumeVal")).to_have_text("—")
+            expect(page.locator(".remote-app-btn:enabled")).to_have_count(0)
+            page.unroute(state_url)
+            expect(el("offlineBanner")).to_be_hidden()
+            expect(el("volumeVal")).to_have_text("23%")
+            print("PASS first launch, local service interruption, offline device and automatic recovery")
             el("muteQuickBtn").click()
             expect(el("muteQuickBtn")).to_have_text("取消静音")
             el("muteQuickBtn").click()
@@ -194,6 +266,27 @@ def run(channel=None, screenshots=None):
             el("muteQuickBtn").click()
             expect(el("volumeVal")).to_have_text("23%")
             print("PASS original volume restored across window and tray")
+            dev.state["status"].update(manageable_apps=(1 << 13) | (1 << 18), disabled_apps=0)
+            page.locator("details:has(#appSwitches) summary").click()
+            qq = page.locator('#appSwitches input[value="18"]')
+            netease = page.locator('#appSwitches input[value="13"]')
+            cloud = page.locator('[data-appid="13"]')
+            expect(qq).to_be_checked()
+            expect(netease).to_be_checked()
+            dev.switch_busy = True
+            qq.uncheck()
+            expect(el("qqMusicOpenBtn")).to_be_hidden()
+            expect(cloud).to_be_visible()
+            netease.uncheck()
+            expect(cloud).to_be_hidden()
+            qq.check()
+            expect(el("qqMusicOpenBtn")).to_be_visible()
+            expect(cloud).to_be_hidden()
+            shot("music-independent")
+            netease.check()
+            expect(cloud).to_be_visible()
+            page.locator("details:has(#appSwitches) summary").click()
+            print("PASS independent music visibility")
             tab("tasks")
             expect(el("pomoPauseBtn")).to_be_hidden()
             expect(el("pomoResetBtn")).to_be_hidden()
@@ -336,6 +429,9 @@ def run(channel=None, screenshots=None):
             tab("overview")
             dev.state["auth"]["paired"] = False
             expect(el("pairCard")).to_be_visible()
+            expect(el("sidebarFwText")).to_have_text("待配对")
+            expect(el("mVoicePill")).to_have_text("待配对")
+            expect(page.locator(".remote-app-btn:enabled")).to_have_count(0)
             el("pairStartBtn").click()
             expect(el("pairCodeRow")).to_be_visible()
             el("pairCodeInput").fill("123")
@@ -370,9 +466,63 @@ def run(channel=None, screenshots=None):
             expect(el("bgMicTestBtn")).to_be_enabled()
             expect(el("loopbackBtn")).to_be_enabled()
             print("PASS foreground microphone toggle and stale link on busy or ready home")
+            expect(el("hotkeySelect")).to_have_value("f9")
+            expect(el("view-voice").get_by_text("工作模式", exact=True)).to_have_count(0)
+            expect(el("view-voice").get_by_text("Studio 音频输出", exact=True)).to_have_count(0)
+            expect(el("pcPttSwitch")).to_have_attribute("aria-checked", "false")
+            expect(el("injectSwitch")).to_have_attribute("aria-checked", "false")
+            def change_voice(patch):
+                if patch.get("hotkey_key") == "f10":
+                    return {"ok": False, "error": "config_write_failed"}
+                voice["config"].update(patch)
+                return {"ok": True, "config": dict(voice["config"])}
+            backend.save_voice_config = change_voice
+            el("hotkeySelect").select_option("f10")
+            expect(el("hotkeySelect")).to_have_value("f9")
+            expect(el("toast")).to_contain_text("未保存")
+            el("pcPttSwitch").click()
+            expect(el("pcPttSwitch")).to_be_enabled()
+            assert voice["config"]["pc_ptt"]
+            expect(el("pcPttSwitch")).to_have_attribute("aria-checked", "true")
+            print("PASS simplified voice settings, persisted controls and failed save rollback")
             dev.state["online"] = False
             tab("voice")
             expect(el("bgMicTestBtn")).to_be_disabled()
+            capture_select = el("captureDeviceSelect")
+            expect(capture_select).to_be_enabled()
+            expect(capture_select).to_have_value("")
+            expect(el("captureDeviceHint")).to_contain_text(virtual_mic["name"])
+            expect(el("captureDeviceHint")).to_contain_text(physical_mic["name"])
+            expect(capture_select.get_by_role("option", name=virtual_mic["name"], exact=False)).to_have_count(1)
+            assert not capture_writes
+            capture_select.scroll_into_view_if_needed()
+            shot("studio-split-microphones")
+            capture_url = origin + "/api/voice/capture-devices"
+            with page.expect_response(lambda r: r.url == capture_url and r.request.method == "POST"):
+                capture_select.select_option(virtual_mic["id"])
+            expect(capture_select).to_be_enabled()
+            expect(capture_select).to_have_value(virtual_mic["id"])
+            assert capture["default_id"] == capture["communications_id"] == virtual_mic["id"]
+            capture_select.scroll_into_view_if_needed()
+            shot("studio-default-microphone")
+            with page.expect_response(lambda r: r.url == capture_url and r.request.method == "POST"):
+                capture_select.select_option(physical_mic["id"])
+            expect(capture_select).to_be_enabled()
+            assert capture["default_id"] == capture["communications_id"] == physical_mic["id"]
+
+            # A device can be unplugged after the menu opens and before the write reaches Windows.
+            capture["devices"] = [physical_mic]
+            capture_select.select_option(virtual_mic["id"])
+            expect(el("captureDeviceHint")).to_contain_text("断开")
+            expect(capture_select).to_have_value(physical_mic["id"])
+            expect(capture_select.get_by_role("option", name=virtual_mic["name"])).to_have_count(0)
+
+            capture.update(devices=[physical_mic, virtual_mic], default_id=virtual_mic["id"],
+                           communications_id=virtual_mic["id"])
+            el("captureRefreshBtn").click()
+            expect(capture_select).to_have_value(virtual_mic["id"])
+            assert capture_writes == [virtual_mic["id"], physical_mic["id"], virtual_mic["id"]]
+            print("PASS split Windows recording and calls, offline switching, unplugged-device rollback and refresh")
             tab("muse")
             expect(el("museSyncProxyBtn")).to_be_disabled()
             expect(el("museCopyReplyBtn")).to_be_disabled()
@@ -387,6 +537,9 @@ def run(channel=None, screenshots=None):
             print(
                 "PASS offline microphone and Muse actions; unsuccessful copy selects the actual reply"
             )
+            dev.state["online"] = True
+            check_navigation_and_feedback(page, voice, screenshots)
+            check_titlebar_and_preferences(page, voice, screenshots)
             assert not errors, errors
             browser.close()
     finally:
@@ -394,6 +547,175 @@ def run(channel=None, screenshots=None):
         server.shutdown()
         server.server_close()
         thread.join()
+
+
+def check_navigation_and_feedback(page, voice, screenshots):
+    def tab(name):
+        page.locator(f'nav [data-tab="{name}"]').click()
+
+    pane = page.locator(".main-pane")
+    for width, height in [(1180, 780), (940, 640)]:
+        page.set_viewport_size({"width": width, "height": height})
+        page.reload()
+        expect(page.locator("#volumeVal")).to_have_text("23%")
+        pane.evaluate("(e) => e.scrollTop = e.scrollHeight")
+        overview_scroll = pane.evaluate("(e) => e.scrollTop")
+        assert overview_scroll > 0
+        tab("voice")
+        assert pane.evaluate("(e) => e.scrollTop") == 0
+        expect(page.locator("#loopbackBtn")).to_be_in_viewport()
+        expect(page.locator("#petEnabledSwitch")).to_be_hidden()
+        pane.evaluate("(e) => e.scrollTop = 135")
+        voice_scroll = pane.evaluate("(e) => e.scrollTop")
+        tab("pet")
+        expect(page.locator('nav [aria-current="page"]')).to_have_text("桌面宠物")
+        expect(page.get_by_role("heading", level=1, name="桌面宠物")).to_be_in_viewport()
+        expect(page.locator("#petEnabledSwitch")).to_be_in_viewport()
+        expect(page.locator("#loopbackBtn")).to_be_hidden()
+        assert pane.evaluate("(e) => e.scrollTop") == 0
+        assert pane.evaluate("(e) => e.scrollWidth <= e.clientWidth")
+        if screenshots:
+            page.screenshot(path=screenshots / f"desktop-pet-{width}.png")
+        pane.evaluate("(e) => e.scrollTop = e.scrollHeight")
+        pet_scroll = pane.evaluate("(e) => e.scrollTop")
+        expect(page.locator("#petCtSwitch")).to_be_in_viewport()
+        tab("overview")
+        assert abs(pane.evaluate("(e) => e.scrollTop") - overview_scroll) <= 1
+        tab("pet")
+        assert pane.evaluate("(e) => e.scrollTop") == pet_scroll
+        tab("voice")
+        assert pane.evaluate("(e) => e.scrollTop") == voice_scroll
+    print("PASS independent voice and pet pages, controls and scroll positions at both window sizes")
+
+    tab("pet")
+    rabbit = page.locator('#petCharSeg [data-char="rabbit"]')
+    with page.expect_response(lambda r: r.url.endswith("/api/pet/config") and r.ok):
+        rabbit.click()
+    page.reload()
+    tab("pet")
+    expect(rabbit).to_have_attribute("aria-pressed", "true")
+    atlas_width, atlas_height = page.evaluate("""async () => {
+      const atlas = new Image();
+      atlas.src = '/assets/pet/portraits.webp';
+      await atlas.decode();
+      return [atlas.naturalWidth, atlas.naturalHeight];
+    }""")
+    characters = page.locator("#petCharSeg [data-char]").count()
+    skins = page.locator("#petSkinSeg [data-skin]").count()
+    assert atlas_width * skins == atlas_height * characters, (
+        f"Portrait atlas {atlas_width}×{atlas_height} must fit {characters}×{skins} square tiles"
+    )
+    tab("voice")
+    print("PASS selected pet survives reopening the page and all portrait columns fit")
+
+    voice["events"] = [
+        {"time": "09:45:06", "text": "设备结束录音（5.0s）"},
+        {"time": "09:45:01", "text": "设备开始录音"},
+    ]
+    voice["loopback_status"] = "试音完成：已在电脑回放 (5.0s)"
+    expect(page.locator("#voiceLatest")).to_contain_text("设备结束录音")
+    pane.evaluate("(e) => e.scrollTop = 0")
+    expect(page.locator("#voiceLatest")).to_be_in_viewport()
+    if screenshots:
+        page.screenshot(path=screenshots / "voice-feedback-small.png")
+        page.set_viewport_size({"width": 1180, "height": 780})
+        page.screenshot(path=screenshots / "voice-feedback.png")
+    page.locator("#voiceHistory summary").click()
+    expect(page.locator("#voiceEventsList")).to_contain_text("设备开始录音")
+    voice["events"] = []
+    expect(page.locator("#voiceLatest")).to_be_hidden()
+    expect(page.locator("#voiceHistory")).to_be_hidden()
+
+    page.evaluate("""() => {
+      const ctx = document.querySelector('#voiceWaveCanvas').getContext('2d');
+      const clear = ctx.clearRect.bind(ctx);
+      window.wavePaints = 0;
+      ctx.clearRect = (...args) => { window.wavePaints++; clear(...args); };
+    }""")
+    tab("pet")
+    page.evaluate("window.wavePaints = 0")
+    for _ in range(2):
+        page.wait_for_event("response", predicate=lambda r: r.url.endswith("/api/state"))
+    assert page.evaluate("window.wavePaints") == 0
+    tab("voice")
+    page.wait_for_function("window.wavePaints > 0")
+    print("PASS latest voice event, earlier records and hidden waveform drawing")
+
+    tab("tasks")
+    reminder = page.locator("#reminderDateTime")
+    original = reminder.input_value()
+    page.evaluate("window.testClock = Date.now.bind(Date); Date.now = () => testClock() + 7200000")
+    expect(reminder).not_to_have_value(original)
+    reminder.fill(original)
+    tab("overview")
+    tab("tasks")
+    page.wait_for_event("response", predicate=lambda r: r.url.endswith("/api/state"))
+    expect(reminder).to_have_value(original)
+    print("PASS expired suggested reminder time refreshes and explicit time survives navigation")
+
+
+def check_titlebar_and_preferences(page, voice, screenshots):
+    expect(page.locator("#windowControls")).to_be_hidden()
+    page.add_init_script("window.pywebview = {api: {}}")
+    page.reload()
+    expect(page.locator("#volumeVal")).to_have_text("23%")
+    titlebar = page.locator("#titlebar")
+    expect(titlebar.locator(".traffic-lights, #appearanceBtn, #capsuleToggleBtn")).to_have_count(0)
+    caption_buttons = titlebar.locator("button[id^=win]")
+    assert caption_buttons.evaluate_all("(buttons) => buttons.map(b => b.id)") == [
+        "winMinBtn", "winMaxBtn", "winCloseBtn",
+    ]
+    appearance = page.locator(".sidebar").get_by_role("switch", name="深色外观")
+    voice_tab = page.get_by_role("navigation").get_by_role("button", name="随身语音")
+    capsule = page.locator("#view-voice").get_by_role("switch", name="录音时显示悬浮提示")
+    pill = page.locator("#floatingPill")
+    for width, height in [(940, 640), (1180, 780)]:
+        page.set_viewport_size({"width": width, "height": height})
+        expect(appearance).to_be_in_viewport()
+        expect(caption_buttons.last).to_be_in_viewport()
+        controls = [button.bounding_box() for button in caption_buttons.all()]
+        status = titlebar.locator("#topCapsuleBtn").bounding_box()
+        assert status["x"] + status["width"] <= controls[0]["x"]
+        assert controls[0]["x"] < controls[1]["x"] < controls[2]["x"]
+        if screenshots:
+            page.screenshot(path=screenshots / f"studio-titlebar-{width}.png")
+
+    for button, action in zip(caption_buttons.all(), ["minimize", "toggle_maximize", "hide"]):
+        with page.expect_response(lambda res: res.url.endswith("/api/window/action")) as sent:
+            button.click()
+        assert sent.value.request.post_data_json == {"action": action} and sent.value.json()["ok"]
+    expect(titlebar.get_by_role("button", name="还原")).to_be_visible()
+    page.locator("#winTitle").dblclick()
+    expect(titlebar.get_by_role("button", name="最大化")).to_be_visible()
+
+    appearance.press("Space")
+    expect(appearance).to_be_checked()
+    expect(page.locator("#studioWindow")).to_have_attribute("data-appearance", "dark")
+    voice_tab.click()
+    expect(capsule).to_be_checked()
+    voice["recording"] = True
+    expect(pill).to_be_visible()
+    page.locator("#pillHideBtn").click()
+    expect(capsule).not_to_be_checked()
+    expect(pill).to_be_hidden()
+    assert page.evaluate("localStorage.getItem('passport_studio_capsule')") == "0"
+    assert page.evaluate("localStorage.getItem('passport_studio_appearance')") == "dark"
+
+    page.reload()
+    expect(appearance).to_be_checked()
+    expect(page.locator("#studioWindow")).to_have_attribute("data-appearance", "dark")
+    voice_tab.click()
+    expect(capsule).not_to_be_checked()
+    capsule.press("Enter")
+    expect(pill).to_be_visible()
+    voice["recording"] = False
+    expect(pill).to_be_hidden()
+    if screenshots:
+        capsule.scroll_into_view_if_needed()
+        page.screenshot(path=screenshots / "studio-voice-appearance-dark.png")
+    appearance.click()
+    expect(page.locator("#studioWindow")).to_have_attribute("data-appearance", "light")
+    print("PASS Windows caption button order and actions, sidebar appearance and recording indicator preferences")
 
 
 if __name__ == "__main__":

@@ -4,8 +4,17 @@
 #include <cstddef>
 #include <cstdint>
 #include <ctime>
+#include <memory>
+#include <utility>
 
 namespace podcast {
+
+enum class WifiAction { None, Catalog, Episodes, Play };
+struct WaitingForWifi {
+    WifiAction action = WifiAction::None;
+    unsigned page = 1;
+    uint32_t episode = 0;
+};
 
 constexpr unsigned kPageSize = 3;
 struct Program { uint32_t id; const char *title; };
@@ -18,14 +27,27 @@ struct Episode {
     uint32_t duration;
     bool paid;
     char title[112];
-    char url[256];
-    char backup_url[256];
+    std::unique_ptr<char[]> url;
+    std::unique_ptr<char[]> backup_url;
+    bool playable() const { return !paid && (url || backup_url); }
 };
 struct Page {
     unsigned count;
     unsigned total;
     Episode episodes[kPageSize];
 };
+
+// A refreshed page may be reordered while the listener is on the player screen.
+inline bool select_refreshed_episode(Page &current, unsigned &selected, Page &fresh, uint32_t id) {
+    if (selected >= current.count || current.episodes[selected].id != id) return false;
+    for (unsigned i = 0; i < fresh.count; ++i) {
+        if (fresh.episodes[i].id != id) continue;
+        current = std::move(fresh);
+        selected = i;
+        return true;
+    }
+    return false;
+}
 
 bool fetch_page(uint32_t album, unsigned page, const std::atomic<bool> &cancel, Page &result);
 // Book* channels feed the standalone 听书 app; Classics merges two searches.

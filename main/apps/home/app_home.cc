@@ -51,6 +51,7 @@
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "lvgl.h"
 
@@ -155,9 +156,9 @@ uint8_t *s_portrait_pixels = nullptr;
 lv_image_dsc_t s_portrait_dsc;
 bool s_portrait_rgb565 = false;
 
-esp_err_t read_portrait(bool present) {
-    if (!present) return ESP_FAIL;
-    if (home_profile_avatar_is_rgb565()) {
+esp_err_t read_portrait(size_t file_size) {
+    if (!file_size) return ESP_FAIL;
+    if (file_size == HOME_AVATAR_RGB565_BYTES) {
         s_portrait_rgb565 = true;
         if (s_portrait_packed) {
             free(s_portrait_packed);
@@ -204,7 +205,8 @@ std::atomic<bool> s_home_active{false};
 std::atomic<bool> s_ui_alive{false};
 std::atomic<bool> s_force_weather{false};
 int64_t s_manual_weather_ms = -30000;
-TaskHandle_t s_task_handle = nullptr;
+StaticSemaphore_t s_home_stop_storage;
+SemaphoreHandle_t s_home_stop_signal = nullptr;
 std::atomic<bool> s_worker_running{false};
 uint8_t s_detail_mode = 0;
 
@@ -251,8 +253,9 @@ void expand_portrait(void) {
     if (!s_portrait_pixels || !s_portrait_packed) return;
     lv_image_cache_drop(&s_portrait_dsc);
     if (home_portrait_is_color(s_portrait_packed)) {
-        memset(s_portrait_pixels, 0, HOME_PORTRAIT_I4_BYTES);
+        static_assert(sizeof(lv_color32_t) * 16 == 64 && HOME_PORTRAIT_W % 2 == 0);
         auto *palette = reinterpret_cast<lv_color32_t *>(s_portrait_pixels);
+        palette[0] = {};
         for (uint8_t i = 1; i < 16; ++i) {
             const uint8_t *entry = s_portrait_packed + HOME_PORTRAIT_HEADER_BYTES + (i - 1) * 2;
             const uint16_t c = (uint16_t)(entry[0] | (entry[1] << 8));
@@ -261,10 +264,9 @@ void expand_portrait(void) {
             const uint32_t b = (c & 31) * 255 / 31;
             palette[i] = lv_color_to_32(lv_color_hex((r << 16) | (g << 8) | b), LV_OPA_COVER);
         }
-        for (size_t pixel = 0; pixel < HOME_PORTRAIT_PIXELS; pixel += 2)
-            s_portrait_pixels[64 + pixel / 2] =
-                (home_portrait_color_index(s_portrait_packed, pixel) << 4) |
-                home_portrait_color_index(s_portrait_packed, pixel + 1);
+        // PT36 and LVGL I4 both store even pixels in the high nibble.
+        memcpy(s_portrait_pixels + 64, s_portrait_packed + HOME_AVATAR_INDEX_OFFSET,
+               HOME_PORTRAIT_PIXELS / 2);
         return;
     }
     if (s_portrait_packed[4] == 0) {
@@ -838,8 +840,6 @@ void create_ui() {
     lv_obj_set_size(s_lbl_sig, 90, 20);
     lv_label_set_long_mode(s_lbl_sig, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_pos(s_lbl_sig, 14, 204);
-    lv_label_set_text(s_lbl_name, "未设置姓名");
-    lv_label_set_text(s_lbl_sig, "未设置签名");
 
     // Clock sits 14px below the status bar; date and city form a compact group.
     for (int i = 0; i < 5; ++i) {
@@ -897,12 +897,6 @@ void create_ui() {
 
     s_lbl_feels = nullptr;
 
-    lv_label_set_text(s_lbl_temp, "--");
-    lv_label_set_text(s_lbl_wtext, "");
-    lv_label_set_text(s_lbl_humidity, "湿度 --");
-    lv_label_set_text(s_lbl_stat, "PM2.5 --");
-    ui_pixel_label_set_text(s_lbl_wind, "风向 --");
-
     // ---- 底部艺术底图 (y240..320):A8 alpha 图 + 磷光绿 recolor,全宽出血 ----
     s_band_img = lv_image_create(s_screen);
     lv_image_set_src(s_band_img, &s_band_dsc[s_band_index]);
@@ -917,7 +911,6 @@ void create_ui() {
     lv_obj_set_width(s_lbl_footer, kContentW);
     lv_obj_align(s_lbl_footer, LV_ALIGN_BOTTOM_MID, 0, -6);
     lv_label_set_long_mode(s_lbl_footer, LV_LABEL_LONG_MODE_DOTS);
-    lv_label_set_text(s_lbl_footer, "上名片 · 下详情 · 确定应用");
 }
 
 constexpr uint16_t kJpegMcuHeight = 16;
@@ -1120,7 +1113,7 @@ void home_task(void *arg) {
     while (s_home_active.load()) {
         const int64_t now_ms = esp_timer_get_time() / 1000;
 
-        if (bsp_lvgl_lock(1000)) {
+        if (app_registry_screen_is_on() && bsp_lvgl_lock(1000)) {
             if (s_ui_alive.load() && app_registry_screen_is_on() && !s_share_visible) {
                 update_clock_labels();
                 update_battery_label();
@@ -1153,9 +1146,9 @@ void home_task(void *arg) {
             home_profile_get(&prof);
             if (std::strcmp(previous_lat, prof.lat) || std::strcmp(previous_lon, prof.lon))
                 s_force_weather.store(true);
-            const bool has = home_profile_has_avatar();
+            const size_t file_size = home_profile_avatar_size();
             esp_err_t err = ESP_FAIL;
-            if (has) {
+            if (file_size) {
                 if (s_portrait_pixels != nullptr && bsp_lvgl_lock(1000)) {
                     if (s_ui_alive.load() && s_avatar_img) {
                         lv_image_set_src(s_avatar_img, nullptr);
@@ -1163,7 +1156,7 @@ void home_task(void *arg) {
                     }
                     bsp_lvgl_unlock();
                 }
-                err = read_portrait(true);
+                err = read_portrait(file_size);
             }
             if (bsp_lvgl_lock(1000)) {
                 if (s_ui_alive.load()) {
@@ -1232,14 +1225,10 @@ void home_task(void *arg) {
             upload_started_ms = 0;
         }
 
-        // 1s 周期拆成 10×100ms:stop() 后 ≤100ms 内退出任务,应用切换不再
-        // 等满一秒 —— 切入小智/收音机时的过渡黑屏时间显著缩短。
-        for (int i = 0; i < 10 && s_home_active.load(); ++i) {
-            vTaskDelay(pdMS_TO_TICKS(100));
-        }
+        // The stop signal is latched even if stop arrived during a network request.
+        xSemaphoreTake(s_home_stop_signal, pdMS_TO_TICKS(1000));
     }
 
-    s_task_handle = nullptr;
     s_worker_running.store(false);
     vTaskDelete(NULL);
 }
@@ -1279,6 +1268,8 @@ void home_init() {
 
 void home_start() {
     ESP_LOGI(kTag, "Starting Home app");
+    if (!s_home_stop_signal) s_home_stop_signal = xSemaphoreCreateBinaryStatic(&s_home_stop_storage);
+    xSemaphoreTake(s_home_stop_signal, 0);
     home_weather_allow_requests();
     s_home_active.store(true);
     s_ui_alive.store(true);
@@ -1290,9 +1281,7 @@ void home_start() {
 
     home_profile_t prof;
     home_profile_get(&prof);
-    const bool has_avatar = home_profile_has_avatar();
-    const esp_err_t avatar_err =
-        read_portrait(has_avatar);
+    const esp_err_t avatar_err = read_portrait(home_profile_avatar_size());
 
     bsp_lvgl_lock(-1);
     if (!s_screen) create_ui();
@@ -1310,10 +1299,9 @@ void home_start() {
     // (文件源),它把 4KB 的 TJPGD_WORKBUFF_SIZE 放在栈上(lv_tjpgd.c:110),
     // 6144 在换工具链后实测爆栈(Stack protection fault,2026-09-13)。
     s_worker_running.store(true);
-    BaseType_t created = xTaskCreate(home_task, "home_app", 8192, NULL, 4, &s_task_handle);
+    BaseType_t created = xTaskCreate(home_task, "home_app", 8192, NULL, 4, nullptr);
     if (created != pdPASS) {
         s_worker_running.store(false);
-        s_task_handle = nullptr;
         ESP_LOGE(kTag, "Failed to create home task; free heap: %u KB",
                  (unsigned)(esp_get_free_heap_size() / 1024));
         return;
@@ -1326,6 +1314,7 @@ bool home_prepare_stop() {
     s_home_active.store(false);
     s_ui_alive.store(false);
     home_weather_cancel_requests();
+    if (s_home_stop_signal) xSemaphoreGive(s_home_stop_signal);
     return !s_worker_running.load();
 }
 
@@ -1396,6 +1385,14 @@ void home_stop() {
 
 void home_on_key(uint8_t btn, app_btn_event_t event, uint16_t mv) {
     (void)mv;
+    if (btn == BSP_BTN_OK && event == BTN_EVT_PRESS) {
+        if (bsp_lvgl_lock(50)) {
+            if (s_ui_alive.load() && app_registry_screen_is_on() && !s_share_visible)
+                ui_pixel_action_press(s_lbl_footer);
+            bsp_lvgl_unlock();
+        }
+        return;
+    }
 
     // 手机设置与首次开机共用同一个热点入口。
     if (btn == BSP_BTN_DOWN && event == BTN_EVT_LONG) {

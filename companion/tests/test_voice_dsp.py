@@ -2,17 +2,22 @@
 
 from __future__ import annotations
 
+import hmac
 import math
 from pathlib import Path
 import struct
 import sys
+import threading
 import unittest
+from unittest.mock import MagicMock, Mock, patch
 
 COMPANION_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(COMPANION_DIR))
 
 from voice_dsp import JitterBuffer, SpeechAgc, VoiceConditioner, conceal_blocks  # noqa: E402
-from voice_engine import ADPCM_BLOCK_SAMPLES, TYPE_EVENT, VoiceEngine  # noqa: E402
+from voice_auth import VoiceSession  # noqa: E402
+from voice_engine import ADPCM_BLOCK_SAMPLES, TYPE_AUDIO, TYPE_EVENT, TYPE_PING, VOICE_UDP_PORT, VoiceEngine  # noqa: E402
+from voice_engine import _VirtualCableSink
 
 SR = 16000
 
@@ -361,6 +366,107 @@ class EngineIntegrationTests(unittest.TestCase):
         sink = _FakeSink()
         eng._sink = sink  # type: ignore[assignment]
         return eng, sink
+
+    def test_configured_output_reconnects_when_driver_reports_it_again(self) -> None:
+        devices = []
+        output = Mock()
+        output.query_devices.side_effect = lambda: list(devices)
+        output.query_hostapis.return_value = [{"name": "MME"}]
+        stream = MagicMock()
+        output.RawOutputStream.return_value = stream
+        writing = threading.Event()
+        release = threading.Event()
+        def write(_pcm):
+            writing.set()
+            release.wait(2)
+        stream.__enter__.return_value.write.side_effect = write
+        with patch.dict(sys.modules, sounddevice=output), patch("voice_engine.AUDIO_DEVICE_REFRESH_SEC", 0.01):
+            sink = _VirtualCableSink("CABLE Input")
+            try:
+                self.assertFalse(sink.ready)
+                devices.append({"name": "CABLE Input", "max_output_channels": 2, "hostapi": 0})
+                self.assertTrue(writing.wait(2))
+                self.assertTrue(sink.ready)
+                self.assertEqual(sink.error, "")
+            finally:
+                sink.close()
+                release.set()
+                sink._thread.join(2)
+                self.assertFalse(sink._thread.is_alive())
+
+    def test_monitor_mode_releases_shortcut_and_never_types(self) -> None:
+        engine, sink = self._engine()
+        injector = engine._injector = Mock()
+        start = json_line({"type": "voice.start", "source": "hw_ptt"})
+        enter = json_line({"type": "key.action", "action": "enter"})
+        stop = json_line({"type": "voice.end"})
+        engine._handle_event(start)
+        engine.update_config({"voice_mode": "monitor"})
+        injector.start.assert_called_once()
+        injector.stop.assert_called_once()
+        for seq in (0, 1):
+            engine._handle_event(start)
+            engine._handle_event(enter)
+            engine._handle_audio(_audio(seq))
+            self.assertTrue(engine.snapshot()["recording"])
+            engine._handle_event(stop)
+        self.assertEqual(sink.writes, [])
+        injector.click_enter.assert_not_called()
+        injector.start.assert_called_once()
+        injector.stop.assert_called_once()
+        engine.update_config({"voice_mode": "cable"})
+        engine._handle_event(start)
+        engine._handle_audio(_audio(2))
+        engine._handle_event(enter)
+        engine._handle_event(stop)
+        self.assertEqual(len(sink.writes), 1)
+        self.assertEqual(injector.start.call_count, 2)
+        self.assertEqual(injector.stop.call_count, 2)
+        injector.click_enter.assert_called_once()
+
+    def test_audio_recovers_after_timeout_only_for_the_outstanding_capture(self) -> None:
+        for inject, event in ((True, "resume"), (False, "resume"), (True, "end"),
+                              (True, "disconnect"), (True, "settings")):
+            with self.subTest(inject=inject, event=event), patch("voice_engine.time.monotonic") as clock:
+                session = VoiceSession("192.0.2.1", bytes(32), bytes(8), bytes(16), bytes(16))
+                engine = VoiceEngine(voice_session=lambda: session)
+                sink = engine._sink = _FakeSink()
+                injector = engine._injector = Mock()
+                clock.return_value = 100
+                engine._sync_session(clock())
+                peer = (session.ip, VOICE_UDP_PORT if inject else 49152)
+
+                def send(kind, payload=b"", addr=peer):
+                    body = bytes([kind]) + payload + (session.rx + 1).to_bytes(4, "little")
+                    mac = hmac.digest(session.key, b"D" + body, "sha256")[:16]
+                    engine._receive_voice(body + mac, addr)
+
+                send(TYPE_EVENT, json_line({"type": "voice.start", "inject": inject,
+                                            "source": "hw_ptt" if inject else "bg_mic"}))
+                send(TYPE_AUDIO, _audio(0))
+                for _ in range(7):
+                    clock.return_value += 1
+                    if inject and event != "disconnect":
+                        send(TYPE_PING)
+                    engine._sync_session(clock())
+                self.assertFalse(engine.snapshot()["recording"])
+                self.assertEqual(injector.stop.call_count, int(inject))
+                if event == "end":
+                    send(TYPE_EVENT, json_line({"type": "voice.end"}))
+                if event == "settings":
+                    engine.update_config({"inject_enabled": False})
+                send(TYPE_AUDIO, _audio(1), (peer[0], peer[1] + 1))
+                send(TYPE_AUDIO, b"")
+                self.assertFalse(engine.snapshot()["recording"])
+                send(TYPE_AUDIO, _audio(2))
+                send(TYPE_AUDIO, _audio(3))
+                self.assertEqual(engine.snapshot()["recording"], event == "resume")
+                self.assertEqual(injector.start.call_count, int(inject) * (1 + (event == "resume")))
+                if event == "resume":
+                    self.assertEqual(engine.receiving_background_mic(session), not inject)
+                    self.assertEqual(len(sink.writes[-1]), ADPCM_BLOCK_SAMPLES)
+                send(TYPE_EVENT, json_line({"type": "voice.end"}))
+                self.assertEqual(injector.start.call_count, injector.stop.call_count)
 
     def test_loss_is_concealed_and_late_packets_dropped(self) -> None:
         eng, sink = self._engine()

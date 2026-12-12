@@ -1,7 +1,7 @@
 /**
  * Desk3D, StudioMic3D, Accessories3D & ParticlePool3D — Shared 3D stage props:
  * - Always-present tilted 65% mechanical keyboard with crisp printed legends & real VK -> keycap press
- * - Real sliding 3D pebble wireless mouse on the left with independent L/R button highlight & paw target
+ * - Real sliding 3D pebble wireless mouse on the right with independent L/R button highlight & paw target
  * - Right-side studio condenser mic with mesh grille & pulsing voice rings
  * - Hardware-sync accessories & sprite particle pool
  */
@@ -103,7 +103,7 @@ export class TaperTube3D {
         const b = a + 1;
         const c = (i + 1) * cols + j;
         const d = c + 1;
-        indices.push(a, c, b, b, c, d);
+        indices.push(a, b, c, b, d, c);
       }
     }
     this.geo = new THREE.BufferGeometry();
@@ -120,7 +120,9 @@ export class TaperTube3D {
     this._t = new THREE.Vector3();
     this._n = new THREE.Vector3();
     this._b = new THREE.Vector3();
-    this._up = new THREE.Vector3(0, 0, 1);
+    this._firstNormal = new THREE.Vector3(1, 0, 0);
+    this._cos = Array.from({ length: cols }, (_, j) => Math.cos(2 * Math.PI * j / radialSegs));
+    this._sin = Array.from({ length: cols }, (_, j) => Math.sin(2 * Math.PI * j / radialSegs));
   }
 
   update(pointFn, radiusFn) {
@@ -134,6 +136,7 @@ export class TaperTube3D {
       pointFn(i / seg, this._pts[i]);
     }
 
+    this._n.copy(this._firstNormal);
     for (let i = 0; i <= seg; i++) {
       const p = this._pts[i];
       const pPrev = this._pts[Math.max(0, i - 1)];
@@ -142,16 +145,21 @@ export class TaperTube3D {
       if (this._t.lengthSq() < 1e-8) this._t.set(0, -1, 0);
       this._t.normalize();
 
-      this._up.set(0, 0, 1);
-      if (Math.abs(this._t.dot(this._up)) > 0.94) this._up.set(1, 0, 0);
-      this._n.crossVectors(this._up, this._t).normalize();
+      // Transport the ring orientation around the bend so neighboring rings stay aligned.
+      this._n.addScaledVector(this._t, -this._n.dot(this._t));
+      if (this._n.lengthSq() < 1e-6) {
+        this._n.set(0, 1, 0);
+        if (Math.abs(this._t.y) > 0.8) this._n.set(0, 0, 1);
+        this._n.addScaledVector(this._t, -this._n.dot(this._t));
+      }
+      this._n.normalize();
+      if (i === 0) this._firstNormal.copy(this._n);
       this._b.crossVectors(this._t, this._n).normalize();
 
       const r = Math.max(0.002, radiusFn(i / seg));
       for (let j = 0; j <= rad; j++) {
-        const ang = (j / rad) * Math.PI * 2;
-        const ca = Math.cos(ang);
-        const sa = Math.sin(ang);
+        const ca = this._cos[j];
+        const sa = this._sin[j];
         const nx = this._n.x * ca + this._b.x * sa;
         const ny = this._n.y * ca + this._b.y * sa;
         const nz = this._n.z * ca + this._b.z * sa;
@@ -185,88 +193,558 @@ export function makeSoftShadowTexture() {
   return tex;
 }
 
-function makeRoundedBoxGeometry(w, h, d, r = 0.04, smoothness = 4) {
+function addRoundedRectPath(path, cx, cy, w, h, r, clockwise = false) {
+  const rad = clamp(r, 0.001, Math.min(w, h) * 0.49);
+  const hw = w * 0.5;
+  const hh = h * 0.5;
+  if (!clockwise) {
+    path.moveTo(cx - hw + rad, cy - hh);
+    path.lineTo(cx + hw - rad, cy - hh);
+    path.quadraticCurveTo(cx + hw, cy - hh, cx + hw, cy - hh + rad);
+    path.lineTo(cx + hw, cy + hh - rad);
+    path.quadraticCurveTo(cx + hw, cy + hh, cx + hw - rad, cy + hh);
+    path.lineTo(cx - hw + rad, cy + hh);
+    path.quadraticCurveTo(cx - hw, cy + hh, cx - hw, cy + hh - rad);
+    path.lineTo(cx - hw, cy - hh + rad);
+    path.quadraticCurveTo(cx - hw, cy - hh, cx - hw + rad, cy - hh);
+  } else {
+    path.moveTo(cx - hw + rad, cy - hh);
+    path.quadraticCurveTo(cx - hw, cy - hh, cx - hw, cy - hh + rad);
+    path.lineTo(cx - hw, cy + hh - rad);
+    path.quadraticCurveTo(cx - hw, cy + hh, cx - hw + rad, cy + hh);
+    path.lineTo(cx + hw - rad, cy + hh);
+    path.quadraticCurveTo(cx + hw, cy + hh, cx + hw, cy + hh - rad);
+    path.lineTo(cx + hw, cy - hh + rad);
+    path.quadraticCurveTo(cx + hw, cy - hh, cx + hw - rad, cy - hh);
+    path.lineTo(cx - hw + rad, cy - hh);
+  }
+}
+
+function makeRoundedBoxGeometry(
+  w,
+  h,
+  d,
+  r = 0.04,
+  smoothness = 4,
+  bevelSize = r * 0.45,
+  bevelThickness = r * 0.45,
+  hole = null,
+) {
   const shape = new THREE.Shape();
-  const hw = w * 0.5 - r;
-  const hh = h * 0.5 - r;
-  shape.moveTo(-hw, -h * 0.5);
-  shape.lineTo(hw, -h * 0.5);
-  shape.quadraticCurveTo(w * 0.5, -h * 0.5, w * 0.5, -hh);
-  shape.lineTo(w * 0.5, hh);
-  shape.quadraticCurveTo(w * 0.5, h * 0.5, hw, h * 0.5);
-  shape.lineTo(-hw, h * 0.5);
-  shape.quadraticCurveTo(-w * 0.5, h * 0.5, -w * 0.5, hh);
-  shape.lineTo(-w * 0.5, -hh);
-  shape.quadraticCurveTo(-w * 0.5, -h * 0.5, -hw, -h * 0.5);
+  addRoundedRectPath(shape, 0, 0, w, h, r, false);
+  if (hole) {
+    const holePath = new THREE.Path();
+    addRoundedRectPath(holePath, hole.cx || 0, hole.cy || 0, hole.w, hole.h, hole.r ?? r * 0.6, true);
+    shape.holes.push(holePath);
+  }
   const geo = new THREE.ExtrudeGeometry(shape, {
     depth: d,
     bevelEnabled: true,
     bevelSegments: smoothness,
     steps: 1,
-    bevelSize: r * 0.45,
-    bevelThickness: r * 0.45,
+    bevelSize,
+    bevelThickness,
   });
   geo.center();
   return geo;
 }
 
-function makeKeycapTexture(label, bgHex, fgHex) {
+/** Sample a CCW (viewed from +Y) rounded-rectangle perimeter in XZ. */
+function sampleRoundedPerimeterXZ(rx, rz, cornerFrac, ptsPerCorner = 7) {
+  const cr = clamp(Math.min(rx, rz) * cornerFrac, 0.002, Math.min(rx, rz) * 0.92);
+  const ix = Math.max(0, rx - cr);
+  const iz = Math.max(0, rz - cr);
+  const pts = [];
+  const pushCorner = (cx, cz, fn) => {
+    for (let k = 0; k < ptsPerCorner; k++) {
+      const t = (k / (ptsPerCorner - 1)) * (Math.PI * 0.5);
+      const p = fn(t);
+      pts.push([cx + p[0], cz + p[1]]);
+    }
+  };
+  pushCorner(ix, iz, (t) => [cr * Math.sin(t), cr * Math.cos(t)]);
+  pushCorner(ix, -iz, (t) => [cr * Math.cos(t), -cr * Math.sin(t)]);
+  pushCorner(-ix, -iz, (t) => [-cr * Math.sin(t), -cr * Math.cos(t)]);
+  pushCorner(-ix, iz, (t) => [-cr * Math.cos(t), cr * Math.sin(t)]);
+  return pts;
+}
+
+const KEYCAP_GEO_CACHE = new Map();
+
+/** Sculpted pillowy MOA-profile PBT keycap geometry with 2 material groups (0=skirt, 1=concave top dish). */
+function makeSculptedKeycapGeometry(w, h, d) {
+  const key = `${w.toFixed(4)}_${h.toFixed(4)}_${d.toFixed(4)}`;
+  if (KEYCAP_GEO_CACHE.has(key)) return KEYCAP_GEO_CACHE.get(key);
+
+  const ptsPerCorner = 7;
+  const N = ptsPerCorner * 4;
+  const rings = [
+    { y: -h * 0.50, sx: 1.00, sz: 1.00, cf: 0.24 },
+    { y: -h * 0.08, sx: 0.94, sz: 0.93, cf: 0.27 },
+    { y: +h * 0.26, sx: 0.87, sz: 0.85, cf: 0.30 },
+    { y: +h * 0.44, sx: 0.81, sz: 0.78, cf: 0.34 },
+    { y: +h * 0.50, sx: 0.74, sz: 0.71, cf: 0.38 },
+    { y: +h * 0.484, sx: 0.38, sz: 0.38, cf: 0.44 },
+  ];
+
+  const pos = [];
+  const uv = [];
+  const topW = Math.max(0.01, w * 0.74);
+  const topD = Math.max(0.01, d * 0.71);
+
+  for (const ring of rings) {
+    const perim = sampleRoundedPerimeterXZ(w * 0.5 * ring.sx, d * 0.5 * ring.sz, ring.cf, ptsPerCorner);
+    for (let j = 0; j < N; j++) {
+      const x = perim[j][0];
+      const z = perim[j][1];
+      pos.push(x, ring.y, z);
+      uv.push(clamp(x / topW + 0.5, 0, 1), clamp(0.5 - z / topD, 0, 1));
+    }
+  }
+  const centerIdx = pos.length / 3;
+  pos.push(0, h * 0.478, 0);
+  uv.push(0.5, 0.5);
+
+  const sideIndices = [];
+  for (let r = 0; r < 4; r++) {
+    const r0 = r * N;
+    const r1 = (r + 1) * N;
+    for (let j = 0; j < N; j++) {
+      const jn = (j + 1) % N;
+      sideIndices.push(r0 + j, r0 + jn, r1 + jn, r0 + j, r1 + jn, r1 + j);
+    }
+  }
+
+  const topIndices = [];
+  const rRim = 4 * N;
+  const rIn = 5 * N;
+  for (let j = 0; j < N; j++) {
+    const jn = (j + 1) % N;
+    topIndices.push(rRim + j, rRim + jn, rIn + jn, rRim + j, rIn + jn, rIn + j);
+    topIndices.push(rIn + j, rIn + jn, centerIdx);
+  }
+
+  const allIndices = sideIndices.concat(topIndices);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(allIndices);
+  geo.addGroup(0, sideIndices.length, 0);
+  geo.addGroup(sideIndices.length, topIndices.length, 1);
+  geo.computeVertexNormals();
+  geo.parameters = { width: w, height: h, depth: d };
+  KEYCAP_GEO_CACHE.set(key, geo);
+  return geo;
+}
+
+/** Sculpted satin-metal fluted cylinder knob drum. */
+function makeFlutedKnobGeometry(radius = 0.036, height = 0.044, segs = 72, flutes = 18) {
+  const pos = [];
+  const indices = [];
+  const pushRing = (y, radMul, fluteAmt) => {
+    const start = pos.length / 3;
+    for (let i = 0; i < segs; i++) {
+      const a = (i / segs) * Math.PI * 2;
+      const r = radius * (radMul + fluteAmt * Math.cos(a * flutes));
+      pos.push(Math.sin(a) * r, y, Math.cos(a) * r);
+    }
+    return start;
+  };
+  const rBot = pushRing(-height * 0.5, 1.0, 0.035);
+  const rMid = pushRing(height * 0.34, 0.99, 0.035);
+  const rCham = pushRing(height * 0.50, 0.87, 0.0);
+  const topCenter = pos.length / 3;
+  pos.push(0, height * 0.50, 0);
+
+  for (let i = 0; i < segs; i++) {
+    const inx = (i + 1) % segs;
+    indices.push(rBot + i, rBot + inx, rMid + inx, rBot + i, rMid + inx, rMid + i);
+    indices.push(rMid + i, rMid + inx, rCham + inx, rMid + i, rCham + inx, rCham + i);
+    indices.push(rCham + i, rCham + inx, topCenter);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Smooth ergonomic wireless pebble mouse dome with front recessed click tray. */
+function makeMouseShellGeometry() {
+  const N = 40;
+  const radialSteps = 10;
+  const pos = [];
+  const indices = [];
+
+  const evalHeight = (px, pz, r) => {
+    const tz = clamp((pz + 0.212) / 0.424, 0, 1);
+    const arch = Math.pow(Math.sin(Math.PI * clamp(0.06 + 0.88 * tz, 0, 1)), 0.82);
+    const spineH = 0.022 + 0.068 * arch * mix(0.72, 1.12, smoothstep(0.0, 0.64, tz));
+    let y = mix(-0.008, spineH, Math.pow(Math.max(0, 1 - r * r), 0.54));
+    // Subtle recessed tray under front L/R click paddles
+    const trayZ = smoothstep(-0.004, -0.028, pz) * smoothstep(-0.205, -0.175, pz);
+    const trayX = 1 - smoothstep(0.116, 0.142, Math.abs(px));
+    y -= 0.015 * trayZ * trayX;
+    return y;
+  };
+
+  const centerIdx = 0;
+  pos.push(0, evalHeight(0, 0, 0), 0);
+
+  const ringStarts = [];
+  for (let ri = 1; ri <= radialSteps; ri++) {
+    const r = ri / radialSteps;
+    const start = pos.length / 3;
+    ringStarts.push(start);
+    for (let j = 0; j < N; j++) {
+      const a = (j / N) * Math.PI * 2;
+      const ux = Math.sin(a);
+      const uz = Math.cos(a);
+      const pz = r * 0.212 * uz;
+      const halfW = 0.158 * mix(0.87, 1.03, smoothstep(-0.21, 0.12, pz));
+      const px = r * halfW * ux;
+      pos.push(px, evalHeight(px, pz, r), pz);
+    }
+  }
+
+  // Side skirt tucking softly into lower metallic base
+  const skirtVerts = (y, rScale) => {
+    const start = pos.length / 3;
+    for (let j = 0; j < N; j++) {
+      const a = (j / N) * Math.PI * 2;
+      const ux = Math.sin(a);
+      const uz = Math.cos(a);
+      const pz = rScale * 0.212 * uz;
+      const halfW = 0.158 * mix(0.87, 1.03, smoothstep(-0.21, 0.12, pz));
+      const px = rScale * halfW * ux;
+      pos.push(px, y, pz);
+    }
+    return start;
+  };
+  const skirtMid = skirtVerts(-0.017, 0.996);
+  const skirtBot = skirtVerts(-0.027, 0.955);
+
+  const rFirst = ringStarts[0];
+  for (let j = 0; j < N; j++) {
+    const jn = (j + 1) % N;
+    indices.push(centerIdx, rFirst + j, rFirst + jn);
+  }
+  for (let ri = 0; ri < ringStarts.length - 1; ri++) {
+    const r0 = ringStarts[ri];
+    const r1 = ringStarts[ri + 1];
+    for (let j = 0; j < N; j++) {
+      const jn = (j + 1) % N;
+      indices.push(r0 + j, r1 + j, r1 + jn, r0 + j, r1 + jn, r0 + jn);
+    }
+  }
+  const rRim = ringStarts[ringStarts.length - 1];
+  for (let j = 0; j < N; j++) {
+    const jn = (j + 1) % N;
+    indices.push(rRim + j, skirtMid + j, skirtMid + jn, rRim + j, skirtMid + jn, rRim + jn);
+    indices.push(skirtMid + j, skirtBot + j, skirtBot + jn, skirtMid + j, skirtBot + jn, skirtMid + jn);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Contoured ergonomic L/R mouse click paddle flush with front nose curvature. */
+function makeMouseButtonGeometry(side, capH = 0.024) {
+  const w = 0.106;
+  const d = 0.162;
+  const ptsPerCorner = 7;
+  const N = ptsPerCorner * 4;
+  const warpPaddle = (x, z, yBase) => {
+    // Taper nose slightly inward on the outer front corner
+    const frontU = smoothstep(0.0, -d * 0.48, z);
+    const outerSide = side * x > 0 ? 1 : 0;
+    const tx = x - side * 0.016 * frontU * outerSide;
+    const crown = Math.max(0, 1 - (tx / (w * 0.62)) ** 2 * 0.45 - (z / (d * 0.64)) ** 2 * 0.35);
+    const slope = -z * 0.10;
+    return [tx, yBase + slope + (crown - 1) * 0.008, z];
+  };
+
+  const rings = [
+    { y: -capH * 0.50, sx: 1.00, sz: 1.00, cf: 0.34 },
+    { y: +capH * 0.12, sx: 0.97, sz: 0.98, cf: 0.36 },
+    { y: +capH * 0.50, sx: 0.89, sz: 0.91, cf: 0.40 },
+    { y: +capH * 0.50, sx: 0.48, sz: 0.52, cf: 0.44 },
+  ];
+  const pos = [];
+  const indices = [];
+  for (const ring of rings) {
+    const perim = sampleRoundedPerimeterXZ(w * 0.5 * ring.sx, d * 0.5 * ring.sz, ring.cf, ptsPerCorner);
+    for (let j = 0; j < N; j++) {
+      const pt = warpPaddle(perim[j][0], perim[j][1], ring.y);
+      pos.push(pt[0], pt[1], pt[2]);
+    }
+  }
+  const centerIdx = pos.length / 3;
+  pos.push(0, +capH * 0.50, 0);
+
+  for (let r = 0; r < 3; r++) {
+    const r0 = r * N;
+    const r1 = (r + 1) * N;
+    for (let j = 0; j < N; j++) {
+      const jn = (j + 1) % N;
+      indices.push(r0 + j, r0 + jn, r1 + jn, r0 + j, r1 + jn, r1 + j);
+    }
+  }
+  const rIn = 3 * N;
+  for (let j = 0; j < N; j++) {
+    const jn = (j + 1) % N;
+    indices.push(rIn + j, rIn + jn, centerIdx);
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  geo.parameters = { width: w, height: capH, depth: d };
+  return geo;
+}
+
+const KEYCAP_TEX_CACHE = new Map();
+
+function drawMicroIcon(ctx, iconKind, glyphHex, accentBarHex) {
+  ctx.save();
+  ctx.fillStyle = glyphHex;
+  ctx.strokeStyle = glyphHex;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  if (iconKind === 'paw') {
+    ctx.beginPath();
+    ctx.ellipse(64, 73, 17, 13, 0, 0, Math.PI * 2);
+    ctx.fill();
+    for (const [tx, ty, rx, ry, rot] of [
+      [42, 53, 6.2, 8.2, -0.35],
+      [64, 46, 6.5, 8.8, 0.0],
+      [86, 53, 6.2, 8.2, 0.35],
+    ]) {
+      ctx.beginPath();
+      ctx.ellipse(tx, ty, rx, ry, rot, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (iconKind === 'star') {
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const r = i % 2 === 0 ? 25 : 9;
+      const a = (i * Math.PI) / 4 - Math.PI / 2;
+      const x = 64 + Math.cos(a) * r;
+      const y = 64 + Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.fill();
+  } else if (iconKind === 'spark') {
+    ctx.beginPath();
+    ctx.moveTo(64, 37);
+    ctx.quadraticCurveTo(64, 64, 91, 64);
+    ctx.quadraticCurveTo(64, 64, 64, 91);
+    ctx.quadraticCurveTo(64, 64, 37, 64);
+    ctx.quadraticCurveTo(64, 64, 64, 37);
+    ctx.fill();
+  } else if (iconKind === 'enter') {
+    ctx.lineWidth = 7.5;
+    ctx.beginPath();
+    ctx.moveTo(84, 48);
+    ctx.lineTo(84, 67);
+    ctx.quadraticCurveTo(84, 73, 77, 73);
+    ctx.lineTo(44, 73);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(54, 61);
+    ctx.lineTo(41, 73);
+    ctx.lineTo(54, 85);
+    ctx.stroke();
+  } else if (iconKind === 'space') {
+    ctx.fillStyle = accentBarHex || glyphHex;
+    ctx.beginPath();
+    ctx.roundRect(41, 61, 46, 7, 3.5);
+    ctx.fill();
+  } else if (iconKind === 'homing') {
+    ctx.fillStyle = accentBarHex || glyphHex;
+    ctx.beginPath();
+    ctx.roundRect(48, 86, 32, 6, 3);
+    ctx.fill();
+  } else if (iconKind === 'bs') {
+    ctx.lineWidth = 6.5;
+    ctx.beginPath();
+    ctx.moveTo(77, 64);
+    ctx.lineTo(49, 64);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(60, 52);
+    ctx.lineTo(47, 64);
+    ctx.lineTo(60, 76);
+    ctx.stroke();
+  } else if (iconKind === 'shift') {
+    ctx.lineWidth = 6.5;
+    ctx.beginPath();
+    ctx.moveTo(50, 68);
+    ctx.lineTo(64, 53);
+    ctx.lineTo(78, 68);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(64, 55);
+    ctx.lineTo(64, 78);
+    ctx.stroke();
+  } else if (iconKind === 'up' || iconKind === 'down' || iconKind === 'left' || iconKind === 'right') {
+    const rot = iconKind === 'up' ? 0 : iconKind === 'right' ? Math.PI * 0.5 : iconKind === 'down' ? Math.PI : -Math.PI * 0.5;
+    ctx.translate(64, 64);
+    ctx.rotate(rot);
+    ctx.beginPath();
+    ctx.moveTo(0, -13);
+    ctx.lineTo(13, 10);
+    ctx.lineTo(-13, 10);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function makeKeycapIconTexture(themeKey, iconKind, bgHex, glyphHex, accentBarHex) {
+  const cacheKey = `${themeKey}:${iconKind}:${bgHex}:${glyphHex}:${accentBarHex || ''}`;
+  if (KEYCAP_TEX_CACHE.has(cacheKey)) return KEYCAP_TEX_CACHE.get(cacheKey);
+
   const c = document.createElement('canvas');
-  c.width = 96;
-  c.height = 96;
+  c.width = 128;
+  c.height = 128;
   const ctx = c.getContext('2d');
   ctx.fillStyle = bgHex;
-  ctx.fillRect(0, 0, 96, 96);
-  const g = ctx.createLinearGradient(0, 0, 0, 96);
-  g.addColorStop(0, 'rgba(255,255,255,0.22)');
-  g.addColorStop(0.55, 'rgba(255,255,255,0.0)');
-  g.addColorStop(1, 'rgba(0,0,0,0.08)');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 96, 96);
+  ctx.fillRect(0, 0, 128, 128);
 
-  if (label) {
-    ctx.fillStyle = fgHex;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    const fontSize = label.length > 2 ? 22 : label.length === 2 ? 26 : 36;
-    ctx.font = `700 ${fontSize}px "Segoe UI", system-ui, sans-serif`;
-    ctx.fillText(label, 48, 49);
+  // Subtle concave MOA dish shading: soft upper lip sheen & gentle center pocket
+  const grad = ctx.createRadialGradient(64, 60, 8, 64, 64, 78);
+  grad.addColorStop(0.0, 'rgba(0, 0, 0, 0.045)');
+  grad.addColorStop(0.58, 'rgba(255, 255, 255, 0.01)');
+  grad.addColorStop(1.0, 'rgba(255, 255, 255, 0.14)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 128, 128);
+
+  if (iconKind && iconKind !== 'plain') {
+    drawMicroIcon(ctx, iconKind, glyphHex, accentBarHex);
   }
+
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
+  KEYCAP_TEX_CACHE.set(cacheKey, tex);
   return tex;
 }
 
+export const DESK_THEMES = {
+  rongrong: {
+    caseBody: '#FAF4EA', caseTrim: '#D6A87C', plate: '#E7DDD0', knobCap: '#E5BD96',
+    alphaTop: '#FFFDF8', alphaSide: '#EFE5D5', modTop: '#EFE4D3', modSide: '#DDD0BC',
+    accent1Top: '#EA7E5D', accent1Side: '#C85E3F', accent2Top: '#F3B27A', accent2Side: '#D58F56',
+    spaceTop: '#FFF9EF', spaceSide: '#EADCC8', spaceBar: '#EA7E5D', glyph: '#7A6454', glow: '#FF9E7A',
+    mouseShell: '#FBF7EF', mouseBtn: '#FFFFFF', mouseWheel: '#DFB68E', mouseWell: '#CBB9A6', escIcon: 'paw',
+  },
+  shiba: {
+    caseBody: '#F4EDE0', caseTrim: '#B7A284', plate: '#DFD6C5', knobCap: '#C6AF8D',
+    alphaTop: '#FFFDF7', alphaSide: '#EBE1CF', modTop: '#EAE0CE', modSide: '#D6C8B2',
+    accent1Top: '#E59746', accent1Side: '#C2772D', accent2Top: '#71B491', accent2Side: '#539472',
+    spaceTop: '#F9F3E6', spaceSide: '#E3D7C2', spaceBar: '#E59746', glyph: '#6B5C4B', glow: '#F2AE63',
+    mouseShell: '#F7F2E8', mouseBtn: '#FFFDF9', mouseWheel: '#B89E7C', mouseWell: '#C8BAA4', escIcon: 'paw',
+  },
+  rabbit: {
+    caseBody: '#FBF3F5', caseTrim: '#CFA3B0', plate: '#ECDDE2', knobCap: '#DDB4C0',
+    alphaTop: '#FFFCFD', alphaSide: '#F2E5E9', modTop: '#F3E3E8', modSide: '#E0CBD2',
+    accent1Top: '#DF7F98', accent1Side: '#BC5F78', accent2Top: '#ECABB9', accent2Side: '#CA8697',
+    spaceTop: '#FFF8FA', spaceSide: '#EEDAE0', spaceBar: '#DF7F98', glyph: '#7D606A', glow: '#F094AD',
+    mouseShell: '#FCF6F8', mouseBtn: '#FFFFFF', mouseWheel: '#D1A0AE', mouseWell: '#CFB6BF', escIcon: 'paw',
+  },
+  penguin: {
+    caseBody: '#F3F7FC', caseTrim: '#9BB4CD', plate: '#DCE5F0', knobCap: '#AEC6DE',
+    alphaTop: '#FCFDFE', alphaSide: '#E5ECF4', modTop: '#E2EBF4', modSide: '#CBD8E6',
+    accent1Top: '#569CD6', accent1Side: '#3C7EB5', accent2Top: '#F2B864', accent2Side: '#CE9443',
+    spaceTop: '#F6FAFE', spaceSide: '#DCE6F1', spaceBar: '#569CD6', glyph: '#52657A', glow: '#78BCEE',
+    mouseShell: '#F6F9FD', mouseBtn: '#FFFFFF', mouseWheel: '#99B6D1', mouseWell: '#B9CADB', escIcon: 'star',
+  },
+  'xiaozhi:cyber': {
+    caseBody: '#222A38', caseTrim: '#5B6D86', plate: '#171D28', knobCap: '#7A8CA5',
+    alphaTop: '#2E394B', alphaSide: '#1F2735', modTop: '#263040', modSide: '#1B222E',
+    accent1Top: '#2ED3A8', accent1Side: '#1BA883', accent2Top: '#38BDF8', accent2Side: '#1F95CB',
+    spaceTop: '#333F52', spaceSide: '#232C3B', spaceBar: '#34E8B0', glyph: '#AEBFD4', glow: '#34E8B0',
+    mouseShell: '#252E3D', mouseBtn: '#313C4E', mouseWheel: '#34E8B0', mouseWell: '#151B24', escIcon: 'spark',
+  },
+  'xiaozhi:snow': {
+    caseBody: '#EFF4FB', caseTrim: '#A4B8D4', plate: '#D7E2F0', knobCap: '#B8CAE2',
+    alphaTop: '#FFFFFF', alphaSide: '#E1E9F4', modTop: '#DFE8F5', modSide: '#C7D5E8',
+    accent1Top: '#38BDF8', accent1Side: '#1E96CE', accent2Top: '#60A5FA', accent2Side: '#3E82D6',
+    spaceTop: '#F7FAFF', spaceSide: '#DAE4F2', spaceBar: '#38BDF8', glyph: '#546880', glow: '#5AC8FA',
+    mouseShell: '#F5F9FF', mouseBtn: '#FFFFFF', mouseWheel: '#60A5FA', mouseWell: '#BAC9DC', escIcon: 'spark',
+  },
+  'xiaozhi:amber': {
+    caseBody: '#29221E', caseTrim: '#9F7A54', plate: '#1D1815', knobCap: '#BA9064',
+    alphaTop: '#382E28', alphaSide: '#28211C', modTop: '#2F2722', modSide: '#221C18',
+    accent1Top: '#FFB84D', accent1Side: '#D48F29', accent2Top: '#F08C4B', accent2Side: '#C4682E',
+    spaceTop: '#3D322B', spaceSide: '#2B231E', spaceBar: '#FFB84D', glyph: '#CFBFA9', glow: '#FFB84D',
+    mouseShell: '#2D2521', mouseBtn: '#3B302A', mouseWheel: '#FFB84D', mouseWell: '#181412', escIcon: 'spark',
+  },
+  'xiaozhi:sakura': {
+    caseBody: '#F8DFE9', caseTrim: '#D79BB2', plate: '#E9C8D5', knobCap: '#E5B0C4',
+    alphaTop: '#FFF9FB', alphaSide: '#F2DCE5', modTop: '#F3D6E2', modSide: '#E0BAC9',
+    accent1Top: '#FF6B9D', accent1Side: '#D94B7C', accent2Top: '#F48FB1', accent2Side: '#D16C90',
+    spaceTop: '#FFF5F8', spaceSide: '#EED2DD', spaceBar: '#FF6B9D', glyph: '#7F5969', glow: '#FF85B0',
+    mouseShell: '#FAE6EE', mouseBtn: '#FFFBFD', mouseWheel: '#FF6B9D', mouseWell: '#CEABB9', escIcon: 'spark',
+  },
+};
+
+// Authentic 65% + top-right rotary knob layout: each row sums to exact 13.4u
+const ROW_TOTAL_UNITS = 13.4;
 const KEY_ROWS = [
   [
-    { id: 'esc', lbl: 'ESC', u: 1.0 }, { id: '1', lbl: '1', u: 1.0 }, { id: '2', lbl: '2', u: 1.0 },
-    { id: '3', lbl: '3', u: 1.0 }, { id: '4', lbl: '4', u: 1.0 }, { id: '5', lbl: '5', u: 1.0 },
-    { id: '6', lbl: '6', u: 1.0 }, { id: '7', lbl: '7', u: 1.0 }, { id: '8', lbl: '8', u: 1.0 },
-    { id: '9', lbl: '9', u: 1.0 }, { id: '0', lbl: '0', u: 1.0 }, { id: 'bs', lbl: 'BS', u: 1.4 },
+    { id: 'esc', u: 1.0, role: 'accent1', icon: 'esc' },
+    { id: '1', u: 1.0, role: 'alpha', icon: 'plain' }, { id: '2', u: 1.0, role: 'alpha', icon: 'plain' },
+    { id: '3', u: 1.0, role: 'alpha', icon: 'plain' }, { id: '4', u: 1.0, role: 'alpha', icon: 'plain' },
+    { id: '5', u: 1.0, role: 'alpha', icon: 'plain' }, { id: '6', u: 1.0, role: 'alpha', icon: 'plain' },
+    { id: '7', u: 1.0, role: 'alpha', icon: 'plain' }, { id: '8', u: 1.0, role: 'alpha', icon: 'plain' },
+    { id: '9', u: 1.0, role: 'alpha', icon: 'plain' }, { id: '0', u: 1.0, role: 'alpha', icon: 'plain' },
+    { id: 'bs', u: 1.4, role: 'mod', icon: 'bs' },
   ],
   [
-    { id: 'tab', lbl: 'TAB', u: 1.3 }, { id: 'q', lbl: 'Q', u: 1.0 }, { id: 'w', lbl: 'W', u: 1.0 },
-    { id: 'e', lbl: 'E', u: 1.0 }, { id: 'r', lbl: 'R', u: 1.0 }, { id: 't', lbl: 'T', u: 1.0 },
-    { id: 'y', lbl: 'Y', u: 1.0 }, { id: 'u', lbl: 'U', u: 1.0 }, { id: 'i', lbl: 'I', u: 1.0 },
-    { id: 'o', lbl: 'O', u: 1.0 }, { id: 'p', lbl: 'P', u: 1.0 }, { id: 'bsl', lbl: '\\', u: 1.1 },
+    { id: 'tab', u: 1.3, role: 'mod', icon: 'plain' },
+    { id: 'q', u: 1.0, role: 'alpha', icon: 'plain' }, { id: 'w', u: 1.0, role: 'alpha', icon: 'plain' },
+    { id: 'e', u: 1.0, role: 'alpha', icon: 'plain' }, { id: 'r', u: 1.0, role: 'alpha', icon: 'plain' },
+    { id: 't', u: 1.0, role: 'alpha', icon: 'plain' }, { id: 'y', u: 1.0, role: 'alpha', icon: 'plain' },
+    { id: 'u', u: 1.0, role: 'alpha', icon: 'plain' }, { id: 'i', u: 1.0, role: 'alpha', icon: 'plain' },
+    { id: 'o', u: 1.0, role: 'alpha', icon: 'plain' }, { id: 'p', u: 1.0, role: 'alpha', icon: 'plain' },
+    { id: 'bsl', u: 1.1, role: 'mod', icon: 'plain' }, { id: 'del', u: 1.0, role: 'mod', icon: 'plain' },
   ],
   [
-    { id: 'cap', lbl: 'CAP', u: 1.5 }, { id: 'a', lbl: 'A', u: 1.0 }, { id: 's', lbl: 'S', u: 1.0 },
-    { id: 'd', lbl: 'D', u: 1.0 }, { id: 'f', lbl: 'F', u: 1.0 }, { id: 'g', lbl: 'G', u: 1.0 },
-    { id: 'h', lbl: 'H', u: 1.0 }, { id: 'j', lbl: 'J', u: 1.0 }, { id: 'k', lbl: 'K', u: 1.0 },
-    { id: 'l', lbl: 'L', u: 1.0 }, { id: 'ent', lbl: 'ENT', u: 1.9 },
+    { id: 'cap', u: 1.5, role: 'mod', icon: 'plain' },
+    { id: 'a', u: 1.0, role: 'alpha', icon: 'plain' }, { id: 's', u: 1.0, role: 'alpha', icon: 'plain' },
+    { id: 'd', u: 1.0, role: 'alpha', icon: 'plain' }, { id: 'f', u: 1.0, role: 'alpha', icon: 'homing' },
+    { id: 'g', u: 1.0, role: 'alpha', icon: 'plain' }, { id: 'h', u: 1.0, role: 'alpha', icon: 'plain' },
+    { id: 'j', u: 1.0, role: 'alpha', icon: 'homing' }, { id: 'k', u: 1.0, role: 'alpha', icon: 'plain' },
+    { id: 'l', u: 1.0, role: 'alpha', icon: 'plain' }, { id: 'ent', u: 1.9, role: 'accent2', icon: 'enter' },
+    { id: 'pgup', u: 1.0, role: 'mod', icon: 'plain' },
   ],
   [
-    { id: 'lsh', lbl: 'SHF', u: 1.8 }, { id: 'z', lbl: 'Z', u: 1.0 }, { id: 'x', lbl: 'X', u: 1.0 },
-    { id: 'c', lbl: 'C', u: 1.0 }, { id: 'v', lbl: 'V', u: 1.0 }, { id: 'b', lbl: 'B', u: 1.0 },
-    { id: 'n', lbl: 'N', u: 1.0 }, { id: 'm', lbl: 'M', u: 1.0 }, { id: 'com', lbl: ',', u: 1.0 },
-    { id: 'dot', lbl: '.', u: 1.0 }, { id: 'sl', lbl: '/', u: 1.6 },
+    { id: 'lsh', u: 1.4, role: 'mod', icon: 'shift' },
+    { id: 'z', u: 1.0, role: 'alpha', icon: 'plain' }, { id: 'x', u: 1.0, role: 'alpha', icon: 'plain' },
+    { id: 'c', u: 1.0, role: 'alpha', icon: 'plain' }, { id: 'v', u: 1.0, role: 'alpha', icon: 'plain' },
+    { id: 'b', u: 1.0, role: 'alpha', icon: 'plain' }, { id: 'n', u: 1.0, role: 'alpha', icon: 'plain' },
+    { id: 'm', u: 1.0, role: 'alpha', icon: 'plain' }, { id: 'com', u: 1.0, role: 'alpha', icon: 'plain' },
+    { id: 'dot', u: 1.0, role: 'alpha', icon: 'plain' }, { id: 'sl', u: 1.0, role: 'alpha', icon: 'plain' },
+    { id: 'up', u: 1.0, role: 'mod', icon: 'up' }, { id: 'pgdn', u: 1.0, role: 'mod', icon: 'plain' },
   ],
   [
-    { id: 'lct', lbl: 'CTL', u: 1.2 }, { id: 'fn', lbl: 'FN', u: 1.0 }, { id: 'lalt', lbl: 'ALT', u: 1.1 },
-    { id: 'spc', lbl: '', u: 4.9 }, { id: 'ralt', lbl: 'ALT', u: 1.1 },
-    { id: 'left', lbl: '◀', u: 1.0 }, { id: 'down', lbl: '▼', u: 1.0 }, { id: 'right', lbl: '▶', u: 1.1 },
+    { id: 'lct', u: 1.25, role: 'mod', icon: 'plain' },
+    { id: 'fn', u: 1.05, role: 'mod', icon: 'plain' },
+    { id: 'lalt', u: 1.1, role: 'mod', icon: 'plain' },
+    { id: 'spc', u: 5.8, role: 'space', icon: 'space' },
+    { id: 'ralt', u: 1.2, role: 'mod', icon: 'plain' },
+    { id: 'left', u: 1.0, role: 'mod', icon: 'left' },
+    { id: 'down', u: 1.0, role: 'mod', icon: 'down' },
+    { id: 'right', u: 1.0, role: 'mod', icon: 'right' },
   ],
 ];
 
@@ -275,100 +753,162 @@ const VK_TO_KEY_ID = {
   0x10: 'lsh', 0xA0: 'lsh', 0xA1: 'lsh', 0x11: 'lct', 0xA2: 'lct', 0xA3: 'lct',
   0x12: 'lalt', 0xA4: 'lalt', 0xA5: 'ralt',
   0x25: 'left', 0x26: 'up', 0x27: 'right', 0x28: 'down',
+  0x2E: 'del', 0x21: 'pgup', 0x22: 'pgdn',
   0xBC: 'com', 0xBE: 'dot', 0xBF: 'sl', 0xDC: 'bsl',
   0xBA: 'l', 0xDE: 'ent', 0xDB: 'p', 0xDD: 'bsl', 0xBD: '0', 0xBB: 'bs',
+  0xC0: 'esc', 0x6A: '8', 0x6B: 'bs', 0x6D: '0', 0x6E: 'dot', 0x6F: 'sl',
 };
 for (let c = 0x30; c <= 0x39; c++) VK_TO_KEY_ID[c] = String.fromCharCode(c);
 for (let c = 0x41; c <= 0x5A; c++) VK_TO_KEY_ID[c] = String.fromCharCode(c).toLowerCase();
+for (let n = 0; n <= 9; n++) VK_TO_KEY_ID[0x60 + n] = String(n);
+
+// Legends on the pet's US-style keyboard. IME composition stays in the focused app.
+const KEY_LEGENDS = {
+  0x08: '⌫', 0x09: '⇥', 0x0D: '↵', 0x20: '␣',
+  0x25: '←', 0x26: '↑', 0x27: '→', 0x28: '↓',
+  0x6A: '*', 0x6B: '+', 0x6D: '-', 0x6E: '.', 0x6F: '/',
+  0xBA: ';:', 0xBB: '=+', 0xBC: ',<', 0xBD: '-_', 0xBE: '.>', 0xBF: '/?',
+  0xC0: '`~', 0xDB: '[{', 0xDC: '\\|', 0xDD: ']}', 0xDE: `'"`,
+};
+
+export function keyLegend(vk, shift = false, caps = false) {
+  if (vk >= 0x41 && vk <= 0x5A) {
+    const letter = String.fromCharCode(vk);
+    return shift !== caps ? letter : letter.toLowerCase();
+  }
+  if (vk >= 0x30 && vk <= 0x39) return (shift ? ')!@#$%^&*(' : '0123456789')[vk - 0x30];
+  if (vk >= 0x60 && vk <= 0x69) return String(vk - 0x60);
+  const legend = KEY_LEGENDS[vk] || '';
+  return (shift && legend[1]) || legend.charAt(0);
+}
 
 export class Desk3D {
   constructor() {
     this.group = new THREE.Group();
     this.keys = [];
     this.keyById = new Map();
-    this.downSet = new Set();
-    this.keyEnergy = new Map();
+    this.heldVks = new Map();
+    this.movingKeys = new Set();
+    this._activeThemeKey = '';
+    this._knobAngle = 0.25;
+    this._knobTarget = 0.25;
 
-    // ---- 1) 65% Mechanical Keyboard (always seated in front of pet, shifted right so wireless mouse sits snugly left!) ----
+    // ---- 1) Custom Sculpted 65% Mechanical Keyboard + Rotary Knob (facing the pet at z=0) ----
     this.deck = new THREE.Group();
-    this.deck.position.set(0.24, 0.08, 0.90);
-    this.deck.rotation.set(0.20, -0.02, 0.0);
+    this.deck.position.set(-0.22, 0.082, 0.90);
+    this.deck.rotation.set(0.20, -0.015, 0.0);
     this.group.add(this.deck);
 
+    this.deckBody = new THREE.Group();
+    this.deckBody.rotation.y = Math.PI;
+    this.deck.add(this.deckBody);
+
     const kbShadow = new THREE.Mesh(
-      new THREE.PlaneGeometry(2.14, 1.02),
-      new THREE.MeshBasicMaterial({ map: makeSoftShadowTexture(), transparent: true, depthWrite: false, opacity: 0.65 }),
+      new THREE.PlaneGeometry(1.98, 0.96),
+      new THREE.MeshBasicMaterial({ map: makeSoftShadowTexture(), transparent: true, depthWrite: false, opacity: 0.56 }),
     );
     kbShadow.rotation.x = -Math.PI / 2;
     kbShadow.position.set(0, -0.056, 0.04);
     this.deck.add(kbShadow);
 
-    const caseGeo = makeRoundedBoxGeometry(1.76, 0.72, 0.088, 0.055, 3);
-    caseGeo.rotateX(Math.PI / 2);
-    const caseMat = new THREE.MeshStandardMaterial({ color: '#212631', roughness: 0.52, metalness: 0.25 });
-    const caseMesh = new THREE.Mesh(caseGeo, caseMat);
-    caseMesh.position.y = -0.022;
-    this.deck.add(caseMesh);
+    this.caseTrimMat = new THREE.MeshStandardMaterial({ color: '#D6A87C', roughness: 0.34, metalness: 0.42 });
+    this.caseBodyMat = new THREE.MeshStandardMaterial({ color: '#FAF4EA', roughness: 0.42, metalness: 0.06 });
+    this.plateMat = new THREE.MeshStandardMaterial({ color: '#E7DDD0', roughness: 0.58, metalness: 0.08 });
+    this.knobCapMat = new THREE.MeshStandardMaterial({ color: '#E5BD96', roughness: 0.28, metalness: 0.48 });
+    this.ledMat = new THREE.MeshStandardMaterial({
+      color: '#FFFFFF',
+      roughness: 0.25,
+      emissive: new THREE.Color('#FF9E7A'),
+      emissiveIntensity: 0.55,
+    });
 
-    const plate = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.66, 0.62),
-      new THREE.MeshBasicMaterial({ color: '#14171F' }),
-    );
+    // Two-tone stepped chassis: satin metallic base + recessed hollow top bezel
+    const baseGeo = makeRoundedBoxGeometry(1.56, 0.61, 0.022, 0.052, 4, 0.014, 0.010);
+    baseGeo.rotateX(Math.PI / 2);
+    const caseBase = new THREE.Mesh(baseGeo, this.caseTrimMat);
+    caseBase.position.y = -0.026;
+    this.deckBody.add(caseBase);
+
+    const topGeo = makeRoundedBoxGeometry(1.60, 0.635, 0.036, 0.055, 4, 0.018, 0.012, {
+      w: 1.505,
+      h: 0.555,
+      r: 0.024,
+    });
+    topGeo.rotateX(Math.PI / 2);
+    const caseTop = new THREE.Mesh(topGeo, this.caseBodyMat);
+    caseTop.position.y = 0.008;
+    this.deckBody.add(caseTop);
+
+    const plate = new THREE.Mesh(new THREE.PlaneGeometry(1.49, 0.54), this.plateMat);
     plate.rotation.x = -Math.PI / 2;
-    plate.position.y = 0.032;
-    this.deck.add(plate);
+    plate.position.y = 0.026;
+    this.deckBody.add(plate);
 
-    const totalW = 1.60;
-    const totalD = 0.56;
+    // Subtle status LED indicator dots on viewer-side bezel lip (beside ESC once rotated 180°)
+    const ledGeo = new THREE.SphereGeometry(0.0068, 10, 8);
+    for (let i = 0; i < 3; i++) {
+      const dot = new THREE.Mesh(ledGeo, this.ledMat);
+      dot.scale.set(1.0, 0.45, 1.0);
+      dot.position.set(-0.66 + i * 0.026, 0.036, -0.295);
+      this.deckBody.add(dot);
+    }
+
+    this.roleSideMats = {
+      alpha: new THREE.MeshStandardMaterial({ color: '#EFE5D5', roughness: 0.46, metalness: 0.03 }),
+      mod: new THREE.MeshStandardMaterial({ color: '#DDD0BC', roughness: 0.46, metalness: 0.03 }),
+      accent1: new THREE.MeshStandardMaterial({ color: '#C85E3F', roughness: 0.42, metalness: 0.04 }),
+      accent2: new THREE.MeshStandardMaterial({ color: '#D58F56', roughness: 0.42, metalness: 0.04 }),
+      space: new THREE.MeshStandardMaterial({ color: '#EADCC8', roughness: 0.46, metalness: 0.03 }),
+    };
+
+    const totalW = 1.44;
+    const totalD = 0.50;
+    const unitW = totalW / ROW_TOTAL_UNITS;
     const rowH = totalD / 5;
     const capH = 0.054;
-    const sideLightMat = new THREE.MeshStandardMaterial({ color: '#D7DCE4', roughness: 0.45, metalness: 0.04 });
-    const sideMintMat = new THREE.MeshStandardMaterial({ color: '#1A9E6D', roughness: 0.42, metalness: 0.05 });
-    const sideAmberMat = new THREE.MeshStandardMaterial({ color: '#CC5828', roughness: 0.42, metalness: 0.05 });
 
     for (let r = 0; r < KEY_ROWS.length; r++) {
       const row = KEY_ROWS[r];
-      const sumUnits = row.reduce((a, b) => a + b.u, 0);
       let cursor = -totalW * 0.5;
       const z = -totalD * 0.5 + (r + 0.5) * rowH;
 
       for (const spec of row) {
-        const w = (spec.u / sumUnits) * totalW - 0.014;
-        const d = rowH - 0.015;
-        const x = cursor + ((spec.u / sumUnits) * totalW) * 0.5;
-        cursor += (spec.u / sumUnits) * totalW;
+        const slotW = spec.u * unitW;
+        const w = slotW - 0.011;
+        const d = rowH - 0.012;
+        const x = cursor + slotW * 0.5;
+        cursor += slotW;
 
-        const isMint = spec.id === 'ent' || spec.id === 'spc';
-        const isAmber = spec.id === 'esc';
-        const bg = isAmber ? '#FF7B3B' : isMint ? '#34D399' : '#F6F5F0';
-        const fg = (isAmber || isMint) ? '#FFFFFF' : '#2E3442';
-        const sideMat = isAmber ? sideAmberMat : isMint ? sideMintMat : sideLightMat;
-
-        const topTex = makeKeycapTexture(spec.lbl, bg, fg);
+        const sideMat = this.roleSideMats[spec.role] || this.roleSideMats.alpha;
         const topMat = new THREE.MeshStandardMaterial({
-          map: topTex,
-          roughness: 0.40,
-          metalness: 0.04,
-          emissive: new THREE.Color('#34D399'),
+          roughness: 0.42,
+          metalness: 0.03,
+          emissive: new THREE.Color('#FF9E7A'),
           emissiveIntensity: 0,
         });
 
-        const geo = new THREE.BoxGeometry(w, capH, d);
-        const mesh = new THREE.Mesh(geo, [sideMat, sideMat, topMat, sideMat, sideMat, sideMat]);
-        const baseY = 0.056;
+        const geo = makeSculptedKeycapGeometry(w, capH, d);
+        const mesh = new THREE.Mesh(geo, [sideMat, topMat]);
+        const baseY = 0.052;
         mesh.position.set(x, baseY, z);
-        this.deck.add(mesh);
+        this.deckBody.add(mesh);
 
         const idx = this.keys.length;
         const info = {
           idx,
           id: spec.id,
+          role: spec.role,
+          icon: spec.icon,
           mesh,
           topMat,
           baseY,
+          halfHeight: capH / 2,
+          depth: 0,
+          holds: 0,
+          tapLeft: 0,
           x,
           z,
-          side: x < 0 ? 0 : 1,
+          side: x < 0 ? 1 : 0,
           isSpace: spec.id === 'spc',
         };
         this.keys.push(info);
@@ -376,62 +916,143 @@ export class Desk3D {
       }
     }
 
-    // ---- 2) Sliding Wireless 3D Mouse on Left (x ~ -0.84, z ~ 0.88) ----
-    this.mouseHome = new THREE.Vector3(-0.84, 0.055, 0.88);
+    // Top-right fluted satin-metal rotary encoder knob (occupies rightmost 1.0u of Row 0)
+    const knobX = -totalW * 0.5 + 12.9 * unitW;
+    const knobZ = -totalD * 0.5 + 0.5 * rowH;
+    this.knobBase = new THREE.Group();
+    this.knobBase.position.set(knobX, 0.028, knobZ);
+    this.deckBody.add(this.knobBase);
+
+    const knobCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.043, 0.045, 0.012, 24), this.plateMat);
+    knobCollar.position.y = 0.005;
+    this.knobGroup = new THREE.Group();
+    this.knobGroup.position.y = 0.027;
+    const knobDrum = new THREE.Mesh(makeFlutedKnobGeometry(0.036, 0.042), this.knobCapMat);
+    const knobIndicator = new THREE.Mesh(new THREE.SphereGeometry(0.0052, 8, 8), this.ledMat);
+    knobIndicator.scale.set(1, 0.5, 1);
+    knobIndicator.position.set(0, 0.022, -0.019);
+    this.knobGroup.add(knobDrum, knobIndicator);
+    this.knobBase.add(knobCollar, this.knobGroup);
+
+    // ---- 2) Sculpted Ergonomic Wireless Pebble Mouse on Right (x ~ 0.90, z ~ 0.89) ----
+    this.mouseHome = new THREE.Vector3(0.90, 0.068, 0.89);
     this.mousePos = this.mouseHome.clone();
     this.mouseTarget = this.mouseHome.clone();
     this.mouseGroup = new THREE.Group();
     this.mouseGroup.position.copy(this.mouseHome);
-    this.mouseGroup.rotation.set(0.12, 0.14, 0);
+    this.mouseGroup.rotation.set(0.14, -0.08, 0);
     this.group.add(this.mouseGroup);
 
     const mShadow = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.56, 0.68),
-      new THREE.MeshBasicMaterial({ map: makeSoftShadowTexture(), transparent: true, depthWrite: false, opacity: 0.62 }),
+      new THREE.PlaneGeometry(0.54, 0.64),
+      new THREE.MeshBasicMaterial({ map: makeSoftShadowTexture(), transparent: true, depthWrite: false, opacity: 0.54 }),
     );
     mShadow.rotation.x = -Math.PI / 2;
-    mShadow.position.set(0, -0.045, 0);
+    mShadow.position.set(0, -0.044, 0);
     this.mouseGroup.add(mShadow);
 
-    const shellMat = new THREE.MeshStandardMaterial({ color: '#F6F5F0', roughness: 0.35, metalness: 0.05 });
-    const trimMat = new THREE.MeshStandardMaterial({ color: '#272D38', roughness: 0.45, metalness: 0.2 });
+    const mBaseGeo = makeRoundedBoxGeometry(0.285, 0.39, 0.014, 0.125, 5, 0.012, 0.008);
+    mBaseGeo.rotateX(Math.PI / 2);
+    const mBase = new THREE.Mesh(mBaseGeo, this.caseTrimMat);
+    mBase.position.y = -0.028;
 
-    // Lower mouse body
-    const mBase = new THREE.Mesh(new THREE.SphereGeometry(0.18, 22, 16), shellMat);
-    mBase.scale.set(0.95, 0.42, 1.32);
-    this.mouseGroup.add(mBase);
+    this.mouseBody = new THREE.Group();
+    this.mouseBody.rotation.y = Math.PI;
+    this.mouseGroup.add(this.mouseBody);
 
-    // Independent L & R click caps
+    this.mouseShellMat = new THREE.MeshStandardMaterial({ color: '#FBF7EF', roughness: 0.36, metalness: 0.04 });
+    const mShell = new THREE.Mesh(makeMouseShellGeometry(), this.mouseShellMat);
+
     this.mouseLMat = new THREE.MeshStandardMaterial({
       color: '#FFFFFF',
       roughness: 0.32,
-      emissive: new THREE.Color('#34D399'),
+      metalness: 0.03,
+      emissive: new THREE.Color('#FF9E7A'),
       emissiveIntensity: 0,
     });
     this.mouseRMat = new THREE.MeshStandardMaterial({
       color: '#FFFFFF',
       roughness: 0.32,
-      emissive: new THREE.Color('#FF7B3B'),
+      metalness: 0.03,
+      emissive: new THREE.Color('#EA7E5D'),
       emissiveIntensity: 0,
     });
 
-    const btnGeo = new THREE.BoxGeometry(0.125, 0.032, 0.17);
-    this.mouseLBtn = new THREE.Mesh(btnGeo, this.mouseLMat);
-    this.mouseLBtn.position.set(-0.072, 0.062, -0.085);
-    this.mouseLBtn.rotation.x = 0.16;
+    this.mouseLBtn = new THREE.Mesh(makeMouseButtonGeometry(-1, 0.024), this.mouseLMat);
+    this.mouseLBtn.position.set(-0.064, 0.056, -0.108);
 
-    this.mouseRBtn = new THREE.Mesh(btnGeo, this.mouseRMat);
-    this.mouseRBtn.position.set(0.072, 0.062, -0.085);
-    this.mouseRBtn.rotation.x = 0.16;
+    this.mouseRBtn = new THREE.Mesh(makeMouseButtonGeometry(1, 0.024), this.mouseRMat);
+    this.mouseRBtn.position.set(0.064, 0.056, -0.108);
 
-    const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.055, 14), trimMat);
+    this.mouseWellMat = new THREE.MeshStandardMaterial({ color: '#CBB9A6', roughness: 0.65, metalness: 0.05 });
+    const wheelWell = new THREE.Mesh(
+      makeRoundedBoxGeometry(0.028, 0.072, 0.014, 0.012, 3, 0.003, 0.003),
+      this.mouseWellMat,
+    );
+    wheelWell.rotation.x = Math.PI / 2;
+    wheelWell.position.set(0, 0.048, -0.114);
+
+    this.mouseWheelMat = new THREE.MeshStandardMaterial({ color: '#DFB68E', roughness: 0.34, metalness: 0.35 });
+    const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.027, 0.027, 0.022, 22), this.mouseWheelMat);
     wheel.rotation.z = Math.PI / 2;
-    wheel.rotation.y = Math.PI / 2;
-    wheel.position.set(0, 0.078, -0.095);
+    wheel.position.set(0, 0.058, -0.114);
 
-    this.mouseGroup.add(this.mouseLBtn, this.mouseRBtn, wheel);
+    const dpiDot = new THREE.Mesh(new THREE.SphereGeometry(0.0055, 8, 8), this.ledMat);
+    dpiDot.scale.set(1.0, 0.45, 1.0);
+    dpiDot.position.set(0, 0.068, -0.056);
+
+    this.mouseBody.add(mBase, mShell, this.mouseLBtn, this.mouseRBtn, wheelWell, wheel, dpiDot);
     this._lbtn = false;
     this._rbtn = false;
+
+    this.setTheme('rongrong', 'calico');
+  }
+
+  setTheme(charId, skinId) {
+    const themeKey = charId === 'xiaozhi'
+      ? (DESK_THEMES[`xiaozhi:${skinId || 'cyber'}`] ? `xiaozhi:${skinId || 'cyber'}` : 'xiaozhi:cyber')
+      : (DESK_THEMES[charId] ? charId : 'rongrong');
+    if (themeKey === this._activeThemeKey) return;
+    this._activeThemeKey = themeKey;
+    const t = DESK_THEMES[themeKey];
+
+    this.caseBodyMat.color.set(t.caseBody);
+    this.caseTrimMat.color.set(t.caseTrim);
+    this.plateMat.color.set(t.plate);
+    this.knobCapMat.color.set(t.knobCap);
+    this.ledMat.emissive.set(t.glow);
+    this.ledMat.color.set(t.accent1Top);
+
+    this.roleSideMats.alpha.color.set(t.alphaSide);
+    this.roleSideMats.mod.color.set(t.modSide);
+    this.roleSideMats.accent1.color.set(t.accent1Side);
+    this.roleSideMats.accent2.color.set(t.accent2Side);
+    this.roleSideMats.space.color.set(t.spaceSide);
+
+    this.mouseShellMat.color.set(t.mouseShell);
+    this.mouseLMat.color.set(t.mouseBtn);
+    this.mouseRMat.color.set(t.mouseBtn);
+    this.mouseLMat.emissive.set(t.glow);
+    this.mouseRMat.emissive.set(t.accent1Top);
+    this.mouseWheelMat.color.set(t.mouseWheel);
+    this.mouseWellMat.color.set(t.mouseWell);
+
+    for (const key of this.keys) {
+      const bg = key.role === 'accent1'
+        ? t.accent1Top
+        : key.role === 'accent2'
+          ? t.accent2Top
+          : key.role === 'mod'
+            ? t.modTop
+            : key.role === 'space'
+              ? t.spaceTop
+              : t.alphaTop;
+      const fg = (key.role === 'accent1' || key.role === 'accent2') ? '#FFFFFF' : t.glyph;
+      const icon = key.icon === 'esc' ? t.escIcon : key.icon;
+      key.topMat.map = makeKeycapIconTexture(themeKey, icon, bg, fg, t.spaceBar);
+      key.topMat.emissive.set(t.glow);
+      key.topMat.needsUpdate = true;
+    }
   }
 
   resolveKeyByVk(vk) {
@@ -445,15 +1066,31 @@ export class Desk3D {
   }
 
   setKeyDown(vk, down) {
-    const info = this.resolveKeyByVk(vk);
-    if (!info) return null;
+    const held = this.heldVks.get(vk);
     if (down) {
-      this.downSet.add(info.idx);
-      this.keyEnergy.set(info.idx, 1.0);
-    } else {
-      this.downSet.delete(info.idx);
+      if (held) return held;
+      const info = this.resolveKeyByVk(vk);
+      this.heldVks.set(vk, info);
+      info.holds++;
+      this.tapKey(info);
+      return info;
     }
-    return info;
+    if (held) {
+      held.holds--;
+      this.heldVks.delete(vk);
+    }
+    return held;
+  }
+
+  releaseKeys() {
+    for (const info of this.heldVks.values()) info.holds = 0;
+    this.heldVks.clear();
+  }
+
+  tapKey(info) {
+    info.tapLeft = 0.10;
+    this.movingKeys.add(info);
+    this._knobTarget += info.side === 0 ? -0.09 : 0.09;
   }
 
   pressRandomForPaw(pawSide, preferSpace = false) {
@@ -461,7 +1098,7 @@ export class Desk3D {
       ? this.keys.filter((k) => k.isSpace)
       : this.keys.filter((k) => !k.isSpace && k.side === pawSide);
     const info = pool[Math.floor(Math.random() * pool.length)] || this.keys[0];
-    this.keyEnergy.set(info.idx, 1.0);
+    this.tapKey(info);
     return info;
   }
 
@@ -469,56 +1106,56 @@ export class Desk3D {
     const info = typeof idxOrInfo === 'number'
       ? this.keys[clamp(idxOrInfo, 0, this.keys.length - 1)]
       : idxOrInfo;
-    out.set(info.x, info.baseY + 0.030, info.z);
-    this.deck.localToWorld(out);
-    return out;
+    return info.mesh.localToWorld(out.set(0, info.halfHeight, 0));
   }
 
   setMouseState(gx, gy, lbtn, rbtn) {
     const nx = clamp(gx, 0, 1) - 0.5;
     const ny = clamp(gy, 0, 1) - 0.5;
     this.mouseTarget.set(
-      this.mouseHome.x + nx * 0.16,
+      this.mouseHome.x + nx * 0.14,
       this.mouseHome.y,
-      this.mouseHome.z + ny * 0.12,
+      this.mouseHome.z + ny * 0.11,
     );
     this._lbtn = Boolean(lbtn);
     this._rbtn = Boolean(rbtn);
   }
 
   getMouseTopWorld(out = new THREE.Vector3()) {
-    out.set(0.0, 0.088, -0.02);
-    this.mouseGroup.localToWorld(out);
-    return out;
+    const cap = this._rbtn && !this._lbtn ? this.mouseRBtn : this.mouseLBtn;
+    const halfH = (cap.geometry && cap.geometry.parameters ? cap.geometry.parameters.height : 0.024) * 0.5;
+    return cap.localToWorld(out.set(0, halfH, 0));
   }
 
   update(dt) {
-    // Update mouse slide & click illumination
+    // Update mouse slide, contoured click tilt & subtle glow
     this.mousePos.lerp(this.mouseTarget, 1 - Math.exp(-18 * dt));
     this.mouseGroup.position.copy(this.mousePos);
     const dx = this.mouseTarget.x - this.mousePos.x;
     this.mouseGroup.rotation.z = approach(this.mouseGroup.rotation.z, clamp(-dx * 0.65, -0.14, 0.14), 14, dt);
 
-    this.mouseLBtn.position.y = approach(this.mouseLBtn.position.y, this._lbtn ? 0.048 : 0.062, 26, dt);
-    this.mouseRBtn.position.y = approach(this.mouseRBtn.position.y, this._rbtn ? 0.048 : 0.062, 26, dt);
-    this.mouseLMat.emissiveIntensity = approach(this.mouseLMat.emissiveIntensity, this._lbtn ? 0.85 : 0.0, 22, dt);
-    this.mouseRMat.emissiveIntensity = approach(this.mouseRMat.emissiveIntensity, this._rbtn ? 0.85 : 0.0, 22, dt);
+    this.mouseLBtn.position.y = approach(this.mouseLBtn.position.y, this._lbtn ? 0.047 : 0.056, 26, dt);
+    this.mouseRBtn.position.y = approach(this.mouseRBtn.position.y, this._rbtn ? 0.047 : 0.056, 26, dt);
+    this.mouseLBtn.rotation.x = approach(this.mouseLBtn.rotation.x, this._lbtn ? -0.05 : 0.0, 26, dt);
+    this.mouseRBtn.rotation.x = approach(this.mouseRBtn.rotation.x, this._rbtn ? -0.05 : 0.0, 26, dt);
+    this.mouseLMat.emissiveIntensity = approach(this.mouseLMat.emissiveIntensity, this._lbtn ? 0.42 : 0.0, 22, dt);
+    this.mouseRMat.emissiveIntensity = approach(this.mouseRMat.emissiveIntensity, this._rbtn ? 0.42 : 0.0, 22, dt);
 
-    // Update keycap travel & glow
-    for (const [idx, e] of this.keyEnergy.entries()) {
-      const k = this.keys[idx];
-      const held = this.downSet.has(idx);
-      const next = held ? 1.0 : e - dt * 5.8;
-      if (next <= 0) {
-        this.keyEnergy.delete(idx);
-        k.mesh.position.y = k.baseY;
-        k.topMat.emissiveIntensity = 0;
-      } else {
-        this.keyEnergy.set(idx, next);
-        const travel = held ? 1.0 : Math.sin(next * Math.PI);
-        k.mesh.position.y = k.baseY - 0.022 * travel;
-        k.topMat.emissiveIntensity = 0.72 * travel;
+    // Rotary knob smooth settle
+    this._knobAngle = approach(this._knobAngle, this._knobTarget, 12, dt);
+    this.knobGroup.rotation.y = this._knobAngle;
+
+    // Update sculpted keycap travel & glow
+    for (const key of this.movingKeys) {
+      const pressed = key.holds > 0 || key.tapLeft > 0;
+      key.tapLeft = Math.max(0, key.tapLeft - dt);
+      key.depth = approach(key.depth, pressed ? 1 : 0, pressed ? 32 : 22, dt);
+      if (!pressed && key.depth < 0.002) {
+        key.depth = 0;
+        this.movingKeys.delete(key);
       }
+      key.mesh.position.y = key.baseY - 0.020 * key.depth;
+      key.topMat.emissiveIntensity = 0.48 * key.depth;
     }
   }
 }
@@ -593,9 +1230,8 @@ export class StudioMic3D {
     this._blend = approach(this._blend, blend, 12, dt);
     this.group.visible = this._blend > 0.02;
     if (!this.group.visible) return;
-    const s = 0.75 + 0.25 * this._blend;
-    this.group.scale.setScalar(s);
-    this.group.position.y = -0.18 * (1 - this._blend);
+    this.group.scale.setScalar(smoothstep(0, 1, this._blend));
+    this.group.position.y = -0.08 * (1 - this._blend);
     this.capsuleMat.emissiveIntensity = 0.15 + level * 0.85;
 
     for (const r of this.rings) {

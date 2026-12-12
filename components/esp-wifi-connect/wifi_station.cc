@@ -241,7 +241,6 @@ void WifiStation::HandleScanResult() {
         wifi_ap_record_t ap_record = {};
         if (esp_wifi_scan_get_ap_record(&ap_record) != ESP_OK) break;
         for (const auto &saved : saved_networks) {
-            if (network_allowed_ && !network_allowed_(saved.ssid)) continue;
             if (std::strncmp(reinterpret_cast<char *>(ap_record.ssid), saved.ssid.c_str(), sizeof(ap_record.ssid)) != 0) continue;
             auto existing = std::find_if(connect_queue_.begin(), connect_queue_.end(),
                 [&saved](const WifiApRecord &candidate) { return candidate.ssid == saved.ssid; });
@@ -272,7 +271,6 @@ void WifiStation::HandleScanResult() {
     // Hidden saved SSIDs cannot be ranked by RSSI. Try them after visible APs,
     // without pinning an unknown channel/BSSID. The driver scans by SSID.
     for (const auto &saved : saved_networks) {
-        if (network_allowed_ && !network_allowed_(saved.ssid)) continue;
         if (std::none_of(connect_queue_.begin(), connect_queue_.end(),
             [&saved](const WifiApRecord &ap) { return ap.ssid == saved.ssid; }))
             connect_queue_.push_back({saved.ssid, saved.password, 0, WIFI_AUTH_OPEN, {0}, -127});

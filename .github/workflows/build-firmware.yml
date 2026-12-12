@@ -41,7 +41,7 @@ jobs:
           extra_docker_args: >-
             -e CCACHE_DIR=/app/${{ github.repository }}/.ccache
             -e IDF_CCACHE_ENABLE=1
-          command: ./tools/validate.sh --firmware
+          command: bash tools/validate.sh --firmware
 
       - name: Set artifact name
         id: artifact_name
@@ -51,7 +51,7 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: ${{ steps.artifact_name.outputs.name }}
-          path: build/FoloToy-AI-Passport-full.bin
+          path: build/verified-firmware/
           if-no-files-found: error
 
   release:
@@ -71,5 +71,9 @@ jobs:
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           name: "${{ github.ref_name }}"
-          files: release/FoloToy-AI-Passport-full.bin
+          files: |
+            release/FoloToy-AI-Passport-full.bin
+            release/FoloToy-AI-Passport-full.bin.sha256
+            release/passport-os.bin
+            release/passport-os.bin.sha256
           fail_on_unmatched_files: true

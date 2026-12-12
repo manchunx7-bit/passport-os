@@ -19,6 +19,11 @@ typedef struct {
     uint32_t reply_revision;
     char name[64], device_name[32], detail[96], reply[1024];
 } passport_muse_snapshot_t;
+typedef struct {
+    passport_muse_stage_t stage;
+    bool sdk_token_set, paired;
+    uint32_t reply_revision;
+} passport_muse_status_t;
 esp_err_t passport_muse_set_sdk_token(const char *token);
 void passport_muse_config_status(bool *token_set, bool *paired);
 esp_err_t passport_muse_set_proxy(const char *host, uint16_t port);
@@ -35,6 +40,7 @@ void passport_muse_confirm(void);
 void passport_muse_repair(void);
 void passport_muse_log_diagnostics(void);
 void passport_muse_snapshot(passport_muse_snapshot_t *out);
+passport_muse_status_t passport_muse_status(void);
 size_t muse_hatch_reply_page(const char *text, size_t at, char *out, size_t cap);
 // Serial diagnostics: only while the unconfigured Muse page is open. Starts
 // and tears down BLE without advertising, pairing, credentials or cloud calls.

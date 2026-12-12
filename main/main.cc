@@ -31,11 +31,13 @@
 #include "esp_system.h"
 #include "esp_heap_caps.h"
 #include "bsp_memory.h"
+#include "bsp_audio_workspace.h"
 #include "lvgl.h"
 #include "nvs_flash.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
+#include <atomic>
 
 #if !defined(CONFIG_PM_ENABLE) || !defined(CONFIG_FREERTOS_USE_TICKLESS_IDLE)
 #error "Passport OS requires PM and tickless idle; regenerate sdkconfig from sdkconfig.defaults before building."
@@ -50,6 +52,8 @@ struct KeyMessage {
 };
 
 static constexpr uint8_t kSerialCommand = 0xff;
+static constexpr uint8_t kCompanionWake = 0xfd;
+static std::atomic<bool> s_companion_wake_queued{false};
 // Power requests run on the input task: its stack fits LVGL and Wi-Fi teardown.
 static constexpr uint8_t kPowerCommand = 0xfe;
 static void handle_serial_command(int c);
@@ -212,9 +216,10 @@ static void button_task(void *arg) {
 
         ok_gesture.poll(esp_timer_get_time(), app_registry_get_active(), emit);
 
-        // Keep short taps detectable while the panel is off: three 50 ms
-        // samples would otherwise miss a normal 80-100 ms waking press.
-        vTaskDelay(pdMS_TO_TICKS(20));
+        // Confirm a new edge sooner while interacting. Stable keys, idle
+        // sampling and wake-up presses keep the regular 20 ms cadence.
+        const bool confirming_edge = candidate != stable && app_registry_screen_is_on();
+        vTaskDelay(pdMS_TO_TICKS(confirming_edge ? 10 : 20));
     }
 }
 
@@ -227,10 +232,13 @@ static void input_task(void *arg) {
         // a voice/cooperative switch is active so MCP handovers do not wait on a
         // 100 ms tick, 100 ms for normal foreground, and 500 ms while asleep/idle.
         const bool fast = app_registry_switch_pending() || device_control::pending() ||
-                          bg_mic_pc_recent() ||
+                          bg_mic_active() ||
                           (app_registry_get_active() == APP_ID_XIAOZHI && !app_registry_background_idle());
         const bool prompt = fast || !app_registry_background_idle() || reminders::alarm_active();
-        if (xQueueReceive(s_key_queue, &msg, pdMS_TO_TICKS(fast ? 20 : prompt ? 100 : 500)) == pdTRUE) {
+        const bool received = xQueueReceive(s_key_queue, &msg,
+                                            pdMS_TO_TICKS(fast ? 20 : prompt ? 100 : 500)) == pdTRUE;
+        const bool network_wake = received && msg.button == kCompanionWake;
+        if (received && !network_wake) {
             dispatch_input_message(msg);
         }
         device_control::poll();
@@ -238,6 +246,7 @@ static void input_task(void *arg) {
         reminders::poll();
         settings_tick();
         companion_api_poll();
+        if (network_wake) s_companion_wake_queued.store(false);
     }
 }
 
@@ -313,7 +322,7 @@ static void handle_serial_command(int c) {
         // 整个过程 ~1s，期间其它任务的 LVGL 操作会排队。
         ESP_LOGI(TAG, "[SerialCmd] screenshot requested");
         if (bsp_lvgl_lock(pdMS_TO_TICKS(2000))) {
-            ui_capture_dump_hex();
+            ui_capture_dump_hex(audio_workspace::owner.load() != audio_workspace::Owner::None);
             bsp_lvgl_unlock();
         } else {
             ESP_LOGW(TAG, "[SerialCmd] screenshot aborted: LVGL lock busy");
@@ -372,9 +381,19 @@ static void serial_cmd_task(void *arg) {
                               .mv = static_cast<uint16_t>(c)};
             key_post_wait(msg);
         }
-        // The console is non-blocking: every poll is a wake-up. Drain the buffer
-        // above, then poll at 4 Hz while the screen is off and nothing streams.
-        vTaskDelay(pdMS_TO_TICKS(app_registry_background_idle() ? 250 : 50));
+        // Wait on UDP until the next console check. The input task owns all
+        // protocol and audio work; at most one wake occupies its key queue.
+        if (s_companion_wake_queued.load()) {
+            vTaskDelay(pdMS_TO_TICKS(20));
+            continue;
+        }
+        if (companion_api_wait_readable(app_registry_background_idle() ? 250 : 50)) {
+            KeyMessage wake = {kCompanionWake, BTN_EVT_CLICK, 0};
+            s_companion_wake_queued.store(true);
+            if (xQueueSend(s_key_queue, &wake, 0) != pdTRUE) s_companion_wake_queued.store(false);
+            // Bound repeated wakes if a datagram cannot be consumed (e.g. low heap).
+            vTaskDelay(pdMS_TO_TICKS(20));
+        }
     }
 }
 

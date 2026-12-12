@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-set(PROJECT_VER "0.2.0-rc.63")
+set(PROJECT_VER "0.2.0-rc.71")
 option(PASSPORT_RADIO_HLS_TEST "Use curated HLS/global radio test stations" OFF)
 option(PASSPORT_PUBLIC_RELEASE "Build with distribution-safe defaults and no personal configuration" OFF)
 option(PASSPORT_MUSE_USE_JOLLYBOT "Build Muse with the official Jollybot artwork" ON)
@@ -36,8 +36,8 @@ foreach(required_option
             "Build through ./build.sh or regenerate sdkconfig from sdkconfig.defaults.")
     endif()
 endforeach()
-if(NOT CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN EQUAL 8192)
+if(NOT CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN EQUAL 16384)
     message(FATAL_ERROR
-        "CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN must be 8192 for the ESP32-C3 audio/TLS budget.")
+        "CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN must be 16384 for WeChat QR login with dynamic TLS buffers.")
 endif()
 

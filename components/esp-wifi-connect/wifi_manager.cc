@@ -94,10 +94,6 @@ bool WifiManager::Initialize(const WifiManagerConfig& config) {
     }
 
     station_ = std::make_unique<WifiStation>();
-    station_->SetNetworkAllowed([this](const std::string &ssid) {
-        for (const auto &hash : excluded_) if (hash == NetworkHash(ssid)) return false;
-        return true;
-    });
     config_ap_ = std::make_unique<WifiConfigurationAp>();
 
     initialized_ = true;
@@ -163,7 +159,7 @@ void WifiManager::StartStation() {
     station_->Start();
     station_active_ = true;
     // esp_wifi_set_ps 档位不跨 start 保留,每次启动后重放记忆的期望档位
-    station_->SetPowerSaveLevel(desired_ps_level_);
+    ApplyPowerSaveLocked();
 }
 
 void WifiManager::StopStation() {
@@ -330,7 +326,6 @@ bool WifiManager::ConfigureNetwork(const std::string& ssid,
 
     if (!config_ap->ConnectToWifi(ssid, password, keep_ap)) return false;
     config_ap->Save(ssid, password);
-    AllowNetwork(ssid); // an explicit successful selection overrides this boot's skip list
     if (!keep_ap) StopConfigAp();
     return true;
 }
@@ -342,10 +337,20 @@ void WifiManager::SetPowerSaveLevel(WifiPowerSaveLevel level) {
     // 开机早期(Initialize 前)与配置 AP 模式下 station 不在运行:只记忆档位,
     // 等下次 StartStation 时生效,调用方无需关心时序。
     desired_ps_level_ = level;
-    if (!station_active_ || !station_) {
-        return;
-    }
-    station_->SetPowerSaveLevel(level);
+    ApplyPowerSaveLocked();
+}
+
+void WifiManager::SetVoiceLowLatency(bool required) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (voice_low_latency_ == required) return;
+    voice_low_latency_ = required;
+    ApplyPowerSaveLocked();
+}
+
+void WifiManager::ApplyPowerSaveLocked() {
+    if (!station_active_ || !station_) return;
+    const bool promote = voice_low_latency_ && desired_ps_level_ == WifiPowerSaveLevel::LOW_POWER;
+    station_->SetPowerSaveLevel(promote ? WifiPowerSaveLevel::BALANCED : desired_ps_level_);
 }
 
 void WifiManager::ScanNow() {

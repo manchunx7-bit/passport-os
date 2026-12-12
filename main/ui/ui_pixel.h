@@ -32,6 +32,7 @@ void ui_pixel_bg_color(lv_obj_t *obj, uint32_t color);
 void ui_pixel_text_color(lv_obj_t *obj, uint32_t color);
 // Short, interruptible focus confirmation; no perpetual decorative timer.
 void ui_pixel_focus_feedback(lv_obj_t *obj);
+void ui_pixel_action_press(lv_obj_t *label);
 // Two bounded footer lines: current action, then navigation/secondary action.
 lv_obj_t *ui_pixel_footer(lv_obj_t *parent, const char *action, const char *navigation,
                           const lv_font_t *font);

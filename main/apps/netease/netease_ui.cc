@@ -12,6 +12,7 @@
 #include "launcher/app_registry.h"
 #include "ssid_text.h"
 #include "ui_pixel.h"
+#include "ui/pixel_scene.h"
 #include "wifi_manager.h"
 
 #include <algorithm>
@@ -36,6 +37,9 @@ lv_obj_t *s_footer[2]{};
 lv_obj_t *s_list_group, *s_message_group, *s_login_group, *s_player_group;
 lv_obj_t *s_sub;
 lv_obj_t *s_rows[kVisibleRows], *s_row_text[kVisibleRows];
+lv_obj_t *s_playing_mark;
+int s_focus_row = -1;
+uint32_t s_focus_since;
 lv_obj_t *s_message;
 lv_obj_t *s_qr = nullptr, *s_login_hint, *s_login_status;
 uint32_t s_qr_hash = 0;
@@ -51,12 +55,14 @@ uint32_t s_text_hash[16]{};
 // touch fonts/LVGL while holding the audio task's state lock.
 struct Snapshot {
     Page page;
+    bool qq{}, ended{};
     char subtitle[96]{};
     char content[176]{};
     char status[48]{};
     char foot[64]{};
     char rows[kVisibleRows][128]{};
-    uint8_t row_count = 0, selected = 0;
+    uint8_t row_count = 0;
+    int8_t selected = -1;
     int8_t playing = -1;
     Song song{};
     char lyrics[3][Lyrics::kLineBytes + 1]{};
@@ -124,36 +130,68 @@ void status_bar(uint32_t now) {
     ui_pixel_wifi_bars_set(s_wifi_bars, !ok ? 0 : rssi >= -60 ? 3 : rssi >= -75 ? 2 : 1, ok ? UI_TEXT : UI_TEXT_DIM);
 }
 
-void shown_text(lv_obj_t *label, const char *raw, size_t slot) {
+bool shown_text(lv_obj_t *label, const char *raw, size_t slot) {
     uint32_t hash = 2166136261u;
     for (const char *p = raw; *p; ++p) hash = (hash ^ uint8_t(*p)) * 16777619u;
-    if (s_text_hash[slot] == hash) return;
+    if (s_text_hash[slot] == hash) return false;
     s_text_hash[slot] = hash;
     ui_pixel_label_set_text(label, shown(raw).c_str());
+    return true;
+}
+
+void reset_row_scroll() {
+    if (s_focus_row >= 0 && lv_label_get_long_mode(s_row_text[s_focus_row]) == LV_LABEL_LONG_MODE_SCROLL)
+        lv_label_set_long_mode(s_row_text[s_focus_row], LV_LABEL_LONG_MODE_DOTS);
+    s_focus_row = -1;
+}
+
+void draw_playing_mark(lv_event_t *event) {
+    pixel_scene::Ink ink(event);
+    const uint32_t color = lv_color_to_u32(lv_obj_get_style_text_color(s_playing_mark, LV_PART_MAIN));
+    ink.box(0, 5, 2, 4, color);
+    ink.box(3, 0, 2, 9, color);
+    ink.box(6, 3, 2, 6, color);
 }
 
 void render_rows(const Snapshot &v) {
+    if (s_focus_row != v.selected) reset_row_scroll();
     for (size_t r = 0; r < kVisibleRows; ++r) {
         if (r >= v.row_count) { lv_obj_add_flag(s_rows[r], LV_OBJ_FLAG_HIDDEN); continue; }
         lv_obj_remove_flag(s_rows[r], LV_OBJ_FLAG_HIDDEN);
-        const bool active = r == v.selected;
-        ui_pixel_bg_color(s_rows[r], active ? UI_SURFACE_ALT : UI_SURFACE);
-        const uint32_t border = active ? (ui_theme_is_studio() ? UI_ACCENT : UI_AMBER) : UI_BORDER;
+        const bool active = int(r) == v.selected;
+        const bool playing = int(r) == v.playing;
+        ui_pixel_bg_color(s_rows[r], active ? UI_ACCENT : UI_SURFACE);
+        const uint32_t border = active ? UI_ACCENT : UI_BORDER;
         if (!lv_color_eq(lv_obj_get_style_border_color(s_rows[r], LV_PART_MAIN), lv_color_hex(border)))
             lv_obj_set_style_border_color(s_rows[r], lv_color_hex(border), 0);
-        shown_text(s_row_text[r], v.rows[r], r);
-        ui_pixel_text_color(s_row_text[r], int(r) == v.playing ? UI_ACCENT : active ? UI_TEXT : UI_TEXT_DIM);
+        const int width = playing ? 184 : 200;
+        if (lv_obj_get_style_width(s_row_text[r], LV_PART_MAIN) != width) lv_obj_set_width(s_row_text[r], width);
+        const bool new_title = shown_text(s_row_text[r], v.rows[r], r);
+        ui_pixel_text_color(s_row_text[r], active ? UI_ON_ACCENT : UI_TEXT);
+        if (active && (s_focus_row < 0 || new_title)) {
+            reset_row_scroll();
+            s_focus_row = v.selected;
+            s_focus_since = lv_tick_get();
+        }
+    }
+    lv_obj_set_flag(s_playing_mark, LV_OBJ_FLAG_HIDDEN, v.playing < 0);
+    if (v.playing >= 0) {
+        lv_obj_set_y(s_playing_mark, kRowY - 27 + v.playing * kRowStep + 9);
+        ui_pixel_text_color(s_playing_mark, v.playing == v.selected ? UI_ON_ACCENT : UI_ACCENT);
     }
 }
 
 void snapshot(Model &m, Snapshot &v, uint32_t now) {
     v.page = m.page_id;
+    v.qq = m.qq;
     if (m.page_id == Page::Player) {
+        v.ended = m.ended;
         v.song = m.now;
         v.elapsed = player_elapsed_ms();
         if (m.volume_notice && static_cast<int32_t>(now - m.volume_until_ms) > 0) m.volume_notice = false;
         if (m.volume_notice) std::snprintf(v.status, sizeof(v.status), "音量 %u%%", unsigned(bsp_audio_get_master_volume()));
-        else std::snprintf(v.status, sizeof(v.status), "%s", m.session ? (player_buffering() ? "缓冲中" : "播放中") : m.paused ? "已暂停" : "准备中");
+        else std::snprintf(v.status, sizeof(v.status), "%s", m.ended ? "已播完" :
+            m.session ? (player_buffering() ? "缓冲中" : "播放中") : m.paused ? "已暂停" : "准备中");
         std::snprintf(v.note, sizeof(v.note), "%s", m.player_note);
         if (m.lyrics_ready && s_lyrics->count()) {
             const int cur = s_lyrics->line_at(v.elapsed + 300);
@@ -182,7 +220,45 @@ void snapshot(Model &m, Snapshot &v, uint32_t now) {
     }
     if (m.page_id == Page::Message) {
         std::snprintf(v.content, sizeof(v.content), "%s", m.message);
-        std::snprintf(v.foot, sizeof(v.foot), "%s", m.can_retry ? "确定重试" : m.list_count ? "确定返回歌单" : "");
+        std::snprintf(v.foot, sizeof(v.foot), "%s", m.qq && m.qq_menu.confirm_logout ? "确定退出" : m.can_retry ? "确定重试" : m.list_count ? "确定返回歌单" : "");
+        return;
+    }
+    if (m.page_id == Page::QqMenu) {
+        const QqMenu &menu = m.qq_menu;
+        const unsigned total = menu.row_count();
+        const unsigned first = total > kVisibleRows && menu.selected > 2
+            ? std::min<unsigned>(menu.selected - 2, total - kVisibleRows) : 0;
+        v.row_count = static_cast<uint8_t>(std::min<unsigned>(kVisibleRows, total));
+        v.selected = menu.selected - first;
+        if (menu.page) {
+            std::snprintf(v.subtitle, sizeof(v.subtitle), "%s · 第 %u 页", menu.title(), unsigned(menu.page));
+        } else {
+            std::snprintf(v.subtitle, sizeof(v.subtitle), "%s", menu.choosing_filter ? menu.title() : m.logged_in ? "音乐首页 · 微信已登录" : "音乐首页");
+        }
+        if (total == 0) {
+            v.row_count = 1;
+            v.selected = -1;
+            std::snprintf(v.rows[0], sizeof(v.rows[0]), "%s",
+                          qq_catalog::lists_playlists(menu.kind()) ? "暂无歌单" : "暂无歌曲");
+        }
+        for (unsigned r = 0; r < total && r < v.row_count; ++r) {
+            const unsigned index = first + r;
+            if (menu.choosing_filter) {
+                std::snprintf(v.rows[r], sizeof(v.rows[r]), "%s", menu.filter_label(index));
+            } else if (!menu.page) {
+                std::snprintf(v.rows[r], sizeof(v.rows[r]), "%s", index == kQqCategoryCount
+                              ? (m.logged_in ? "退出登录" : "扫码登录") : kQqCategories[index].label);
+            } else if (index < menu.rows.count) {
+                const auto &item = menu.rows.items[index];
+                if (!qq_catalog::lists_playlists(menu.kind()) && (m.session || m.paused) &&
+                    menu.current_track_id[0] && std::strcmp(menu.current_track_id, item.id) == 0)
+                    v.playing = static_cast<int8_t>(r);
+                std::snprintf(v.rows[r], sizeof(v.rows[r]), "%s%s%s", item.title, item.artist[0] ? " - " : "", item.artist);
+            } else {
+                std::snprintf(v.rows[r], sizeof(v.rows[r]), "%s", menu.action_label(index));
+            }
+        }
+        std::snprintf(v.foot, sizeof(v.foot), "%s", menu.page || menu.choosing_filter ? "长按确定返回" : "长按确定退出音乐");
         return;
     }
     const bool home = m.page_id == Page::Lists;
@@ -202,7 +278,7 @@ void snapshot(Model &m, Snapshot &v, uint32_t now) {
         } else if (!index) std::snprintf(v.rows[r], sizeof(v.rows[r]), "返回歌单");
         else {
             const size_t song = index - 1;
-            if (int(song) == m.now_index) v.playing = static_cast<int8_t>(r);
+            if (int(song) == m.now_index && (m.session || m.paused)) v.playing = static_cast<int8_t>(r);
             if (!m.page_count || song < m.page_start || song >= size_t(m.page_start) + m.page_count)
                 std::snprintf(v.rows[r], sizeof(v.rows[r]), "…");
             else {
@@ -233,7 +309,8 @@ void render_player(const Snapshot &v) {
     for (int i = 0; i < 3; ++i) shown_text(s_lyric[i], v.lyrics[i], 10 + i);
     if (v.note[0]) lv_obj_add_flag(s_lyric[2], LV_OBJ_FLAG_HIDDEN);
     else lv_obj_remove_flag(s_lyric[2], LV_OBJ_FLAG_HIDDEN);
-    footer("上下切歌 · 确定暂停/继续", "长按 上下音量 确定返回");
+    footer(v.qq ? (v.ended ? "确定重新播放" : "确定暂停/继续") : "上下切歌 · 确定暂停/继续",
+           v.qq ? "长按上下调音量 · 长按确定返回" : "长按 上下音量 确定返回");
 }
 
 void draw_meter(lv_event_t *event) {
@@ -283,12 +360,12 @@ void render_login(const Snapshot &v) {
             lv_qrcode_set_dark_color(s_qr, lv_color_hex(0x000000));
             lv_qrcode_set_light_color(s_qr, lv_color_hex(0xFFFFFF));
             lv_qrcode_set_quiet_zone(s_qr, true);
-            lv_obj_set_pos(s_qr, (240 - 136) / 2, 36 - 27);
+            lv_obj_set_pos(s_qr, (240 - 136) / 2, v.qq ? 31 : 36 - 27);
         }
         if (lv_qrcode_update(s_qr, v.content, std::strlen(v.content)) == LV_RESULT_OK) s_qr_hash = hash;
     }
     ui_pixel_label_set_text(s_login_status, v.status);
-    footer("确定跳过，先听排行榜", "长按确定返回");
+    footer(v.qq ? "确定跳过，浏览歌曲" : "确定跳过，先听排行榜", "长按确定返回");
 }
 
 void drop_qr() {
@@ -316,6 +393,7 @@ void render() {
     snapshot(m, v, now);
     model_unlock();
     if (page_changed) {
+        reset_row_scroll();
         if (v.page != Page::Login) drop_qr();
         show_only(v.page == Page::Player ? s_player_group : v.page == Page::Login ? s_login_group :
                   v.page == Page::Message ? s_message_group : s_list_group);
@@ -326,6 +404,11 @@ void render() {
         footer(v.foot, "长按确定返回");
         break;
     case Page::Login: render_login(v); break;
+    case Page::QqMenu:
+        shown_text(s_sub, v.subtitle, 7);
+        render_rows(v);
+        footer(v.selected < 0 ? "" : "上下选择 · 确定打开", v.foot);
+        break;
     case Page::Lists:
     case Page::Tracks:
         shown_text(s_sub, v.subtitle, 7);
@@ -339,8 +422,16 @@ void render() {
 }
 
 void tick(lv_timer_t *timer) {
-    lv_timer_set_period(timer, app_registry_screen_is_on() ? 50 : 1000);
+    const bool visible = app_registry_screen_is_on();
+    lv_timer_set_period(timer, visible ? 50 : 1000);
+    if (!visible) {
+        if (s_focus_row >= 0) { reset_row_scroll(); s_seen_revision = UINT32_MAX; }
+        return;
+    }
     render();
+    if (s_focus_row >= 0 && lv_tick_elaps(s_focus_since) >= 750 &&
+        lv_label_get_long_mode(s_row_text[s_focus_row]) != LV_LABEL_LONG_MODE_SCROLL)
+        lv_label_set_long_mode(s_row_text[s_focus_row], LV_LABEL_LONG_MODE_SCROLL);
 }
 
 void build_common(const char *title) {
@@ -359,10 +450,28 @@ void build_common(const char *title) {
 
 }  // namespace
 
-void ui_create(const Lyrics *lyrics) {
+void ui_request_refresh() {
+    if (!bsp_lvgl_lock(50)) return;
+    if (s_timer) lv_timer_ready(s_timer);
+    bsp_lvgl_unlock();
+}
+
+void ui_confirm_press() {
+    if (!bsp_lvgl_lock(50)) return;
+    if (s_timer && s_focus_row >= 0) {
+        ui_pixel_focus_feedback(s_rows[s_focus_row]);
+    } else if (s_timer && s_seen_page == Page::Player) {
+        // The displayed action responds to the press while single/double OK
+        // is resolved. Audio transport changes only on the resulting click.
+        ui_pixel_action_press(s_footer[0]);
+    }
+    bsp_lvgl_unlock();
+}
+
+void ui_create(const Lyrics *lyrics, bool qq) {
     if (!bsp_lvgl_lock(1000)) return;
     s_lyrics = lyrics;
-    build_common("音乐");
+    build_common(qq ? "QQ音乐" : "音乐");
 
     s_list_group = group(s_screen);
     s_sub = text(s_list_group, 12, 32, 216, 20, UI_TEXT_DIM, LV_TEXT_ALIGN_LEFT);
@@ -376,16 +485,20 @@ void ui_create(const Lyrics *lyrics) {
         lv_obj_set_size(s_row_text[r], 200, 20);
         lv_label_set_long_mode(s_row_text[r], LV_LABEL_LONG_MODE_DOTS);
     }
+    s_playing_mark = box(s_list_group, 206, kRowY + 9, 8, 9, UI_SURFACE);
+    lv_obj_set_style_bg_opa(s_playing_mark, LV_OPA_TRANSP, 0);
+    lv_obj_add_event_cb(s_playing_mark, draw_playing_mark, LV_EVENT_DRAW_MAIN, nullptr);
+    lv_obj_add_flag(s_playing_mark, LV_OBJ_FLAG_HIDDEN);
 
     s_message_group = group(s_screen);
     s_message = text(s_message_group, 12, 120, 216, 64, UI_TEXT, LV_TEXT_ALIGN_CENTER, LV_LABEL_LONG_MODE_WRAP);
 
     s_login_group = group(s_screen);
     s_login_hint = text(s_login_group, 12, 182, 216, 20, UI_TEXT, LV_TEXT_ALIGN_CENTER);
-    lv_label_set_text(s_login_hint, "用网易云音乐 App 扫码登录");
+    lv_label_set_text(s_login_hint, qq ? "用微信扫码登录 QQ 音乐" : "用网易云音乐 App 扫码登录");
     s_login_status = text(s_login_group, 12, 206, 216, 20, UI_ACCENT, LV_TEXT_ALIGN_CENTER);
     lv_obj_t *privacy = text(s_login_group, 12, 236, 216, 20, UI_TEXT_DIM, LV_TEXT_ALIGN_CENTER);
-    lv_label_set_text(privacy, "登录信息只保存在本机");
+    lv_label_set_text(privacy, qq ? "登录信息保存在本机" : "登录信息只保存在本机");
 
     s_player_group = group(s_screen);
     s_title = text(s_player_group, 12, 38, 216, 22, UI_ACCENT, LV_TEXT_ALIGN_CENTER);
@@ -437,6 +550,7 @@ void ui_destroy() {
     if (s_timer) { lv_timer_delete(s_timer); s_timer = nullptr; }
     s_qr = nullptr;  // child of the screen
     s_qr_hash = 0;
+    s_focus_row = -1;
     if (s_screen) { lv_obj_delete(s_screen); s_screen = nullptr; }
     for (auto &bar : s_wifi_bars) bar = nullptr;
     s_battery = {};

@@ -90,6 +90,8 @@ static Request armed{};
 void arm(const Request &request){armed=request;}
 void clear(){armed={};}
 }
+static bool mock_qq_last=false;
+bool netease::qq_music_last_used(){return mock_qq_last;}
 bool radio_catalog_known_place(const char *name){return !strcmp(name,"北京")||!strcmp(name,"广东");}
 namespace netease {
 static unsigned searches=0;
@@ -267,11 +269,11 @@ int main(){
     answer=invoke("self.audio.set_volume",R"({"percent":90})");assert(answer.find("\"isError\":true")!=std::string::npos);
     poll();assert(s_volume==0);mock_delay_hook=poll;
     bool rpc_error=false;
-    for(unsigned page=0;page<26;++page){
+    for(unsigned page=0;page<27;++page){
         auto out=reminders::mcp_result("tools/list",("{\"cursor\":\""+std::to_string(page)+"\"}").c_str(),&rpc_error);
         auto *json=cJSON_Parse(out.c_str());assert(!rpc_error&&cJSON_GetArraySize(cJSON_GetObjectItem(json,"tools"))==1);
         assert(out.size()<1800); // each tool page fits the real receive limit
-        assert(bool(cJSON_GetObjectItem(json,"nextCursor"))==(page<25));cJSON_Delete(json);
+        assert(bool(cJSON_GetObjectItem(json,"nextCursor"))==(page<26));cJSON_Delete(json);
     }
     answer=invoke("self.pomodoro.control",R"({"action":"start"})");
     assert(answer.find("running")!=std::string::npos&&answer.find("1500")!=std::string::npos&&foreground==APP_ID_XIAOZHI);
@@ -385,5 +387,70 @@ int main(){
     audiobook::mock_shelf.clear();
     answer=invoke("self.audiobook.shelf","{}",110);
     assert(answer.find("count\\\":0")!=std::string::npos);
-    puts("Device control: saved settings, profile/settings updates, shelf query, guarded navigation, voice pomodoro validation/state, timeout, voice music/radio/podcast/audiobook handover, in-session search, battery/weather status, AIHOT news and 25-tool discovery PASS");
+    // Music app choice: the most recently used one, unless it is disabled.
+    {
+        using device_control::pick_music_app;
+        assert(pick_music_app(false,0)==APP_ID_NETEASE&&pick_music_app(true,0)==APP_ID_QQ_MUSIC);
+        assert(pick_music_app(true,1u<<APP_ID_QQ_MUSIC)==APP_ID_NETEASE&&pick_music_app(false,1u<<APP_ID_NETEASE)==APP_ID_QQ_MUSIC);
+        const uint32_t both=(1u<<APP_ID_QQ_MUSIC)|(1u<<APP_ID_NETEASE);
+        assert(pick_music_app(true,both)==APP_ID_QQ_MUSIC&&pick_music_app(false,both)==APP_ID_NETEASE);
+        auto open_music=[&](const char *app,uint64_t token){
+            foreground=APP_ID_XIAOZHI;
+            auto reply=invoke("self.application.open",app,token);assert(reply.find("accepted\\\":true")!=std::string::npos);
+            response_sent(token,true);poll();monotonic_us+=300000;poll();return foreground;
+        };
+        assert(open_music(R"({"app":"music"})",201)==APP_ID_NETEASE);
+        mock_qq_last=true;
+        assert(open_music(R"({"app":"music"})",202)==APP_ID_QQ_MUSIC);
+        assert(open_music(R"({"app":"netease"})",203)==APP_ID_NETEASE);
+        disabled_mask=1u<<APP_ID_QQ_MUSIC;assert(open_music(R"({"app":"music"})",204)==APP_ID_NETEASE);
+        disabled_mask=0;mock_qq_last=false;
+        assert(open_music(R"({"app":"qq_music"})",205)==APP_ID_QQ_MUSIC);
+        foreground=APP_ID_XIAOZHI;
+        answer=invoke("self.device.get_status","{}",206);assert(answer.find("default_music\\\":\\\"netease")!=std::string::npos);
+        foreground=APP_ID_XIAOZHI;
+    }
+    // QQ Music voice play arms the QQ app; invalid arguments arm nothing.
+    {
+        using voice_intent::Source;using voice_intent::armed;
+        for(auto args:{R"({})",R"({"source":"daily"})",R"({"source":"search"})",R"({"source":"search","query":""})",
+                      R"({"source":"playlist"})",R"({"source":"hot","shuffle":"yes"})",R"({"source":"hot","song_id":5})",
+                      R"({"source":"hot","stop_after_minutes":0})"}){
+            voice_intent::clear();
+            answer=invoke("self.qq_music.play",args,210);assert(answer.find("\"isError\":true")!=std::string::npos&&armed.source==Source::None);
+        }
+        const std::pair<const char*,Source> sources[]={{R"({"source":"hot"})",Source::QqHot},{R"({"source":"pop"})",Source::QqPop},
+            {R"({"source":"new"})",Source::QqNewSongs},{R"({"source":"guess"})",Source::QqGuess},{R"({"source":"favorites"})",Source::Favorites}};
+        uint64_t token=211;
+        for(const auto &[args,source]:sources){
+            voice_intent::clear();invoke("self.qq_music.play",args,token++);
+            assert(armed.app==APP_ID_QQ_MUSIC&&armed.source==source);cancel_session();poll();
+        }
+        voice_intent::clear();
+        answer=invoke("self.qq_music.play",R"({"source":"search","query":"晴天 周杰伦","stop_after_minutes":30})",220);
+        assert(answer.find("accepted\\\":true")!=std::string::npos);
+        assert(armed.app==APP_ID_QQ_MUSIC&&armed.source==Source::Search&&!strcmp(armed.name,"晴天 周杰伦")&&armed.stop_minutes==30);
+        response_sent(220,true);poll();monotonic_us+=300000;poll();assert(foreground==APP_ID_QQ_MUSIC);
+        foreground=APP_ID_XIAOZHI;
+        voice_intent::clear();invoke("self.qq_music.play",R"({"source":"playlist","name":"跑步","shuffle":true})",221);
+        assert(armed.source==Source::Playlist&&!strcmp(armed.name,"跑步")&&armed.shuffle);cancel_session();poll();
+    }
+    // Tool descriptions name the default music app.
+    {
+        auto schema_of=[](const char *tool){
+            for(size_t i=0;i<device_control::tool_count();++i){
+                const char *s=device_control::tool_schema(i);
+                if(strstr(s,(std::string("\"name\":\"")+tool+"\"").c_str()))return std::string(s);
+            }
+            return std::string();
+        };
+        assert(schema_of("self.qq_music.play").find("ONLY when the user names QQ")!=std::string::npos);
+        assert(schema_of("self.music.play").find("For EVERY request")!=std::string::npos);
+        mock_qq_last=true;
+        assert(schema_of("self.qq_music.play").find("default music app. Use it for EVERY")!=std::string::npos);
+        assert(schema_of("self.music.play").find("ONLY when the user names 网易云")!=std::string::npos);
+        assert(schema_of("self.music.search").find("ONLY when the user names 网易云")!=std::string::npos);
+        mock_qq_last=false;
+    }
+    puts("Device control: saved settings, profile/settings updates, shelf query, guarded navigation, voice pomodoro validation/state, timeout, voice music/radio/podcast/audiobook handover, in-session search, battery/weather status, AIHOT news, QQ/NetEase music routing and 27-tool discovery PASS");
 }

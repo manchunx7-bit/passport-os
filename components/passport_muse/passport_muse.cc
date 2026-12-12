@@ -663,6 +663,13 @@ extern "C" void passport_muse_snapshot(passport_muse_snapshot_t *out) {
     if (!out) return;
     portENTER_CRITICAL(&s_lock); *out = s_view; portEXIT_CRITICAL(&s_lock);
 }
+extern "C" passport_muse_status_t passport_muse_status(void) {
+    portENTER_CRITICAL(&s_lock);
+    const passport_muse_status_t status{s_view.stage, s_view.sdk_token_set,
+                                        s_view.paired, s_view.reply_revision};
+    portEXIT_CRITICAL(&s_lock);
+    return status;
+}
 extern "C" bool passport_muse_diagnostic_ble_cycle(void) {
     passport_muse_snapshot_t state; passport_muse_snapshot(&state);
     if (!s_active || s_worker_running || state.sdk_token_set || state.stage != PASSPORT_MUSE_NEEDS_TOKEN) return false;

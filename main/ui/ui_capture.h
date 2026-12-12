@@ -22,7 +22,7 @@ extern "C" {
  *
  * 调用方必须**已经持有** bsp_lvgl_lock（lv_obj_redraw 需要在 LVGL 上下文里跑）。
  */
-void ui_capture_dump_hex(void);
+void ui_capture_dump_hex(bool audio_active);
 
 /**
  * Render one horizontal band [y0, y0+rows) of the current LVGL active screen

@@ -42,14 +42,13 @@ uint8_t s_seq = 0;
 int64_t s_deadline_ms = 0;
 uint32_t s_last_pc_ip = 0;
 int64_t s_last_pc_ms = 0;
-bool s_pc_fast_ps = false;
+bool s_pc_realtime = false;
 
 void restore_idle_ps(void) {
-    if (!bg_mic_allowed_app(app_registry_get_active())) return;
-    const bool keep_fast = bg_mic_pc_recent() && WifiManager::GetInstance().IsConnected();
-    s_pc_fast_ps = keep_fast;
-    WifiManager::GetInstance().SetPowerSaveLevel(
-        keep_fast ? WifiPowerSaveLevel::BALANCED : WifiPowerSaveLevel::LOW_POWER);
+    const bool armed = s_pc_realtime && bg_mic_pc_recent() &&
+        bg_mic_allowed_app(app_registry_get_active()) &&
+        WifiManager::GetInstance().IsConnected();
+    WifiManager::GetInstance().SetVoiceLowLatency(armed);
 }
 
 int64_t now_ms() {
@@ -208,10 +207,7 @@ const char *bg_mic_start_common(uint32_t ipv4_net_order, uint16_t udp_port,
     s_peer.sin_port = htons(port);
     s_seq = 0;
 
-    if (!s_pc_fast_ps) {
-        WifiManager::GetInstance().SetPowerSaveLevel(WifiPowerSaveLevel::BALANCED);
-        s_pc_fast_ps = true;
-    }
+    WifiManager::GetInstance().SetVoiceLowLatency(true);
 
     if (audio_streamer_init() != ESP_OK) {
         cleanup_transport_locked();
@@ -237,10 +233,7 @@ const char *bg_mic_start_common(uint32_t ipv4_net_order, uint16_t udp_port,
     send_voice_event(hw_ptt
         ? "{\"type\":\"voice.start\",\"audio\":\"ima_adpcm\",\"inject\":true,\"source\":\"hw_ptt\"}\n"
         : "{\"type\":\"voice.start\",\"audio\":\"ima_adpcm\",\"inject\":false,\"source\":\"bg_mic\"}\n");
-    if (wake_screen && bsp_lvgl_lock(100)) {
-        app_registry_wake_for_notice();
-        bsp_lvgl_unlock();
-    }
+    if (wake_screen) app_registry_request_wake();
     set_mic_badge(true, hw_ptt);
     app_registry_keep_awake();
     ESP_LOGI(TAG, "Background mic started (hw_ptt=%d, ttl_ms=%lld, free=%u)",
@@ -280,13 +273,15 @@ void bg_mic_note_pc_peer(uint32_t ipv4_net_order) {
     if (ipv4_net_order != 0 && voice_auth_active(ipv4_net_order, now_ms())) {
         s_last_pc_ip = ipv4_net_order;
         s_last_pc_ms = now_ms();
-        if (!s_active.load() && !s_pc_fast_ps &&
-            bg_mic_allowed_app(app_registry_get_active()) &&
-            WifiManager::GetInstance().IsConnected()) {
-            WifiManager::GetInstance().SetPowerSaveLevel(WifiPowerSaveLevel::BALANCED);
-            s_pc_fast_ps = true;
-        }
     }
+}
+
+void bg_mic_note_voice_ready(uint32_t ip, bool realtime) {
+    // Called after an authenticated lease negotiation. Home can still send
+    // hardware PTT to this peer when it doesn't request fast PC wake-up.
+    bg_mic_note_pc_peer(ip);
+    s_pc_realtime = realtime;
+    if (!s_active.load()) restore_idle_ps();
 }
 
 bool bg_mic_pc_recent(void) {
@@ -328,18 +323,7 @@ void bg_mic_tick(void) {
     if (s_badge_pending) s_badge_pending = !system_overlay_mic_badge(s_badge_want, s_badge_hw);
     if (!s_active.load()) {
         retry_stuck_transport();
-        const bool connected = WifiManager::GetInstance().IsConnected();
-        const bool allowed = bg_mic_allowed_app(app_registry_get_active());
-        const bool want_fast = bg_mic_pc_recent() && allowed && connected;
-        if (want_fast && !s_pc_fast_ps) {
-            WifiManager::GetInstance().SetPowerSaveLevel(WifiPowerSaveLevel::BALANCED);
-            s_pc_fast_ps = true;
-        } else if (!want_fast && s_pc_fast_ps) {
-            s_pc_fast_ps = false;
-            if (allowed && connected) {
-                WifiManager::GetInstance().SetPowerSaveLevel(WifiPowerSaveLevel::LOW_POWER);
-            }
-        }
+        restore_idle_ps();
         return;
     }
     app_registry_keep_awake();

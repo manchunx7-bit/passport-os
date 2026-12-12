@@ -264,7 +264,9 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(len(saved), 1)
 
         # Multi-IP roster, per-character skin & custom pet name sanitization
-        for cid, sk in (("shiba", "black"), ("frog", "pepe"), ("xiaozhi", "snow")):
+        for cid, sk in (
+            ("shiba", "black"), ("rabbit", "cocoa"), ("penguin", "plum"), ("xiaozhi", "snow"),
+        ):
             c_upd = pet.update_config({"character": cid, "skin": sk, "pet_name": f"  \x07测试_{cid}_超长名字超过十六字符  "}, notify=False)
             self.assertEqual(c_upd["character"], cid)
             self.assertEqual(c_upd["skins"][cid], sk)
@@ -272,6 +274,11 @@ class IntegrationTests(unittest.TestCase):
             self.assertNotIn("\x07", c_upd["pet_names"][cid])
         c_clr = pet.update_config({"character": "shiba", "pet_name": "   "}, notify=False)
         self.assertNotIn("shiba", c_clr["pet_names"])
+
+        # Legacy removed characters fall back gracefully to rongrong
+        for legacy in ("frog", "otter"):
+            legacy_pet = DesktopPet(lambda: (False, 0.0), {"character": legacy})
+            self.assertEqual(legacy_pet.config["character"], "rongrong")
 
         pet.on_key(100.0, vk=0x46, down=True)
         pet.on_key(100.05, vk=0x46, down=False)
@@ -283,10 +290,16 @@ class IntegrationTests(unittest.TestCase):
 
         self.assertTrue(pet.trigger_action("pet"))
         self.assertTrue(pet.trigger_action("laugh"))
+        self.assertFalse(pet.trigger_action("signature"))  # 2D fallback
+        pet.renderer_mode = "3d"
+        self.assertTrue(pet.trigger_action("signature"))
+        pet.set_privacy(True)
+        self.assertFalse(pet.trigger_action("signature"))
+        pet.set_privacy(False)
         self.assertFalse(pet.trigger_action("unknown_action"))
         keys, acts = pet._pop_inputs()
         self.assertEqual(keys, 0)
-        self.assertEqual(acts, ["pet", "laugh"])
+        self.assertEqual(acts, ["pet", "laugh", "signature"])
 
         self.assertEqual(extract_hardware_mood(None)["hw_mode"], "offline")
         self.assertEqual(extract_hardware_mood({"online": True, "status": {"app": 13, "battery": 80}})["hw_mode"], "media")
@@ -294,6 +307,38 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(extract_hardware_mood({"online": True, "status": {"app": 6, "battery": 15, "charging": False}})["hw_mode"], "low_battery")
         self.assertEqual(extract_hardware_mood({"online": True, "status": {"app": 6, "battery": 15, "charging": True}})["hw_mode"], "charging")
         self.assertEqual(extract_hardware_mood({"online": True, "status": {"app": 6, "battery": 90}})["hw_mode"], "normal")
+
+    def test_keycap_modifiers_apply_only_to_current_key_down(self) -> None:
+        pet = DesktopPet(lambda: (False, 0.0))
+        pet.on_key(1.0, 0x41, shift=True, caps=True)
+        pet.on_key(1.1, 0x41, False, shift=True, caps=True)
+        pet.on_key(1.2, 0x31, shift=True)
+        pet.on_key(1.3, 0x42, caps=True)
+        pet.on_key(1.4, 0x43, shift=True, shortcut=True)
+        pet.on_key(1.5, 0x44)
+        self.assertEqual(pet._pop_vk_events(), [
+            {"vk": 0x41, "down": True, "shift": True, "caps": True},
+            {"vk": 0x41, "down": False}, {"vk": 0x31, "down": True, "shift": True},
+            {"vk": 0x42, "down": True, "caps": True}, {"vk": 0x43, "down": True, "shortcut": True},
+            {"vk": 0x44, "down": True},
+        ])
+
+    def test_disabling_typing_or_entering_privacy_discards_pending_keycaps(self) -> None:
+        pet = DesktopPet(lambda: (False, 0.0))
+        for setting in ("enabled", "on_typing"):
+            pet.on_key(1.0, 0x41, shift=True)
+            pet.update_config({setting: False})
+            pet.on_key(1.1, 0x42)
+            pet.on_key(1.2, 0x42, False)
+            pet.update_config({setting: True})
+            self.assertEqual(pet._pop_inputs(), (0, []))
+            self.assertEqual(pet._pop_vk_events(), [])
+        pet.on_key(2.0, 0x43, caps=True)
+        pet.set_privacy(True)
+        pet.on_key(2.1, 0x44)
+        pet.set_privacy(False)
+        self.assertEqual(pet._pop_inputs(), (0, []))
+        self.assertEqual(pet._pop_vk_events(), [])
 
     def test_toggle_hotkey_privacy_and_fullscreen_switches(self) -> None:
         saved: list[dict] = []

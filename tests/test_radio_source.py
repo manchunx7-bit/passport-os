@@ -44,7 +44,15 @@ TEST = r'''
 #include <string>
 #include <vector>
 #include <algorithm>
-struct Response {std::string body,mime="application/vnd.apple.mpegurl",redirect;int status=200;bool truncated=false;bool slice_range=false;bool fail_open=false;unsigned stall_once_after=0;};
+struct Response {
+    std::string body, mime = "application/vnd.apple.mpegurl", redirect;
+    int status = 200;
+    bool truncated = false, slice_range = false, fail_open = false;
+    unsigned stall_once_after = 0;
+    size_t early_eof_at = SIZE_MAX, read_error_at = SIZE_MAX;
+    std::string content_range;
+    bool sparse_prefix = false;
+};
 struct Http {esp_http_client_config_t cfg;std::string url, range;Response response;size_t offset=0;size_t delivered=0;};
 static std::map<std::string,std::vector<Response>> responses;
 static std::map<std::string,unsigned> requests;
@@ -55,7 +63,23 @@ static unsigned stall_slices=0,slice_ms=0;
 static std::string received_range;
 Http* esp_http_client_init(const esp_http_client_config_t*c){auto*p=new Http; p->cfg=*c;p->url=c->url;++live;peak=std::max(peak,live);return p;}
 int esp_http_client_open(Http*p,int){auto i=responses.find(p->url);if(i==responses.end())return -1;auto n=requests[p->url]++;p->response=i->second[std::min<size_t>(n,i->second.size()-1)];if(p->response.fail_open)return -1;p->offset=0;p->delivered=0;if(p->range.rfind("bytes=",0)==0 && p->response.slice_range){size_t start=std::strtoul(p->range.c_str()+6,nullptr,10);p->offset=std::min(start,p->response.body.size());p->response.status=206;}return 0;}
-int esp_http_client_fetch_headers(Http*p){char key[]="Content-Type";esp_http_client_event_t e{HTTP_EVENT_ON_HEADER,p->cfg.user_data,key,p->response.mime.data()};if(p->cfg.event_handler)p->cfg.event_handler(&e);return int(p->response.body.size());}
+int esp_http_client_fetch_headers(Http* p) {
+    const size_t length = p->response.body.size() - p->offset;
+    auto header = [&](std::string key, std::string value) {
+        esp_http_client_event_t event{HTTP_EVENT_ON_HEADER, p->cfg.user_data, key.data(), value.data()};
+        if (p->cfg.event_handler) p->cfg.event_handler(&event);
+    };
+    header("Content-Type", p->response.mime);
+    header("Content-Length", std::to_string(length));
+    if (!p->response.content_range.empty()) {
+        header("Content-Range", p->response.content_range);
+    } else if (p->response.slice_range && p->response.status == 206 && length > 0) {
+        const auto total = p->response.body.size();
+        header("Content-Range", "bytes " + std::to_string(p->offset) + "-" +
+            std::to_string(total - 1) + "/" + std::to_string(total));
+    }
+    return int(length);
+}
 int esp_http_client_get_status_code(Http*p){return p->response.status;}
 int esp_http_client_set_redirection(Http*p){p->url=p->response.redirect;return 0;}
 void esp_http_client_set_header(Http*p,const char* key,const char* value){if(!strcmp(key,"Range")){received_range=value;p->range=value;}}
@@ -63,7 +87,28 @@ void esp_http_client_close(Http*){}
 void esp_http_client_cleanup(Http*p){assert(live);--live;delete p;}
 int esp_http_client_get_url(Http*p,char*out,size_t size){if(p->url.size()>=size)return -1;strcpy(out,p->url.substr(0,p->url.find('?')).c_str());return 0;}
 int esp_http_client_set_timeout_ms(Http*,int ms){slice_ms=ms;return 0;}
-int esp_http_client_read(Http*p,char*out,size_t size){if(p->response.stall_once_after && p->delivered>=p->response.stall_once_after){clock_us+=int64_t(slice_ms)*1000;return -ESP_ERR_HTTP_EAGAIN;}if(stall_slices&&p->offset){--stall_slices;clock_us+=int64_t(slice_ms)*1000;if(cancel_on_stall)cancelled=true;return -ESP_ERR_HTTP_EAGAIN;}auto n=std::min({size,p->response.body.size()-p->offset,size_t(73)});memcpy(out,p->response.body.data()+p->offset,n);p->offset+=n;p->delivered+=n;return int(n);}
+int esp_http_client_read(Http* p, char* out, size_t size) {
+    const auto& response = p->response;
+    if (response.stall_once_after && p->delivered >= response.stall_once_after) {
+        clock_us += int64_t(slice_ms) * 1000;
+        return -ESP_ERR_HTTP_EAGAIN;
+    }
+    if (stall_slices && p->offset) {
+        --stall_slices;
+        clock_us += int64_t(slice_ms) * 1000;
+        if (cancel_on_stall) cancelled = true;
+        return -ESP_ERR_HTTP_EAGAIN;
+    }
+    if (p->offset >= response.read_error_at) return -1;
+    const size_t end = std::min({response.body.size(), response.early_eof_at, response.read_error_at});
+    if (p->offset >= end) return 0;
+    const size_t n = std::min({size, end - p->offset, response.sparse_prefix ? size_t(1) : size_t(73)});
+    if (response.sparse_prefix) clock_us += 3000000;
+    memcpy(out, response.body.data() + p->offset, n);
+    p->offset += n;
+    p->delivered += n;
+    return int(n);
+}
 bool esp_http_client_is_complete_data_received(Http*p){return p->offset==p->response.body.size()&&!p->response.truncated;}
 int64_t esp_timer_get_time(){return clock_us;}
 void vTaskDelay(unsigned ms){clock_us+=ms*1000;++waits;if(cancel_wait)cancelled=true;}
@@ -71,7 +116,256 @@ bool stop(void*){return cancelled;}
 std::string adts(char payload){std::string s(1000,payload);s[0]=char(0xff);s[1]=char(0xf1);return s;}
 void reset(){assert(!live);received_range.clear();responses.clear();requests.clear();clock_us=0;waits=0;cancelled=cancel_wait=cancel_on_stall=false;stall_slices=slice_ms=0;}
 std::string drain(RadioSource&s){std::string out;uint8_t data[127];for(unsigned i=0;i<1000;++i){int n=s.read(data,sizeof(data));if(n<=0)return out;out.append((char*)data,n);}assert(false);return {};}
+void test_episode_recovery() {
+    const char* url = "http://r/episode.mp3";
+    std::string audio(3603, ' ');
+    for (size_t i = 0; i < audio.size(); ++i) audio[i] = char('!' + i % 89);
+    audio.replace(0, 3, "ID3");
+    Response normal{audio, "audio/mpeg"};
+    normal.slice_range = true;
+    Response truncated = normal;
+    truncated.early_eof_at = 856;
+    Response reset_socket = normal;
+    reset_socket.read_error_at = 1501;
+    Response stalled = normal;
+    stalled.stall_once_after = 820;
+
+    reset();
+    responses[url] = {normal};
+    {
+        RadioSource source(stop, nullptr);
+        assert(source.open_episode(url));
+        assert(drain(source) == audio && source.complete() && requests[url] == 1);
+    }
+    for (const Response& interruption : {truncated, reset_socket, stalled}) {
+        reset();
+        responses[url] = {interruption, normal};
+        RadioSource source(stop, nullptr);
+        assert(source.open_episode(url));
+        assert(drain(source) == audio && source.complete() && requests[url] == 2);
+    }
+    reset();
+    Response unavailable = normal;
+    unavailable.fail_open = true;
+    responses[url] = {truncated, unavailable, normal};
+    {
+        RadioSource source(stop, nullptr);
+        assert(source.open_episode(url));
+        assert(drain(source) == audio && source.complete() && requests[url] == 3);
+    }
+
+    // A bookmark can land in MP3 frame payload. All subsequent Range offsets
+    // must still be absolute, including bytes already fetched for sniffing.
+    reset();
+    Response bookmark = truncated;
+    bookmark.mime = "application/octet-stream";
+    responses[url] = {bookmark, reset_socket, normal};
+    {
+        RadioSource source(stop, nullptr);
+        assert(source.open_episode(url, 173) && source.type() == ESP_AUDIO_SIMPLE_DEC_TYPE_MP3);
+        assert(drain(source) == audio.substr(173) && source.complete());
+        assert(requests[url] == 3 && received_range == "bytes=1501-");
+    }
+
+    Response ignored = normal;
+    ignored.slice_range = false;
+    Response wrong_start = normal;
+    wrong_start.content_range = "bytes 857-3602/3603";
+    Response changed_file = normal;
+    changed_file.body.push_back('x');
+    for (const Response& invalid : {ignored, wrong_start, changed_file}) {
+        reset();
+        responses[url] = {truncated, invalid};
+        RadioSource source(stop, nullptr);
+        assert(source.open_episode(url));
+        assert(drain(source) == audio.substr(0, 856) && !source.complete());
+        assert(requests[url] >= 2 && requests[url] < 10);
+    }
+
+    // A new decoder must see exactly the requested byte even on a full 200.
+    reset();
+    responses[url] = {ignored};
+    {
+        RadioSource source(stop, nullptr);
+        assert(source.open_episode(url, 856) && source.status() == 200);
+        uint8_t scratch[53];
+        assert(source.resume_episode(856, scratch, sizeof(scratch)));
+        assert(drain(source) == audio.substr(856) && source.complete() && requests[url] == 1);
+    }
+    for (bool cancel : {false, true}) {
+        reset();
+        responses[url] = {ignored};
+        RadioSource source(stop, nullptr);
+        assert(source.open_episode(url, 856));
+        cancelled = cancel;
+        uint8_t scratch[53];
+        assert(!source.resume_episode(cancel ? 856 : 8000, scratch, sizeof(scratch)));
+    }
+    reset();
+    responses[url] = {normal};
+    {
+        RadioSource source(stop, nullptr);
+        uint8_t scratch[53];
+        assert(source.open_episode(url, 856) && source.resume_episode(856, scratch, sizeof(scratch)));
+        assert(drain(source) == audio.substr(856));
+    }
+    reset();
+    responses[url] = {truncated};
+    {
+        RadioSource source(stop, nullptr);
+        assert(source.open_episode(url));
+        assert(drain(source) == audio.substr(0, 856) && !source.complete());
+        assert(requests[url] == 3);
+    }
+    reset();
+    responses[url] = {normal};
+    {
+        RadioSource source(stop, nullptr);
+        assert(source.open_episode(url));
+        stall_slices = 1;
+        cancel_on_stall = true;
+        const std::string received = drain(source);
+        assert(!received.empty() && received.size() < audio.size() && cancelled);
+        assert(!source.complete() && requests[url] == 1);
+    }
+    puts("Finite MP3 transport: full response, stalls, EOF, socket resets, bookmarks, rejected ranges, retry limit and cancellation PASS");
+}
+Response partial(const std::string& body, size_t first, size_t last, const char* mime) {
+    Response result{body.substr(first, last - first + 1), mime};
+    result.status = 206;
+    result.content_range = "bytes " + std::to_string(first) + "-" + std::to_string(last) +
+        "/" + std::to_string(body.size());
+    return result;
+}
+void test_range_continuation() {
+    const char* url = "http://r/ranges.mp3";
+    const char* list = "http://r/ranges.m3u8";
+    const char* seg = "http://r/s.aac";
+    const Response playlist{"#EXTM3U\n#EXTINF:4,\ns.aac\n#EXT-X-ENDLIST\n"};
+    std::string audio(4500, 'x');
+    for (size_t i = 0; i < audio.size(); ++i) audio[i] = char('!' + i % 89);
+    audio.replace(0, 3, "ID3");
+    reset();
+    size_t bookmark = 173;
+    for (size_t first = bookmark; first < audio.size(); first += 400) {
+        responses[url].push_back(partial(audio, first, std::min(first + 399, audio.size() - 1),
+                                         "application/octet-stream"));
+    }
+    {
+        RadioSource source(stop, nullptr);
+        assert(source.open_episode(url, bookmark) && source.status() == 206);
+        assert(source.episode_total() == audio.size() && drain(source) == audio.substr(bookmark));
+        assert(source.complete() && requests[url] == responses[url].size());
+    }
+    // The sniff can restart from zero if its first few bytes have never
+    // reached the decoder and this server only serves the full object.
+    reset();
+    Response start{audio, "audio/mpeg"};
+    start.read_error_at = 2;
+    responses[url] = {start, {audio, "audio/mpeg"}};
+    {
+        RadioSource source(stop, nullptr);
+        assert(source.open_episode(url) && source.status() == 200 && drain(source) == audio);
+        assert(source.complete() && requests[url] == 2);
+    }
+
+    audio[0] = char(0xff); audio[1] = char(0xf1);
+    Response first{audio, "audio/aac"};
+    first.early_eof_at = 856;
+    Response transient{audio, "audio/aac"};
+    transient.fail_open = true;
+    reset();
+    responses[list] = {playlist};
+    responses[seg] = {first, transient};
+    for (size_t i = 856; i < audio.size(); i += 700) {
+        responses[seg].push_back(partial(audio, i, std::min(i + 699, audio.size() - 1), "audio/aac"));
+    }
+    {
+        RadioSource source(stop, nullptr);
+        assert(source.open(list) && drain(source) == audio && source.complete());
+        assert(requests[seg] == responses[seg].size());
+    }
+    for (const Response& invalid : {partial(audio, 0, audio.size() - 1, "audio/aac"),
+                                    partial(audio + "x", 856, audio.size(), "audio/aac")}) {
+        reset();
+        responses[list] = {playlist};
+        responses[seg] = {first, invalid};
+        RadioSource source(stop, nullptr);
+        assert(source.open(list) && drain(source) == audio.substr(0, 856) && !source.complete());
+        assert(requests[seg] == 2);
+    }
+    reset();
+    responses[list] = {playlist};
+    responses[seg] = {partial(audio, 1, audio.size() - 1, "audio/aac")};
+    {
+        RadioSource source(stop, nullptr);
+        assert(!source.open(list));
+    }
+    reset();
+    responses[list] = {playlist};
+    responses[seg] = {first, transient};
+    {
+        RadioSource source(stop, nullptr);
+        assert(source.open(list) && drain(source) == audio.substr(0, 856) && !source.complete());
+        assert(requests[seg] == 3);
+    }
+    reset();
+    responses[list] = {playlist};
+    responses[seg] = {first};
+    {
+        RadioSource source(stop, nullptr);
+        assert(source.open(list));
+        stall_slices = 1;
+        cancel_on_stall = true;
+        const auto received = drain(source);
+        assert(cancelled && !source.complete() && received == audio.substr(0, received.size()));
+        assert(received.size() < audio.size() && requests[seg] == 1);
+    }
+    puts("Media ranges: capped 206 chains, offsets, resource sizes, retry budget and prefix recovery PASS");
+}
 int main(){
+ test_episode_recovery();
+ test_range_continuation();
+ reset();
+ {
+    Response sparse{"ID3sample","audio/mpeg"}; sparse.sparse_prefix=true;
+    responses["http://r/sparse.mp3"]={sparse};
+    RadioSource s(stop,nullptr);
+    assert(!s.open_episode("http://r/sparse.mp3") && clock_us==6000000);
+ }
+ // A stale live manifest polls twice per target duration and a reconnect
+ // skips the last complete segment, even when the CDN rotates its token.
+ reset();
+ {
+    const char *url = "http://r/stale.m3u8";
+    const std::string head = "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:10\n#EXT-X-TARGETDURATION:3\n";
+    const std::string a = head + "#EXTINF:3,\na.aac?token=A\n";
+    const std::string rotated = head + "#EXTINF:3,\na.aac?token=B\n";
+    responses[url] = {{a}};
+    responses["http://r/a.aac?token=A"] = {{adts('a'), "audio/aac"}};
+    RadioSource::LiveCursor cursor{};
+    {
+        RadioSource s(stop,nullptr); s.set_live_cursor(&cursor);
+        assert(s.open(url) && drain(s)==adts('a') && !s.complete());
+        assert(clock_us==12000000 && requests[url]<=10 && cursor.next==11);
+    }
+    requests[url]=0;
+    responses[url]={{rotated},{rotated+"#EXTINF:3,\nb.aac\n#EXT-X-ENDLIST\n"}};
+    responses["http://r/b.aac"] = {{adts('b'), "audio/aac"}};
+    {
+        RadioSource s(stop,nullptr); s.set_live_cursor(&cursor);
+        assert(s.open(url) && drain(s)==adts('b') && s.complete());
+        assert(requests["http://r/a.aac?token=B"]==0);
+    }
+    responses[url]={{rotated}};
+    cancel_wait=true;
+    {
+        RadioSource s(stop,nullptr); s.set_live_cursor(&cursor);
+        const auto previous=clock_us;
+        assert(!s.open(url) && cancelled && clock_us-previous==100000);
+    }
+    puts("Stale live HLS: bounded polling, no duplicate after reconnect, fresh segment plays PASS");
+ }
  reset();responses["http://r/mp3"]={{std::string("\xff\xfb")+std::string(2000,'m'),"audio/mpeg"}};
  {RadioSource s(stop,nullptr);assert(s.open("http://r/mp3")&&s.type()==ESP_AUDIO_SIMPLE_DEC_TYPE_MP3);assert(drain(s)==responses["http://r/mp3"][0].body&&s.complete());}
  // Live MP3 stall: short read slices keep waiting, a station change leaves within one slice,
@@ -151,7 +445,7 @@ int main(){
   for(size_t i=2;i<seg0.size();++i) seg0[i]=char('0'+(i%10));
   responses["http://r/truncseg.m3u8"]={{"#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:1\n#EXTINF:6,\na.aac\n#EXT-X-ENDLIST\n"}};
   responses["http://r/a.aac"]={
-   {seg0.substr(0,700),"audio/aac","",200,true,false,false,0},
+   {seg0,"audio/aac","",200,false,false,false,0,700},
    {seg0,"audio/aac","",200,false,true,false,0}
   };
   RadioSource s(stop,nullptr);
@@ -164,7 +458,7 @@ int main(){
   std::string seg0=adts('r');
   responses["http://r/no206.m3u8"]={{"#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:1\n#EXTINF:6,\na.aac\n#EXT-X-ENDLIST\n"}};
   responses["http://r/a.aac"]={
-   {seg0,"audio/aac","",200,false,false,false,100},
+   {seg0,"audio/aac","",200,false,false,false,650},
    {seg0,"audio/aac","",200,false,false,false,0}
   };
   RadioSource s(stop,nullptr);
@@ -212,10 +506,11 @@ int main(){
  assert(podcast::fetch_page(51076156,2,abort,page));
  assert(page.count==3&&page.total==50&&page.episodes[0].duration==120);
  assert(!strcmp(page.episodes[0].title,"Episode \"42\" with {braces}"));
- assert(!strcmp(page.episodes[0].url,"http://a.xmcdn.com/a.mp3"));
- assert(page.episodes[1].paid&&!*page.episodes[1].url&&!*page.episodes[1].backup_url);
- assert(!strcmp(page.episodes[2].url,"http://a.xmcdn.com/hq.mp3"));
- assert(!strcmp(page.episodes[2].backup_url,"http://a.xmcdn.com/lq.mp3"));
+ assert(!page.episodes[0].url && page.episodes[0].playable());
+ assert(!strcmp(page.episodes[0].backup_url.get(),"http://a.xmcdn.com/a.mp3"));
+ assert(page.episodes[1].paid&&!page.episodes[1].url&&!page.episodes[1].backup_url);
+ assert(!strcmp(page.episodes[2].url.get(),"http://a.xmcdn.com/hq.mp3"));
+ assert(!strcmp(page.episodes[2].backup_url.get(),"http://a.xmcdn.com/lq.mp3"));
  abort=true;assert(!podcast::fetch_page(51076156,2,abort,page)&&requests[api]==1);
  abort=false;responses[api][0].truncated=true;
  assert(!podcast::fetch_page(51076156,2,abort,page));
@@ -227,6 +522,13 @@ int main(){
  char exact[25]{};
  assert(!podcast::audio_url("http://a.xmcdn.com/a.mp3",exact,24));
  assert(podcast::audio_url("http://a.xmcdn.com/a.mp3",exact,25)&&!strcmp(exact,"http://a.xmcdn.com/a.mp3"));
+ std::string signed_url = "http://a.xmcdn.com/test.mp3?token=";
+ signed_url.resize(2047, 'x');
+ std::string oversized = signed_url + 'y';
+ responses[api] = {{"{\"tracks\" \n :\t { \"list\" : [{\"trackId\":1,\"title\":\"signed\",\"playUrl64\":\"" +
+                   signed_url + "\",\"playUrl32\":\"" + oversized + "\"}],\"totalCount\":1}}", "application/json"}};
+ assert(podcast::fetch_page(51076156,2,abort,page) && page.count == 1);
+ assert(page.episodes[0].url && page.episodes[0].url.get() == signed_url && !page.episodes[0].backup_url);
  const std::string search="http://search.ximalaya.com/front/v1?kw=%E6%92%AD%E5%AE%A2&core=album&page=1&rows=8";
  const std::string programs=R"json({"response":{"docs":[
  {"id":1,"title":"Studio FM Extra","play":1,"tracks":3},

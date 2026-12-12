@@ -1,6 +1,8 @@
 pywebview>=5.3
 pystray>=0.19.5
 pillow>=10.4.0
+zxing-cpp>=2.3,<4
 sounddevice>=0.4.7
 pyserial>=3.5
 pythonnet>=3.0
+qqmusic-api-python==0.9.0

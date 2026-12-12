@@ -30,6 +30,37 @@
     pointer-events: none;
     overflow: hidden;
   }
+  #key-glyphs {
+    position: fixed;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+  }
+  #key-glyphs span {
+    position: absolute;
+    color: #704735;
+    font-size: clamp(15px, 5.8vmin, 26px);
+    font-weight: 800;
+    line-height: 1;
+    -webkit-text-stroke: 3px #fff8ec;
+    paint-order: stroke fill;
+    filter: drop-shadow(0 1px 1px #4b2b2299);
+    transform-origin: center bottom;
+    animation: key-hop 620ms ease-out both;
+  }
+  @keyframes key-hop {
+    0%   { transform: translate(-50%, -65%) scale(0.5); opacity: 0.4; }
+    28%  { transform: translate(-50%, -135%) scale(1.12); opacity: 1; }
+    68%  { opacity: 1; }
+    100% { transform: translate(calc(-50% + var(--drift)), -265%) scale(0.92); opacity: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #key-glyphs span { animation: key-fade 350ms ease-out both; }
+    @keyframes key-fade {
+      from { transform: translate(-50%, -110%); opacity: 1; }
+      to   { transform: translate(-50%, -110%); opacity: 0; }
+    }
+  }
   .speech-bubble {
     position: absolute;
     left: 8px;
@@ -159,6 +190,9 @@
   }
   #ctxMenu {
     position: fixed;
+    box-sizing: border-box;
+    max-height: calc(100% - 16px);
+    overflow-y: auto;
     min-width: 162px;
     padding: 6px;
     border-radius: 14px;
@@ -177,6 +211,7 @@
   #ctxMenu.open { display: flex; }
   .menu-item {
     display: flex;
+    flex-shrink: 0;
     align-items: center;
     justify-content: space-between;
     padding: 6px 10px;
@@ -195,6 +230,7 @@
 </head>
 <body>
   <canvas id="stage"></canvas>
+  <div id="key-glyphs" aria-hidden="true"></div>
   <div id="bubbleLayer">
     <div id="speechBubble" class="speech-bubble">
       <div id="bubbleLines" class="bubble-lines"></div>
