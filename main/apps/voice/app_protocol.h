@@ -26,6 +26,8 @@ void app_protocol_dispatch_event(const app_event_t *ev);
 size_t app_protocol_device_hello(char *buf, size_t cap, int proto);
 size_t app_protocol_voice_start(char *buf, size_t cap, const char *audio_format);
 size_t app_protocol_voice_end(char *buf, size_t cap);
+// AUTO 模式短按锁存:{"event":"voice.latch"},伴侣据此改用点按注入
+size_t app_protocol_voice_latch(char *buf, size_t cap);
 // 上行按键动作(enter/clear,PC client 执行注入;见 key-remap 任务)
 size_t app_protocol_key_action(char *buf, size_t cap, app_key_action_t action);
 // decision: app_approval_decision_t (approve/reject/details)

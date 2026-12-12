@@ -108,6 +108,7 @@ static SemaphoreHandle_t s_ring_empty_sem;
 static volatile bool s_active = false;
 static volatile bool s_worker_busy = false;  // audio_worker 是否仍在阻塞读中(供 stop/cancel 等待)
 static volatile uint16_t s_peak = 0;
+static volatile uint16_t s_rms = 0;          // 最近一块的 RMS 采样(设备侧静音判定用)
 static bool s_drop_active = false;           // 共享丢帧标志:采集/发送两侧共用一个边沿
 // 丢帧计数由两个 worker(采集环满/发送失败)++、app task 取走——单核下 ++ 非原子,
 // 用临界区保护(微秒级,不阻塞实时性)。
@@ -311,7 +312,7 @@ bool audio_streamer_deinit(void) {
     vSemaphoreDelete(s_worker_exit_sem); s_worker_exit_sem = NULL;
     vSemaphoreDelete(s_ring_empty_sem); s_ring_empty_sem = NULL;
     stream_memory_free();
-    s_ring_items = 0; s_peak = 0;
+    s_ring_items = 0; s_peak = 0; s_rms = 0;
     ESP_LOGI(TAG, "Voice pipeline released: %u bytes", (unsigned)(sizeof(stream_memory_t) + 3072 + 4096 + RING_BYTES + CHUNK_ITEM_BYTES));
     return true;
 }
@@ -325,6 +326,7 @@ esp_err_t audio_streamer_start(void) {
     s_session_token++;
     s_active = true;
     s_peak = 0;
+    s_rms = 0;
     s_drop_active = false;
     s_drop_count = 0;
     // ADPCM 自适应复位由 ble_worker 消费(token 变化检测,不在本任务碰编码
@@ -374,6 +376,7 @@ void audio_streamer_release_audio(void) {
 }
 
 uint16_t audio_streamer_peak(void) { return s_peak; }
+uint16_t audio_streamer_rms(void) { return s_rms; }
 
 uint32_t audio_streamer_take_drops(void) {
     portENTER_CRITICAL(&s_drop_mux);
@@ -418,13 +421,26 @@ static void audio_worker(void *arg) {
             // 峰值采样(UI 音量条)。先升 int32 再取负:
             // int16 的 -32768 直接取负是有符号溢出(UB)。
             const int16_t *p = (const int16_t *)(s_chunk + 4);
+            const size_t n_samples = CHUNK_BYTES / 2;
             uint16_t peak = 0;
-            for (size_t i = 0; i < CHUNK_BYTES / 2; i++) {
+            uint64_t sum_sq = 0;
+            for (size_t i = 0; i < n_samples; i++) {
                 int32_t v = p[i];
                 uint16_t a = (uint16_t)(v < 0 ? -v : v);
                 if (a > peak) peak = a;
+                sum_sq += (uint32_t)(v * v);
             }
             s_peak = peak;
+            // 块 RMS:峰值对底噪尖峰过于敏感,静音判定用 RMS 更稳。
+            uint32_t mean_sq = (uint32_t)(sum_sq / (n_samples ? n_samples : 1));
+            uint32_t r = 0;
+            if (mean_sq > 0) {
+                // 整数平方根(牛顿迭代),避免每个块拉浮点。
+                uint32_t x = mean_sq, y = (x + 1) / 2;
+                while (y < x) { x = y; y = (x + mean_sq / x) / 2; }
+                r = x;
+            }
+            s_rms = (uint16_t)(r > 0xFFFFu ? 0xFFFFu : r);
 
             // 盖会话 token(item 头),与块一起入环
             *(uint32_t *)s_chunk = my_token;
