@@ -48,6 +48,8 @@ _K_STEP = (
     15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767,
 )
 _K_INDEX_DELTA = (-1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8)
+TAP_HOLD_SEC = 0.05  # injected "tap" stays down this long, like a real key press
+INJECT_GUARD_SEC = 0.5  # ignore our own injected keys for this long afterwards
 
 KEY_MAP = {
     "right-shift": (0xA1, 0x36, False),
@@ -248,9 +250,16 @@ class _KeyInjector:
         _send_key_vk(vk, scan, ext, False)
         _send_key_vk(vk, scan, ext, True)
 
+    def tap(self) -> None:
+        """One short press, independent of the configured mode."""
+        self._tap_once()
+
     def _tap_once(self) -> None:
+        # Keep the key held for a few ms. An instantaneous down+up is dropped by
+        # some apps' hotkey handlers, which then only ever see the "start" press.
         for _, vk, scan, ext in self._keys:
             _send_key_vk(vk, scan, ext, False)
+        time.sleep(TAP_HOLD_SEC)
         for _, vk, scan, ext in reversed(self._keys):
             _send_key_vk(vk, scan, ext, True)
 
@@ -269,6 +278,11 @@ class _PcHotkeyWatcher:
     def set_spec(self, spec: str) -> None:
         keys = resolve_key_spec(spec)
         self._watch_vks = {vk for _, vk, _, _ in keys}
+        self._down_since = None
+        self._active = False
+        self._aborted = False
+
+    def reset(self) -> None:
         self._down_since = None
         self._active = False
         self._aborted = False
@@ -297,7 +311,10 @@ class _PcHotkeyWatcher:
         if not self._active and self._other_key_down():
             self._aborted = True
             return None
-        if now - self._down_since >= 0.12:
+        # Single-key hotkeys need a lower threshold: a quick tap can be shorter
+        # than 120 ms, and the poll loop may only sample it once.
+        threshold = 0.06 if len(self._watch_vks) <= 1 else 0.12
+        if now - self._down_since >= threshold:
             self._active = True
             return True
         return None
@@ -476,6 +493,10 @@ class VoiceEngine:
         self._session: VoiceSession | None = None
         self._owns_injection = False
         self._injection_released_at = float("-inf")
+        # Keys we injected ourselves must never be read back as a user PTT press.
+        self._inject_guard_until = 0.0
+        # Device decided this gesture was a tap: close the held key and toggle at end.
+        self._latch_session = False
         self._output_dir = output_dir or (Path(__file__).resolve().parent.parent / "output")
         self._enabled = True
         self._config = {
@@ -576,6 +597,13 @@ class VoiceEngine:
             self._injector.stop()
             self._injection_released_at = time.monotonic()
             self._owns_injection = False
+            self._inject_guard_until = time.monotonic() + INJECT_GUARD_SEC
+        elif self._latch_session:
+            # AUTO short press: the target app was toggled on by a tap, so a second
+            # tap is what ends it.
+            self._injector.tap()
+            self._latch_session = False
+            self._inject_guard_until = time.monotonic() + INJECT_GUARD_SEC
         self._pc_ptt_session = False
         if self._recording:
             self._recording = False
@@ -644,6 +672,7 @@ class VoiceEngine:
                 self._injector.set_config(str(self._config["hotkey_key"]), str(self._config["hotkey_mode"]))
             if changed & {"hotkey_key", "pc_ptt"}:
                 self._release_pc_key()
+                self._latch_session = False
                 self._pc_watcher.set_spec(str(self._config["hotkey_key"]))
             if "audio_device" in changed:
                 if self._sink is not None:
@@ -830,6 +859,10 @@ class VoiceEngine:
         self._last_pc_ptt_tx = 0.0
 
     def _poll_pc_hotkey(self, now: float, peer: tuple[str, int] | None) -> None:
+        if now < self._inject_guard_until:
+            # Our own injected hotkey is still echoing on the keyboard queue.
+            self._pc_watcher.reset()
+            return
         active = self._pc_watcher.poll(now)
         if active is None or (active and now - self._last_pc_ptt_tx < 0.48):
             return
@@ -887,6 +920,7 @@ class VoiceEngine:
         if inject and self._can_inject_keys() and not self._pc_ptt_session and not self._owns_injection:
             self._owns_injection = True
             self._injector.start()
+            self._inject_guard_until = time.monotonic() + INJECT_GUARD_SEC
 
     def _can_inject_keys(self) -> bool:
         return self._config["voice_mode"] == "cable" and bool(self._config["inject_enabled"])
@@ -927,6 +961,15 @@ class VoiceEngine:
                         if not self._enabled:
                             continue
                         self._start_recording(peer_addr, source, inject_flag, ev_text)
+                elif etype == "voice.latch":
+                    # AUTO mode: the device decided this was a short press. Release
+                    # the held key now so the target app sees a tap, not a hold.
+                    with self._lock:
+                        if self._owns_injection:
+                            self._injector.stop()
+                            self._owns_injection = False
+                            self._latch_session = True
+                            self._inject_guard_until = time.monotonic() + INJECT_GUARD_SEC
                 elif etype == "voice.end":
                     with self._lock:
                         self._finish_recording("语音结束")
@@ -936,6 +979,7 @@ class VoiceEngine:
                 elif etype == "key.action" and ev.get("action") == "enter":
                     if self._can_inject_keys():
                         self._injector.click_enter()
+                        self._inject_guard_until = time.monotonic() + INJECT_GUARD_SEC
         except Exception:
             pass
 
