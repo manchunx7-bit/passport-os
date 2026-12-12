@@ -878,6 +878,7 @@
                 <div id="deviceVoiceMode" class="segmented" role="group" aria-label="设备上键录音方式">
                   <button class="seg-btn" data-mode="hold" aria-pressed="false" disabled type="button">按住说话</button>
                   <button class="seg-btn" data-mode="tap" aria-pressed="false" disabled type="button">点按切换</button>
+                  <button class="seg-btn" data-mode="auto" aria-pressed="false" disabled type="button">自动</button>
                 </div>
               </div>
               <div class="setting-row">
@@ -890,6 +891,8 @@
                   <option value="f9">F9</option>
                   <option value="f10">F10</option>
                   <option value="win+h">Win + H</option>
+                  <option value="left-win+left-ctrl">左 Win + 左 Ctrl</option>
+                  <option value="left-win+left-alt">左 Win + 左 Alt</option>
                 </select>
               </div>
               <div class="setting-row">
@@ -902,6 +905,13 @@
               <div class="setting-row">
                 <div class="row-label"><span class="row-title">电脑快捷键唤醒收音</span></div>
                 <button id="pcPttSwitch" class="apple-switch" role="switch" aria-label="电脑快捷键唤醒收音" aria-checked="false" disabled type="button"></button>
+              </div>
+              <div class="setting-row">
+                <div class="row-label">
+                  <span class="row-title">跟随 OpenLess 设置</span>
+                  <span id="openlessHint" class="row-desc">自动读取它的录音快捷键与录音方式</span>
+                </div>
+                <button id="followOpenlessSwitch" class="apple-switch" role="switch" aria-checked="true" type="button"></button>
               </div>
               <div class="setting-row">
                 <span class="row-title">硬件说话自动唤起输入法</span>
@@ -1833,7 +1843,8 @@ import { CHARACTER_META, CHARACTER_ORDER } from '/assets/pet/pet_characters.js';
 
   const voiceSwitches = {
     autoVirtualMicSwitch: 'auto_virtual_mic', ignoreSysSettingsSwitch: 'ignore_system_settings',
-    pcPttSwitch: 'pc_ptt', injectSwitch: 'inject_enabled'
+    pcPttSwitch: 'pc_ptt', injectSwitch: 'inject_enabled',
+    followOpenlessSwitch: 'follow_openless'
   };
   let pendingVoiceConfig = null;
   function renderVoiceConfig(data) {
@@ -1851,6 +1862,15 @@ import { CHARACTER_META, CHARACTER_ORDER } from '/assets/pet/pet_characters.js';
     }
     $('hotkeySelect').value = cfg.hotkey_key || '';
     $('hotkeySelect').disabled = busy;
+    // 跟随 OpenLess 时快捷键与录音方式由对方配置决定,这里只读展示。
+    const follow = cfg.follow_openless !== false;
+    const ol = cfg.openless || {};
+    const locked = follow && Boolean(ol.found);
+    $('openlessHint').textContent = !follow ? '手动配置快捷键与注入方式'
+      : ol.found ? `已同步：${ol.hotkey_key} · ${ol.raw_mode || ol.hotkey_mode}`
+      : '未找到 OpenLess 配置，暂用手动设置';
+    $('hotkeySelect').disabled = busy || locked;
+    for (const b of $('pttModeSeg').querySelectorAll('button')) b.disabled = busy || locked;
   }
   async function saveVoiceSetting(key, value) {
     if (pendingVoiceConfig || studioService !== 'ready' || !lastState?.voice?.config) return;
@@ -1883,14 +1903,29 @@ import { CHARACTER_META, CHARACTER_ORDER } from '/assets/pet/pet_characters.js';
   }
   $('hotkeySelect').onchange = (event) => saveVoiceSetting('hotkey_key', event.target.value);
   let savingVoiceMode = false;
+  const DEVICE_VOICE_MODES = ['hold', 'tap', 'auto'];
+  const DEVICE_VOICE_HINTS = {
+    hold: '按住上键录音，松开结束',
+    tap: '按一下开始，再按一下结束',
+    auto: '短按切换、长按按住，静音 3 秒自动结束',
+  };
+  function deviceVoiceModeOf(status) {
+    if (!status) return null;
+    // 新固件报 voice_mode(0/1/2)；旧固件只有 voice_tap，按 0/1 处理。
+    if (typeof status.voice_mode === 'number') {
+      return DEVICE_VOICE_MODES[status.voice_mode] || null;
+    }
+    if (typeof status.voice_tap === 'boolean') return status.voice_tap ? 'tap' : 'hold';
+    return null;
+  }
   function renderDeviceVoiceMode() {
     const dev = lastState?.device;
-    const tap = dev?.status?.voice_tap;
-    const ready = dev?.online && !deviceNeedsPairing(dev) && typeof tap === 'boolean';
+    const mode = deviceVoiceModeOf(dev?.status);
+    const ready = Boolean(dev?.online) && !deviceNeedsPairing(dev) && mode !== null;
     $('deviceVoiceModeHint').textContent = !dev?.online ? '等待设备连接' : deviceNeedsPairing(dev) ? '请先配对设备' :
-      !ready ? '请更新设备固件' : savingVoiceMode ? '正在保存…' : tap ? '按一下开始，再按一下结束' : '按住上键录音，松开结束';
+      !ready ? '请更新设备固件' : savingVoiceMode ? '正在保存…' : DEVICE_VOICE_HINTS[mode];
     for (const b of $('deviceVoiceMode').querySelectorAll('button')) {
-      const selected = Boolean(ready && (b.dataset.mode === 'tap') === tap);
+      const selected = Boolean(ready && b.dataset.mode === mode);
       b.disabled = !ready || savingVoiceMode;
       b.classList.toggle('active', selected);
       b.setAttribute('aria-pressed', String(selected));
@@ -1899,13 +1934,22 @@ import { CHARACTER_META, CHARACTER_ORDER } from '/assets/pet/pet_characters.js';
   $('deviceVoiceMode').addEventListener('click', async (event) => {
     const b = event.target.closest('button');
     if (!b || b.disabled || b.getAttribute('aria-pressed') === 'true') return;
-    const tap = b.dataset.mode === 'tap';
+    const mode = b.dataset.mode;
+    const index = DEVICE_VOICE_MODES.indexOf(mode);
+    if (index < 0) return;
+    const legacy = typeof lastState?.device?.status?.voice_mode !== 'number';
+    if (mode === 'auto' && legacy) {
+      showToast('设备固件不支持自动模式，请先升级固件');
+      return;
+    }
     savingVoiceMode = true;
     renderDeviceVoiceMode();
     try {
-      const res = await apiPost('/api/remote/settings', { voice_tap: tap });
-      if (res.ok && res.voice_tap === tap) {
-        lastState.device.status.voice_tap = tap;
+      const res = await apiPost('/api/remote/settings', legacy ? { voice_tap: index === 1 } : { voice_mode: index });
+      const confirmed = legacy ? res.voice_tap === (index === 1) : res.voice_mode === index;
+      if (res.ok && confirmed) {
+        if (legacy) lastState.device.status.voice_tap = index === 1;
+        else lastState.device.status.voice_mode = index;
         showToast('设备录音方式已保存');
       } else showToast(remoteErrors[res.error] || '设备未确认录音方式');
     } catch (_) { showToast(remoteErrors.timeout); }

@@ -356,6 +356,7 @@ void handle_status_or_discover(const cJSON *root, const cJSON *id_item,
     cJSON_AddNumberToObject(rep, "timeout", settings_get_timeout());
     cJSON_AddBoolToObject(rep, "key_sound", settings_get_key_sound());
     cJSON_AddBoolToObject(rep, "voice_tap", settings_get_voice_tap());
+    cJSON_AddNumberToObject(rep, "voice_mode", settings_get_voice_mode());
     cJSON_AddNumberToObject(rep, "app", static_cast<int>(app_registry_get_active()));
     cJSON_AddBoolToObject(rep, "screen_on", app_registry_screen_is_on());
     cJSON_AddNumberToObject(rep, "manageable_apps", app_registry_manageable_mask());
@@ -423,6 +424,10 @@ void handle_settings_set(const cJSON *root, const cJSON *id_item,
     }
     const cJSON *tap = cJSON_GetObjectItemCaseSensitive(root, "voice_tap");
     if (tap) ok = ok && cJSON_IsBool(tap) && settings_save_voice_tap(cJSON_IsTrue(tap));
+    const cJSON *vmode = cJSON_GetObjectItemCaseSensitive(root, "voice_mode");
+    if (cJSON_IsNumber(vmode) && vmode->valueint >= 0 && vmode->valueint < 3) {
+        ok = ok && settings_save_voice_mode(static_cast<uint8_t>(vmode->valueint));
+    }
     const cJSON *ks = cJSON_GetObjectItemCaseSensitive(root, "key_sound");
     if (cJSON_IsBool(ks)) {
         ok = ok && settings_save_key_sound(cJSON_IsTrue(ks));
@@ -436,6 +441,7 @@ void handle_settings_set(const cJSON *root, const cJSON *id_item,
         cJSON_AddNumberToObject(rep, "timeout", settings_get_timeout());
         cJSON_AddBoolToObject(rep, "key_sound", settings_get_key_sound());
         cJSON_AddBoolToObject(rep, "voice_tap", settings_get_voice_tap());
+        cJSON_AddNumberToObject(rep, "voice_mode", settings_get_voice_mode());
     }
     send_json_reply(peer, peer_len, rep);
 }

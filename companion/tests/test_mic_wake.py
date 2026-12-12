@@ -151,5 +151,74 @@ class MicWakeTests(unittest.TestCase):
         self.assertEqual(self.engine.send_external_ptt.call_args_list, [mock.call(True), mock.call(False), mock.call(False)])
 
 
+    def _voice_state(self, recording):
+        return mock.Mock(return_value={**self.wave, 'recording': recording})
+
+    def test_windows_mic_demand_still_opens_bg_mic_outside_the_voice_app(self):
+        self.status['status'] = {'app': 0, 'bg_mic_ready': True}
+        self.apps.append('call.exe')
+        state = self.studio._sync_pc_mic()
+        self.assertTrue(state['active'])
+        self.assertEqual(state['mode'], 'bg_mic')
+        self.assertEqual(state['reason'], 'windows_app')
+
+    def test_tap_mode_latches_until_the_next_press(self):
+        self.studio.cfg['voice']['hotkey_mode'] = 'tap'
+        self.studio._on_pc_hotkey_ptt(True)
+        self.assertEqual(self.studio._sync_pc_mic()['mode'], 'bg_mic')
+        self.studio._on_pc_hotkey_ptt(False)  # release must not end a latched session
+        self.assertTrue(self.studio._sync_pc_mic()['active'])
+        self.studio._on_pc_hotkey_ptt(True)   # second press stops it
+        self.assertFalse(self.studio._sync_pc_mic()['active'])
+
+    def test_single_key_hotkey_accepts_a_quick_tap(self):
+        watcher = _PcHotkeyWatcher('f9', lambda vk: vk == 0x78)
+        self.assertIsNone(watcher.poll(1.0))
+        self.assertIs(watcher.poll(1.07), True)
+
+    def test_voice_latch_releases_the_key_and_taps_once_when_the_session_ends(self):
+        engine = self.studio.voice
+        engine._enabled = True
+        engine._config['inject_enabled'] = True
+        engine._injector = mock.Mock()
+        engine._recording = True
+        engine._owns_injection = True
+        engine._handle_event(b'{"type":"voice.latch"}\n')
+        self.assertTrue(engine._latch_session)
+        self.assertFalse(engine._owns_injection)
+        engine._injector.stop.assert_called_once_with()
+        engine._injector.tap.assert_not_called()
+        engine._handle_event(b'{"type":"voice.end"}\n')
+        engine._injector.tap.assert_called_once_with()
+        self.assertFalse(engine._latch_session)
+        self.assertFalse(engine._recording)
+
+    def test_test_backends_do_not_read_the_real_openless_config(self):
+        self.assertEqual(self.studio._openless_info, {'found': False, 'follow': False})
+
+    def test_device_session_is_not_hijacked_by_windows_mic_demand(self):
+        # 设备自己正在收音时，OpenLess 占用麦克风是结果不是需求，伴侣不该再认领一路。
+        self.studio.voice.snapshot = self._voice_state(True)
+        self.studio.mic_monitor.snapshot = lambda: {'apps': ['OpenLess']}
+        state = self.studio._sync_pc_mic()
+        self.assertFalse(state['active'])
+        self.assertIsNone(self.dev.rpc.call_args)
+        self.assertEqual(self.studio._owned_mode, '')
+
+    def test_device_session_end_keeps_auto_mic_disarmed_until_the_mic_is_released(self):
+        self.studio.voice.snapshot = self._voice_state(True)
+        self.studio.mic_monitor.snapshot = lambda: {'apps': ['OpenLess']}
+        self.studio._sync_pc_mic()
+        # 设备静音收束：会话结束，但 OpenLess 还占着麦克风。
+        self.studio.voice.snapshot = self._voice_state(False)
+        state = self.studio._sync_pc_mic()
+        self.assertFalse(state['active'])
+        self.assertIsNone(self.dev.rpc.call_args)
+        self.assertFalse(self.studio._demand_armed)
+        # 麦克风占用真正归零之后才重新允许自动开麦。
+        self.studio.mic_monitor.snapshot = lambda: {'apps': []}
+        self.studio._sync_pc_mic()
+        self.assertTrue(self.studio._demand_armed)
+
 if __name__ == '__main__':
     unittest.main()

@@ -45,6 +45,7 @@ void audio_streamer_drain(uint32_t ms);
 bool audio_streamer_active(void);
 void audio_streamer_release_audio(void);
 uint16_t audio_streamer_peak(void);    // 最近一块的峰值采样(UI 音量条用)
+uint16_t audio_streamer_rms(void);     // 最近一块的 RMS 采样(设备侧静音判定用)
 // 读走本会话(自上次 start)累计丢帧数并清零。main.c 在 SEND_VOICE_END 的 drain 之后
 // 取走(采集已停 + 环已排空,计数稳定),随 voice.end 后的 status 帧上报 Mac(掉帧对账)。
 uint32_t audio_streamer_take_drops(void);

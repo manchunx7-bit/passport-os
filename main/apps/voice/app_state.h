@@ -14,7 +14,10 @@ typedef struct {
     bool panel_on;
     bool stream_started;
     bool tap_mode;          // Device preference for the next recording.
+    uint8_t voice_mode;     // app_voice_mode_t: 0 hold / 1 tap / 2 auto
     bool session_tap;       // Latched until the current recording ends.
+    bool session_auto;      // AUTO 模式会话,松手后等 CLICK/LONG 再决定
+    uint64_t auto_release_ms; // AUTO 模式松手时刻(0 = 未松手);超宽限即按"按住"收尾
     bool tap_key_down;      // Suppress repeated PRESS for one physical gesture.
     bool pc_ptt;            // 当前录音由电脑热键(pc.ptt)发起,需持续续期
     uint64_t pc_ptt_ms;     // 最近一次 pc.ptt active=true 的时刻
