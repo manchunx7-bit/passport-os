@@ -7,7 +7,7 @@
 **把 FoloToy AI Passport 打造成顺手好用的随身智能终端与桌面伴侣**
 
 <p>
-  <a href="docs/release-rc63.md"><img src="https://img.shields.io/badge/Version-v0.2.0--rc.63-16a34a?style=flat-square" alt="Version v0.2.0-rc.63" /></a>
+  <a href="docs/release-rc71.md"><img src="https://img.shields.io/badge/Version-v0.2.0--rc.71-16a34a?style=flat-square" alt="Version v0.2.0-rc.71" /></a>
   <img src="https://img.shields.io/badge/Hardware-ESP32--C3%20%7C%208%20MB%20Flash-2563eb?style=flat-square" alt="ESP32-C3 8 MB Flash" />
   <img src="https://img.shields.io/badge/Companion-Windows%2010%2F11-0891b2?style=flat-square" alt="Windows 10/11 Companion" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-6b7280?style=flat-square" alt="License MIT" /></a>
@@ -23,7 +23,7 @@
 
 Passport OS 是专为 **FoloToy AI Passport**（ESP32-C3、8 MB Flash）打造的开源固件，将 **首页底座 + 15 款日常应用 + 5 套主题 + 26 项小智语音工具** 集成于一体，并配套开源了 Windows 电脑伴侣 **AI Passport Studio**。
 
-> 当前版本：**`v0.2.0-rc.63`** · [获取预编译固件](https://ai-passport.folotoy.cn/plays/438/?v=5579-4) · [更新说明](docs/release-rc63.md)
+> 当前版本：**`v0.2.0-rc.71`** · [获取预编译固件](https://ai-passport.folotoy.cn/plays/438/?v=5579-4) · [更新说明](docs/release-rc71.md)
 
 ## 核心功能
 
