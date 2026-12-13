@@ -2,6 +2,7 @@
 
 #include "app_fonts.h"
 #include "bsp_display.h"
+#include "esp_log.h"
 #include "lvgl.h"
 #include "ui_pixel.h"
 
@@ -22,9 +23,10 @@ struct HaloRing {
     lv_opa_t bright;  // 呼吸最亮 / 按住说话时常亮
 };
 constexpr HaloRing kHaloRings[] = {
-    {28, 30, 70},     // 外:12% ~ 27%
+    {26, 40, 85},     // 外:16% ~ 33%  —— 尺寸取 26 而不是 28:28px 会让 y 算成 -1,
+                      //                   越过屏幕顶边后整层都画不出来(实测只剩 20px 那圈)
     {20, 70, 120},    // 中:27% ~ 47%
-    {14, 110, 165},   // 内:43% ~ 65%
+    {14, 105, 165},   // 内:41% ~ 65%
 };
 constexpr int kHaloCount = static_cast<int>(sizeof(kHaloRings) / sizeof(kHaloRings[0]));
 lv_obj_t *s_mic_halo[kHaloCount] = {};
@@ -140,6 +142,9 @@ bool system_overlay_mic_badge(bool active, bool hw_ptt) {
             lv_obj_set_style_border_width(h, 0, 0);
             lv_obj_set_style_pad_all(h, 0, 0);
             s_mic_halo[i] = h;
+            // 光晕尺寸必须能落在屏幕内:y 为负时整层会被跳过(28px 那次就是这么丢的)。
+            ESP_LOGI("overlay", "mic halo %d: size=%d pos=(%d,%d) opa=%d",
+                     i, size, kMicDotX - pad, kMicDotY - pad, (int)kHaloRings[i].dim);
         }
 
         s_mic_dot = lv_obj_create(lv_layer_top());
