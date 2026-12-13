@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import threading
@@ -191,6 +192,39 @@ def _save_config(cfg: dict[str, Any]) -> bool:
                     tmp.unlink()
                 except OSError:
                     pass
+
+
+def relaunch_command() -> list[str]:
+    """重启时用来原样拉起自己的命令行(保留 --port 之类的参数)。"""
+    if getattr(sys, "frozen", False):
+        return [sys.executable]
+    return [sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]]
+
+
+# 独立进程等待本进程退出后再拉起新实例:直接 Popen 会和旧进程抢 HTTP 端口,
+# 表现为新窗口一闪而过、旧进程还在。DETACHED_PROCESS 让它不挂控制台。
+_RELAUNCH_HELPER = (
+    "import ctypes,subprocess,sys,time;"
+    "pid=int(sys.argv[1]);cwd=sys.argv[2];cmd=sys.argv[3:];"
+    "k=ctypes.windll.kernel32;h=k.OpenProcess(0x00100000,False,pid);"
+    "k.WaitForSingleObject(h,20000) if h else None;"
+    "k.CloseHandle(h) if h else None;"
+    "time.sleep(0.4);"
+    "subprocess.Popen(cmd,cwd=cwd,creationflags=0x00000008|0x00000200)"
+)
+
+_DETACHED = 0x00000008 | 0x00000200
+
+
+def spawn_restart() -> None:
+    """安排一次「本进程退出后自动重启」。调用方随后照常退出。"""
+    cmd = relaunch_command()
+    subprocess.Popen(
+        [sys.executable, "-c", _RELAUNCH_HELPER, str(os.getpid()),
+         str(Path(__file__).resolve().parent), *cmd],
+        creationflags=_DETACHED,
+        close_fds=True,
+    )
 
 
 def build_tray_icon_image(size: int = 64) -> Image.Image:
@@ -1649,6 +1683,18 @@ def run_desktop_app(port: int = 0, browser_only: bool = False, headless_check: b
         if not backend.pet.trigger_action("feed"):
             backend._notify("零食罐空啦", "多敲敲键盘，每 300 键攒一份零食")
 
+    def _tray_restart(icon, item):
+        nonlocal force_quit
+        try:
+            spawn_restart()
+        except Exception as exc:  # 拉起失败就不要退出,否则用户会失去托盘
+            backend._notify("重启失败", str(exc))
+            return
+        backend._notify("正在重新启动", "伴侣会在两秒内自动回来")
+        force_quit = True
+        icon.stop()
+        window.destroy()
+
     def _tray_quit(icon, item):
         nonlocal force_quit
         force_quit = True
@@ -1708,6 +1754,7 @@ def run_desktop_app(port: int = 0, browser_only: bool = False, headless_check: b
             enabled=lambda item: bool(backend.pet.config.get("enabled", True)),
         ),
         pystray.Menu.SEPARATOR,
+        pystray.MenuItem("重新启动伴侣", _tray_restart),
         pystray.MenuItem("退出伴侣", _tray_quit),
     )
     tray_icon = pystray.Icon("ai-passport-studio", build_tray_icon_image(), "AI Passport Studio", tray_menu)
