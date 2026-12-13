@@ -50,7 +50,22 @@ static void key(uint8_t,app_btn_event_t,uint16_t){++keys;if(key_opens_launcher)a
 static netease::Page music_page=netease::Page::Lists;
 static int music_back_calls=0;
 static bool music_back(){++music_back_calls;if(music_page==netease::Page::Lists)return false;music_page=netease::back_page(music_page,true);return true;}
-static passport_app_t app(passport_app_id_t id){passport_app_t a{};a.id=id;a.name="test";a.start=start;a.stop=stop;a.on_key=key;a.prepare_stop=prepare;if(id==APP_ID_NETEASE)a.on_back=music_back;return a;}
+// 稳定功能身份:真实应用都有 en_name,这里给会被隐藏的假应用补上同名键,
+// 让"按名字迁移"的路径能被真正测到。
+static const char *mock_feature_key(passport_app_id_t id){
+ switch(id){
+  case APP_ID_TETRIS:return "TETRIS";
+  case APP_ID_GAME:return "WHY BARKING";
+  case APP_ID_SOUND_JUMP:return "SOUND_JUMP";
+  case APP_ID_MUSE:return "MUSE";
+  case APP_ID_NETEASE:return "MUSIC";
+  case APP_ID_QQ_MUSIC:return "QQ MUSIC";
+  case APP_ID_REMINDERS:return "REMINDERS";
+  case APP_ID_SETTINGS:return "SETTINGS";
+  default:return nullptr;
+ }
+}
+static passport_app_t app(passport_app_id_t id){passport_app_t a{};a.id=id;a.name="test";a.en_name=mock_feature_key(id);a.start=start;a.stop=stop;a.on_key=key;a.prepare_stop=prepare;if(id==APP_ID_NETEASE)a.on_back=music_back;return a;}
 const passport_app_t g_radio_app=app(APP_ID_RADIO),g_voice_app=app(APP_ID_VOICE),g_xiaozhi_app=app(APP_ID_XIAOZHI),
  g_wifi_app=app(APP_ID_WIFI),g_settings_app=app(APP_ID_SETTINGS),g_home_app=app(APP_ID_HOME),g_game_app=app(APP_ID_GAME),
  g_tetris_app=app(APP_ID_TETRIS),g_stopwatch_app=app(APP_ID_STOPWATCH),g_sound_jump_app=app(APP_ID_SOUND_JUMP),g_muse_app=app(APP_ID_MUSE),g_pomodoro_app=app(APP_ID_POMODORO),
@@ -490,6 +505,9 @@ int main(){
  // Feature visibility is persisted by stable identity (en_name), not by enum bit:
  // an upstream release that inserts an app shifts every bit and would otherwise
  // hide the wrong feature after an upgrade.
+ s_disabled=0;saved_mask=0;saved_hidden[0]='\0';saved_ver=0;
+ load_app_preferences();
+ assert(app_registry_disabled_mask()==0);
  assert(!app_registry_set_enabled(APP_ID_TETRIS,false));
  assert(std::strstr(saved_hidden,"TETRIS")&&!std::strstr(saved_hidden,"SOUND_JUMP"));
  const uint32_t tetris_bit=1u<<APP_ID_TETRIS;

@@ -507,6 +507,11 @@ uint32_t app_registry_disabled_mask(void) { return s_disabled.load(); }
 const char *app_registry_set_enabled(passport_app_id_t id, bool enabled) {
     if (static_cast<unsigned>(id) >= APP_ID_COUNT || !(app_registry_manageable_mask() & (1u << id)))
         return "unsupported_app";
+    // 没有 en_name 就没有稳定身份,存下去升级后可能错位到别的应用。
+    if (!stable_feature_key(app_registry_get_by_id(id))) {
+        ESP_LOGW(TAG, "App %d has no stable key; visibility change rejected", static_cast<int>(id));
+        return "unsupported_app";
+    }
     SwitchGuard guard;
     if (!guard.try_take(0)) return "busy";
     if (disabled(id) == !enabled) return nullptr;  // Idempotent after a lost UDP reply.
