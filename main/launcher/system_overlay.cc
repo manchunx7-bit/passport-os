@@ -10,8 +10,30 @@ namespace {
 lv_obj_t *s_card;
 lv_obj_t *s_label;
 lv_timer_t *s_timer;
-lv_obj_t *s_mic_badge = nullptr;
-lv_obj_t *s_mic_lbl = nullptr;
+lv_obj_t *s_mic_dot = nullptr;
+lv_timer_t *s_mic_blink = nullptr;
+bool s_mic_steady = false;
+bool s_mic_lit = true;
+
+// 状态栏右侧:电池描边 200..224 + 右缘触点 224..227,240 宽屏只剩 13 px,
+// 所以点放 230..236(右留 4 px),垂直居中在 26 px 顶栏里。
+constexpr int kMicDotSize = 6;
+constexpr int kMicDotX = 230;
+constexpr int kMicDotY = 9;
+constexpr uint32_t kMicDotColor = 0xFF3B30;  // 收音中=红,和录音/通话指示的通用语义一致
+constexpr uint32_t kMicBlinkMs = 450;
+
+void mic_dot_delete() {
+    if (s_mic_blink) { lv_timer_delete(s_mic_blink); s_mic_blink = nullptr; }
+    if (s_mic_dot) { lv_obj_delete(s_mic_dot); s_mic_dot = nullptr; }
+    s_mic_lit = true;
+}
+
+void mic_dot_blink(lv_timer_t *) {
+    if (!s_mic_dot) return;
+    s_mic_lit = !s_mic_lit;
+    lv_obj_set_style_opa(s_mic_dot, (s_mic_steady || s_mic_lit) ? LV_OPA_COVER : LV_OPA_20, 0);
+}
 
 void delete_card() {
     if (s_timer) { lv_timer_delete(s_timer); s_timer = nullptr; }
@@ -58,43 +80,28 @@ void system_overlay_hide(void) {
 bool system_overlay_mic_badge(bool active, bool hw_ptt) {
     if (!bsp_lvgl_lock(200)) return false;
     if (!active) {
-        if (s_mic_badge) {
-            lv_obj_delete(s_mic_badge);
-            s_mic_badge = nullptr;
-            s_mic_lbl = nullptr;
-        }
+        mic_dot_delete();
         bsp_lvgl_unlock();
         return true;
     }
-    if (!s_mic_badge) {
-        s_mic_badge = lv_obj_create(lv_layer_top());
-        lv_obj_remove_flag(s_mic_badge, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_set_size(s_mic_badge, LV_SIZE_CONTENT, 24);
-        lv_obj_set_style_radius(s_mic_badge, 12, 0);
-        lv_obj_set_style_bg_color(s_mic_badge, lv_color_hex(0x280B0C), 0);
-        lv_obj_set_style_bg_opa(s_mic_badge, LV_OPA_COVER, 0);
-        lv_obj_set_style_border_color(s_mic_badge, lv_color_hex(0xFF3B30), 0);
-        lv_obj_set_style_border_width(s_mic_badge, 1, 0);
-        lv_obj_set_style_pad_hor(s_mic_badge, 10, 0);
-        lv_obj_set_style_pad_ver(s_mic_badge, 2, 0);
-        lv_obj_set_flex_flow(s_mic_badge, LV_FLEX_FLOW_ROW);
-        lv_obj_set_flex_align(s_mic_badge, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        lv_obj_set_style_pad_column(s_mic_badge, 6, 0);
-        lv_obj_align(s_mic_badge, LV_ALIGN_TOP_MID, 0, 4);
-
-        lv_obj_t *dot = lv_obj_create(s_mic_badge);
-        lv_obj_remove_flag(dot, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_set_size(dot, 8, 8);
-        lv_obj_set_style_radius(dot, 4, 0);
-        lv_obj_set_style_bg_color(dot, lv_color_hex(0xFF3B30), 0);
-        lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
-        lv_obj_set_style_border_width(dot, 0, 0);
-
-        s_mic_lbl = ui_pixel_label(s_mic_badge, "", &buddy_font_16, 0xFFFFFF);
+    if (!s_mic_dot) {
+        // 只留一个 6 px 圆点,不再占中上方的横幅:手机上的收音指示就是这个位置和体积。
+        s_mic_dot = lv_obj_create(lv_layer_top());
+        lv_obj_remove_flag(s_mic_dot, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_remove_flag(s_mic_dot, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_size(s_mic_dot, kMicDotSize, kMicDotSize);
+        lv_obj_set_pos(s_mic_dot, kMicDotX, kMicDotY);
+        lv_obj_set_style_radius(s_mic_dot, kMicDotSize / 2, 0);
+        lv_obj_set_style_bg_color(s_mic_dot, lv_color_hex(kMicDotColor), 0);
+        lv_obj_set_style_bg_opa(s_mic_dot, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_width(s_mic_dot, 0, 0);
+        lv_obj_set_style_pad_all(s_mic_dot, 0, 0);
+        s_mic_lit = true;
+        s_mic_blink = lv_timer_create(mic_dot_blink, kMicBlinkMs, nullptr);
     }
-    if (s_mic_lbl) {
-        lv_label_set_text(s_mic_lbl, hw_ptt ? "说话中 松开结束" : "无线麦收音中");
-    }
+    // 按住说话时保持常亮(确认"现在在录"),只是环境收音才闪烁。
+    s_mic_steady = hw_ptt;
+    if (s_mic_steady) lv_obj_set_style_opa(s_mic_dot, LV_OPA_COVER, 0);
     bsp_lvgl_unlock();
     return true;
 }

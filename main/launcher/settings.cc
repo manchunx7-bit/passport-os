@@ -201,6 +201,20 @@ void refresh_ui() {
         lv_label_set_text(s_values[row], value);
     }
     lv_label_set_text(s_values[kResetRow], s_reset_pending ? "再次确定" : "恢复");
+    // 功能选择右侧显示"已开启/总量"(如 9/10):和手机里"已启用 9/10"的读法一致,
+    // 一眼看出还剩几个没开,也不用再进二级页确认。
+    {
+        const uint32_t manageable = app_registry_manageable_mask();
+        const uint32_t hidden = app_registry_disabled_mask() & manageable;
+        unsigned total = 0, shown = 0;
+        for (unsigned bit = 0; bit < 32; ++bit) {
+            if (!(manageable & (1u << bit))) continue;
+            ++total;
+            if (!(hidden & (1u << bit))) ++shown;
+        }
+        std::snprintf(value, sizeof(value), "%u/%u", shown, total);
+        lv_label_set_text(s_values[kFeatureRow], value);
+    }
     static const char *hints[kRowCount] = {
         "确定后上下调音量", "长按下键满亮两分钟",
         "确定切换熄屏时间", "确定切换主题",
