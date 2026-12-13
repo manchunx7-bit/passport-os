@@ -405,7 +405,7 @@ bool persist_app_preferences(uint32_t mask) {
     }
     nvs_handle_t prefs;
     if (nvs_open("system_prefs", NVS_READWRITE, &prefs) != ESP_OK) return false;
-    esp_err_t err = nvs_set_u32(prefs, "disabled_apps", mask);
+    auto err = nvs_set_u32(prefs, "disabled_apps", mask);
     if (err == ESP_OK) err = nvs_set_str(prefs, "hidden_apps", keys);
     if (err == ESP_OK) err = nvs_set_u16(prefs, "hidden_ver", static_cast<uint16_t>(kAppCount));
     if (err == ESP_OK) err = nvs_commit(prefs);
