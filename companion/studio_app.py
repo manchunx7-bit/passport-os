@@ -203,15 +203,20 @@ def relaunch_command() -> list[str]:
 
 # 独立进程等待本进程退出后再拉起新实例:直接 Popen 会和旧进程抢 HTTP 端口,
 # 表现为新窗口一闪而过、旧进程还在。DETACHED_PROCESS 让它不挂控制台。
-_RELAUNCH_HELPER = (
-    "import ctypes,subprocess,sys,time;"
-    "pid=int(sys.argv[1]);cwd=sys.argv[2];cmd=sys.argv[3:];"
-    "k=ctypes.windll.kernel32;h=k.OpenProcess(0x00100000,False,pid);"
-    "k.WaitForSingleObject(h,20000) if h else None;"
-    "k.CloseHandle(h) if h else None;"
-    "time.sleep(0.4);"
-    "subprocess.Popen(cmd,cwd=cwd,creationflags=0x00000008|0x00000200)"
-)
+_RELAUNCH_HELPER = "\n".join([
+    "import ctypes, subprocess, sys, time",
+    "pid = int(sys.argv[1]); cwd = sys.argv[2]; cmd = sys.argv[3:]",
+    "k = ctypes.windll.kernel32",
+    "h = k.OpenProcess(0x00100001, False, pid)",  # SYNCHRONIZE | TERMINATE
+    "if h:",
+    "    if k.WaitForSingleObject(h, 8000) == 0x102:",  # WAIT_TIMEOUT
+    "        k.TerminateProcess(h, 0)",
+    "        k.WaitForSingleObject(h, 5000)",
+    "    k.CloseHandle(h)",
+    # 旧进程若还占着单实例互斥体,新实例只会把旧窗口调到前台就退出,看起来像“重启没反应”。
+    "time.sleep(0.8)",
+    "subprocess.Popen(cmd, cwd=cwd, creationflags=0x00000008 | 0x00000200)",
+])
 
 _DETACHED = 0x00000008 | 0x00000200
 

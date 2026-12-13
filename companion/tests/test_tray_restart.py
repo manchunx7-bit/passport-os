@@ -29,6 +29,13 @@ class RelaunchCommandTests(unittest.TestCase):
         self.assertIn("sys.argv[1]", studio_app._RELAUNCH_HELPER)
         self.assertIn("0x00000008", studio_app._RELAUNCH_HELPER)
 
+    def test_helper_kills_a_stuck_instance_before_relaunching(self):
+        # 旧进程若迟迟不退出,新实例会撞上单实例互斥体、只把旧窗口调到前台就退出,
+        # 表现成“点了重新启动但界面还是卡着的那个”。所以超时后必须强制结束旧进程。
+        helper = studio_app._RELAUNCH_HELPER
+        self.assertIn("TerminateProcess", helper)
+        self.assertLess(helper.index("TerminateProcess"), helper.index("subprocess.Popen"))
+
 
 if __name__ == "__main__":
     unittest.main()

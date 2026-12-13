@@ -3736,9 +3736,19 @@ import { CHARACTER_META, CHARACTER_ORDER } from '/assets/pet/pet_characters.js';
     setTimeout(pollWaveFast, active ? 120 : 600);
   }
 
-  drawHomeCardCanvas($('cardCanvas'));
-  renderState({ device: { online: false } }, 'loading');
+  // 首屏渲染任何一步抛错都不能挡住轮询，否则界面会永久停在「正在连接 Studio 服务…」。
+  try { drawHomeCardCanvas($('cardCanvas')); } catch (error) { console.error('home card draw failed', error); }
+  try {
+    renderState({ device: { online: false } }, 'loading');
+  } catch (error) {
+    console.error('initial renderState failed', error);
+  }
   pollState();
+  // 看门狗：10 秒内没有一次成功状态，就明确提示服务未响应并继续重试，而不是一直假装在连接。
+  setTimeout(() => {
+    if (studioService !== 'loading') return;
+    try { renderState({ device: { online: false } }, 'unavailable'); } catch (_) {}
+  }, 10000);
   pollWaveFast();
   setInterval(() => {
     if (mirrorAuto && !mirrorAfter && activeTab === 'overview') refreshMirrorNow(true);
