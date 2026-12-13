@@ -7,12 +7,13 @@ import math
 import sys
 import time
 import unittest
+from unittest import mock
 
 COMPANION_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(COMPANION_DIR))
 
 from desktop_pet import (  # noqa: E402
-    TREAT_EVERY_KEYS, TREAT_MAX, DesktopPet, PetBrain, extract_hardware_mood, is_fullscreen_app, level_from_dbfs,
+    TREAT_EVERY_KEYS, TREAT_MAX, DesktopPet, PetBrain, _overlay_command, extract_hardware_mood, is_fullscreen_app, level_from_dbfs,
 )
 import pet_sim  # noqa: E402
 from pet_sim import CatSim  # noqa: E402
@@ -413,6 +414,14 @@ class IntegrationTests(unittest.TestCase):
         snap = pet.snapshot()
         self.assertEqual(snap["treats"], 0)
         self.assertEqual(snap["hotkey"], "Ctrl+Alt+P")
+
+    def test_overlay_command_switches_between_script_and_frozen_flag(self) -> None:
+        unfrozen = _overlay_command("http://127.0.0.1:9000/pet")
+        self.assertIsNotNone(unfrozen)
+        self.assertTrue(unfrozen[1].endswith("pet_overlay.py"))
+        with mock.patch.object(sys, "frozen", True, create=True):
+            frozen = _overlay_command("http://127.0.0.1:9000/pet")
+        self.assertEqual(frozen, [sys.executable, "--pet-overlay", "--url", "http://127.0.0.1:9000/pet"])
 
 
 if __name__ == "__main__":

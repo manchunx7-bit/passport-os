@@ -269,10 +269,13 @@ bool RadioSource::reopen_media(bool continuation, bool allow_restart) {
         if (!continuation) {
             if (media_retries_ >= kMaxMediaRetries) break;
             ++media_retries_;
+            retry_mark_ = media_offset_;
             ESP_LOGW(kTag, "Media reconnect at %lu B (%u/%u)", static_cast<unsigned long>(media_offset_),
                      unsigned(media_retries_), unsigned(kMaxMediaRetries));
         }
-        const int timeout = hls_ && media_retries_ < 2 ? kHlsConnectTimeoutMs : kHlsRetryTimeoutMs;
+        // Live HLS keeps its short budgets; a song/episode reconnect gets the
+        // full open budget (DNS + TCP + TLS on a C3 can exceed 2.5 s).
+        const int timeout = !hls_ ? 6000 : media_retries_ < 2 ? kHlsConnectTimeoutMs : kHlsRetryTimeoutMs;
         // An exhausted bounded 206 already points at the final CDN. Issue the
         // next GET over the same connection; only failures reopen the Studio URL.
         if (!request(media_url_, media_offset_, timeout, continuation && range_bytes_ && client_)) {
@@ -391,6 +394,8 @@ int RadioSource::read_body(uint8_t *data, size_t size, bool *restart_prefix) {
                     return -1;
                 }
                 media_offset_ += n;
+                if (media_retries_ && media_offset_ >= retry_mark_ &&
+                    media_offset_ - retry_mark_ >= kRetryRefillBytes) media_retries_ = 0;
             }
             return n;
         }

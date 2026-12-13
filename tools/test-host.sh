@@ -168,8 +168,11 @@ python3 tests/test_companion_api.py
 "${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -Itests/registry_mocks -Imain \
     tests/test_netease_intent.cc main/apps/netease/netease_json.cc -o "$test_dir/netease-intent"
 "$test_dir/netease-intent"
+# With zlib on the host, also inflate the real gzip replies (the device uses ROM tinfl).
+aihot_zlib=()
+if echo '#include <zlib.h>' | "${CXX:-c++}" -x c++ -fsyntax-only - 2>/dev/null; then aihot_zlib=(-DAIHOT_TEST_ZLIB -lz); fi
 "${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -Imain \
-    tests/test_aihot.cc main/apps/netease/netease_json.cc -o "$test_dir/aihot"
+    tests/test_aihot.cc main/apps/netease/netease_json.cc "${aihot_zlib[@]}" -o "$test_dir/aihot"
 "$test_dir/aihot"
 "${CXX:-c++}" -std=c++17 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -Imain     tests/test_speaker_dsp.cc -o "$test_dir/speaker-dsp"
 "$test_dir/speaker-dsp"

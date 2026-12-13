@@ -137,6 +137,13 @@ int64_t s_cfg_fetched_ms = 0;
 bool s_cfg_carried = false;
 int s_connect_failures = 0;
 bool s_wifi_perf = false;
+// 已建立的会话被关闭后进入待命，不再后台重连（见 enter_standby）。
+enum class Standby : uint8_t { Off, Idle, Interrupted };
+Standby s_standby = Standby::Off;
+// Last Idle/Listening/Thinking/Speaking seen. The protocol sets Error or
+// Disconnected before publishing the event, so s_cur_state may already be
+// overwritten when the close is handled.
+State s_last_session_state = State::Idle;
 
 void set_wifi_active_turn(bool active) {
     if (active == s_wifi_perf) return;
@@ -188,9 +195,31 @@ void clear_timers() {
     s_speaking_since_ms = 0;
 }
 
+// 服务器约 60-70 秒关闭一次空闲会话（2026-12-13 COM3 实测，官方行为），说"再见"
+// 也会断开。旧做法 6 秒后后台重连：每小时 50 多次 TLS 握手 + 整套工具列表，任何
+// 一次网络抖动都会把"无法连接服务器"挂在屏幕上，并把退避推到 60 秒。官方固件同样
+// 按需建连：这里改为待命，按确定/双击/伴侣请求时再连（实测约 1 秒）。
+void enter_standby(bool interrupted) {
+    s_standby = interrupted ? Standby::Interrupted : Standby::Idle;
+    s_reconnect_at_ms = 0;
+    s_next_connect_attempt_ms = 0;
+    s_reconnect_delay_ms = kReconnectDelayMs;
+    s_connect_pending = false;
+    // 归还 websocket 客户端；下次连接本来也要重建它。
+    if (proto().HasClient()) proto().Stop();
+    s_retry_reason = interrupted ? "连接中断 · 确定重连" : "待命 · 确定说话";
+    xiaozhi::ui_set_state(interrupted ? State::Disconnected : State::Idle);
+    xiaozhi::ui_set_status_text(s_retry_reason);
+    ESP_LOGI(TAG, "Session closed; standby until the user asks (interrupted=%d free=%u largest=%u)",
+             (int)interrupted, (unsigned)esp_get_free_heap_size(),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+}
+
 void on_state_changed(State st) {
     State old = s_cur_state;
     s_cur_state = st;
+    if (st == State::Idle || st == State::Listening || st == State::Thinking || st == State::Speaking)
+        s_last_session_state = st;
     set_wifi_active_turn(st == State::Listening || st == State::Thinking || st == State::Speaking);
     // TTS stop can arrive with seconds of buffered speech still playing. Keep
     // the speaking face/waveform until the existing bounded drain finishes.
@@ -199,7 +228,7 @@ void on_state_changed(State st) {
     }
     if (st == State::Listening && old != st) s_listening_since_ms = now_ms();
     if (st != State::Listening) s_listening_since_ms = 0;
-    xiaozhi::ui_set_state(st);
+    xiaozhi::ui_set_state(st == State::Disconnected && s_standby == Standby::Idle ? State::Idle : st);
     if (!s_retry_reason.empty() &&
         (st == State::Disconnected || st == State::Error)) {
         xiaozhi::ui_set_status_text(s_retry_reason);
@@ -315,6 +344,7 @@ bool fetch_ota_config(xiaozhi::OtaOutcome *out) {
 }
 
 void do_connect() {
+    s_standby = Standby::Off;  // only user/companion requests reach here in standby
     if (proto().NeedsRestart() && proto().HasClient()) {
         s_conversation_active = false;
         s_session_ready = false;
@@ -332,7 +362,9 @@ void do_connect() {
     // 客户端对象还在 → esp_websocket_client 正按自己的 reconnect_timeout_ms 重连，
     // 先别把它拆了重建（否则两边互相打断，恢复反而更慢）。连续失败多次才重建。
     if (proto().HasClient() && s_connect_failures < kOtaRetryAfterFailures) {
-        ESP_LOGI(TAG, "WebSocket client still present, letting it auto-reconnect");
+        // auto-reconnect is disabled: this is a first connect still in flight
+        // or a client whose FINISH has not arrived yet; look again shortly.
+        ESP_LOGI(TAG, "WebSocket client still present; waiting for it to settle");
         s_next_connect_attempt_ms = now_ms() + 2000;
         return;
     }
@@ -370,6 +402,9 @@ void do_connect() {
         s_cfg_carried = false;
         xiaozhi::OtaOutcome ota;
         if (!fetch_ota_config(&ota)) {
+            ESP_LOGW(TAG, "OTA config unavailable: %s (free=%u largest=%u)", ota.detail.c_str(),
+                     (unsigned)esp_get_free_heap_size(),
+                     (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
             s_retry_reason = "无法连接服务器";
             xiaozhi::ui_set_status_text(s_retry_reason);
             schedule_reconnect(kReconnectDelayMs);
@@ -453,7 +488,12 @@ void do_connect() {
     }
 
     xiaozhi::ui_set_status_text("正在连接小智");
+    s_reconnect_at_ms = 0;          // this attempt supersedes any pending backoff
+    s_next_connect_attempt_ms = 0;
     if (!proto().Start(url, token, version)) {
+        ESP_LOGW(TAG, "WebSocket client start failed (free=%u largest=%u)",
+                 (unsigned)esp_get_free_heap_size(),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
         s_retry_reason = "无法连接服务器";
         xiaozhi::ui_set_status_text(s_retry_reason);
         s_connect_failures++;
@@ -480,7 +520,11 @@ void do_start_listen(xiaozhi_listen_mode_t mode = XZ_LISTEN_CONTINUOUS) {
 
     xiaozhi::ui_clear_text();
 
+    // Leave modem sleep before the upload starts: in MIN_MODEM the AP holds the
+    // server's ACKs until the next beacon, right when the first frames go out.
+    set_wifi_active_turn(true);
     if (!proto().TriggerStartListen()) {
+        set_wifi_active_turn(false);
         xiaozhi::ui_set_status_text("发送失败，请重试");
         return;
     }
@@ -508,6 +552,7 @@ void do_start_listen(xiaozhi_listen_mode_t mode = XZ_LISTEN_CONTINUOUS) {
 unsigned s_tx_frames = 0;
 
 int drain_audio_tx() {
+    const int64_t started = now_ms();
     static uint8_t frame[xiaozhi::kOpusFrameMaxBytes];
     size_t len = 0;
     int sent = 0;
@@ -522,6 +567,8 @@ int drain_audio_tx() {
                      (unsigned)len);
         }
         if (++sent >= 8) break;   // 单次最多发 8 帧，避免长时间占住控制循环
+        // 弱网下单帧可阻塞到 3 s：超过 200 ms 就先回到循环处理按键/退出/计时器
+        if (s_stop_requested || now_ms() - started > 200) break;
     }
     return sent;
 }
@@ -592,6 +639,7 @@ void do_stop_app() {
     // The registry keeps the last UI alive until its safe screen handoff.
     clear_timers();
     s_activation_pending = false;
+    s_standby = Standby::Off;
 
     ESP_LOGI(TAG, "Xiaozhi app stopped cleanly. free heap=%u largest=%u",
              (unsigned)esp_get_free_heap_size(),
@@ -610,7 +658,8 @@ void set_volume(int delta) {
 void handle_proto_event(const Event &ev) {
     switch (ev.type) {
     case EvType::Connected:
-        if (proto().HandshakeDone()) break;  // stale connected before queued hello
+        // stale connected before queued hello, or from a client already closed
+        if (proto().HandshakeDone() || proto().NeedsRestart() || !proto().IsConnected()) break;
         s_connect_pending = true;
         s_connect_started_ms = now_ms();
         ESP_LOGI(TAG, "Socket connected, waiting for server hello...");
@@ -652,9 +701,20 @@ void handle_proto_event(const Event &ev) {
         break;
 
     case EvType::Disconnected:
-        s_retry_reason = "网络断开";
-        xiaozhi::ui_set_status_text(s_retry_reason);
-        if (s_connect_pending) s_connect_failures++;
+    case EvType::SocketError: {
+        // A session that completed hello was closed (idle timeout, goodbye or a
+        // network drop): wait for the user instead of reconnecting forever.
+        const bool established = s_session_ready;
+        const bool in_turn = s_last_session_state == State::Listening ||
+                             s_last_session_state == State::Thinking ||
+                             s_last_session_state == State::Speaking;
+        const bool error = ev.type == EvType::SocketError;
+        const bool was_connecting = s_connect_pending;
+        if (error) {
+            ESP_LOGW(TAG, "Socket error (established=%d standby=%d free=%u largest=%u)",
+                     (int)established, (int)s_standby, (unsigned)esp_get_free_heap_size(),
+                     (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+        }
         s_connect_pending = false;
         clear_timers();
         s_conversation_active = false;
@@ -667,24 +727,22 @@ void handle_proto_event(const Event &ev) {
         if (!xiaozhi::AudioService::GetInstance().ReleaseSessionResources()) {
             s_audio_recovery_required = true;
         }
-        schedule_reconnect(kReconnectDelayMs);
-        break;
-
-    case EvType::SocketError:
-        s_connect_failures++;
-        s_connect_pending = false;
-        clear_timers();
-        s_conversation_active = false;
-        s_session_ready = false;
-        xiaozhi::AudioService::GetInstance().StopRecording();
-        xiaozhi::AudioService::GetInstance().AbortPlayback();
-        if (!xiaozhi::AudioService::GetInstance().ReleaseSessionResources()) {
-            s_audio_recovery_required = true;
+        if (s_standby != Standby::Off) break;  // stale event for a session already retired
+        if (established) {
+            if (s_listen_after_connect != XZ_LISTEN_NONE) {
+                do_connect();  // the user already asked to talk: reconnect now
+            } else {
+                enter_standby(in_turn);
+            }
+            break;
         }
-        s_retry_reason = "无法连接服务器";
+        // Failure while connecting (app entry or user request): retry with backoff.
+        if (error || was_connecting) s_connect_failures++;
+        s_retry_reason = error ? "无法连接服务器" : "网络断开";
         xiaozhi::ui_set_status_text(s_retry_reason);
         schedule_reconnect(kReconnectDelayMs);
         break;
+    }
 
     case EvType::UserText:
         xiaozhi::ui_set_user_text(ev.text);
@@ -886,9 +944,14 @@ void control_task(void *arg) {
 
         process_conversation_request();
 
-        // 录音帧的发送在这里完成（不是录音任务），见 drain_audio_tx 的说明
-        if (proto().ProcessMcp()) did_work = true;
-        if (drain_audio_tx() > 0) did_work = true;
+        // 录音帧的发送在这里完成（不是录音任务），见 drain_audio_tx 的说明。
+        // 音频优先：按需连接后用户往往立刻开口，服务端此时正分页拉取 28 页
+        // tools/list（每页约 1.4 KB）。录音中只在音频帧发完的空档回一条 MCP，
+        // 不让工具描述与麦克风上行抢 TCP 发送窗口。
+        const int audio_sent = drain_audio_tx();
+        if (audio_sent > 0) did_work = true;
+        if ((audio_sent == 0 || proto().GetState() != State::Listening) && proto().ProcessMcp())
+            did_work = true;
 
         tick();
 
@@ -977,6 +1040,8 @@ void xiaozhi_app_start(void) {
     s_retry_reason.clear();
     s_connect_failures = 0;
     s_wifi_perf = false;
+    s_standby = Standby::Off;
+    s_last_session_state = State::Idle;
 
     ESP_LOGI(TAG, "Starting Xiaozhi app...");
     s_control_running.store(true);

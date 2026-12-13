@@ -38,7 +38,7 @@ _FLAG_LAST = 0x02
 SCREEN_W = 240
 SCREEN_H = 320
 _CONTROL_OPS = {"app_open", "app_set_enabled", "settings_set", "xiaozhi_converse", "xiaozhi_end",
-                "qq_play", "qq_catalog", "music_netease"}
+                "music_netease"}
 
 # Errors the client fixes by itself (refresh nonce / counter) before retrying.
 _RECOVERABLE_AUTH = {"stale_session", "replay"}

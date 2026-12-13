@@ -20,10 +20,8 @@ void bg_mic_stop(bool){if(mock_bg_mic){mock_bg_mic=false;++bg_mic_stops;}}
 #include "../main/launcher/app_registry.cc"
 #include "apps/netease/netease_controls.h"
 static bool qq_track_staged = false;
-static bool qq_catalog_selected = false;
 namespace netease {
 void init_qq_catalog_config() {}
-bool save_qq_catalog(const QqCatalogEndpoint *endpoint, int, unsigned) { qq_catalog_selected = endpoint != nullptr; return true; }
 void init_qq_session() { qq_track_staged = false; }
 bool request_qq_track(const char *, const char *, const char *, int) { qq_track_staged = true; return true; }
 void clear_qq_track() { qq_track_staged = false; }
@@ -454,13 +452,9 @@ int main(){
  app_registry_process_pending_switch();
  assert(app_registry_get_active()==APP_ID_QQ_MUSIC);
  const int prior_music_starts = starts;
- assert(!app_registry_open_qq_catalog("127.0.0.1", "test", 0, 2));
- assert(qq_catalog_selected && !qq_track_staged);
- app_registry_process_pending_switch();
  assert(!app_registry_request_music(nullptr, nullptr, nullptr, 0));
- assert(qq_catalog_selected); // Switching to NetEase must retain the paired QQ service.
  app_registry_process_pending_switch();
- assert(!qq_track_staged && starts == prior_music_starts + 2 && app_registry_get_active() == APP_ID_NETEASE);
+ assert(!qq_track_staged && starts == prior_music_starts + 1 && app_registry_get_active() == APP_ID_NETEASE);
  static_assert(APP_ID_NETEASE==13 && APP_ID_QQ_MUSIC==18);
  assert(heavy_app(APP_ID_QQ_MUSIC) && heap_need(APP_ID_QQ_MUSIC).free==48*1024);
  assert(needs_clean_launch(APP_ID_QQ_MUSIC,24*1024-1,100000));
@@ -482,7 +476,6 @@ int main(){
  assert(!app_registry_set_enabled(APP_ID_QQ_MUSIC,false));
  assert(!app_registry_switch_pending() && app_registry_get_active()==APP_ID_NETEASE);
  assert(!strcmp(app_registry_request_music("http://test/media/example","song","",125),"app_disabled"));
- assert(!strcmp(app_registry_open_qq_catalog("127.0.0.1","test",0,2),"app_disabled"));
  assert(!app_registry_set_enabled(APP_ID_NETEASE,false));
  app_registry_process_pending_switch();
  assert(app_registry_get_active()==APP_ID_HOME && app_registry_get_count()==original_count-2);
@@ -490,9 +483,9 @@ int main(){
  s_disabled=0;load_app_preferences();
  assert(!strcmp(app_registry_request_music(nullptr,nullptr,nullptr,0),"app_disabled"));
  assert(app_registry_request_remote_switch(APP_ID_QQ_MUSIC));app_registry_process_pending_switch();
- assert(app_registry_get_active()==APP_ID_QQ_MUSIC && qq_catalog_selected);
+ assert(app_registry_get_active()==APP_ID_QQ_MUSIC);
  assert(!app_registry_set_enabled(APP_ID_QQ_MUSIC,false));app_registry_process_pending_switch();
- assert(app_registry_get_active()==APP_ID_HOME && qq_catalog_selected);
+ assert(app_registry_get_active()==APP_ID_HOME);
  puts("Music: 200 deferred switches, independent visibility and low heap guards PASS");
  mock_active=nullptr;for(auto *p:mock_screens)delete p;mock_screens.clear();
  delete s_switch_mutex;delete s_display_awake_lock;

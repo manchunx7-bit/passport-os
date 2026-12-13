@@ -151,6 +151,51 @@ int main() {
     session_allocation_ok=true;
     do_stop_app();assert(!s_listen_after_connect);
 
+    // The official server closes an idle session after ~70 s. That waits for
+    // the user instead of reconnecting forever; stale error events and hours
+    // of ticks stay quiet. OK reconnects and listens after the new hello.
+    {
+        xQueueReset(s_cmd_q);s_connect_failures=0;
+        connected(true);proto().SetState(State::Idle);on_state_changed(State::Idle);
+        proto().needs_restart_=true;proto().hello_ok_=false;socket_alive=false;
+        proto().SetState(State::Disconnected);
+        const int starts=connection_starts,recs=record_starts;
+        handle_proto_event(Event{EvType::Disconnected,State::Disconnected,{}});
+        assert(s_standby==Standby::Idle && status=="待命 · 确定说话");
+        assert(!proto().HasClient() && s_reconnect_at_ms==0 && !s_session_ready);
+        handle_proto_event(Event{EvType::SocketError,State::Error,{}});
+        assert(s_standby==Standby::Idle && s_reconnect_at_ms==0 && s_connect_failures==0);
+        on_state_changed(State::Disconnected);assert(status=="待命 · 确定说话");
+        for(int i=0;i<200;++i){mock_time+=60000;tick();}
+        Cmd none{};assert(xQueueReceive(s_cmd_q,&none,0)!=pdTRUE && connection_starts==starts);
+        s_cfg_valid=true;s_cfg_fetched_ms=mock_time;s_cfg_url="wss://mock";
+        handle_cmd(Cmd::ToggleListen);
+        assert(connection_starts==starts+1 && s_standby==Standby::Off && s_listen_after_connect);
+        socket_alive=true;proto().hello_ok_=true;proto().SetState(State::Idle);
+        handle_proto_event(hello);assert(s_session_ready && record_starts==recs+1);
+        // A drop in the middle of a reply says so and still waits for the user.
+        proto().SetState(State::Speaking);on_state_changed(State::Speaking);socket_alive=false;
+        handle_proto_event(Event{EvType::SocketError,State::Error,{}});
+        assert(s_standby==Standby::Interrupted && status=="连接中断 · 确定重连");
+        assert(s_reconnect_at_ms==0 && !proto().HasClient());
+        // A failure before hello is a connection attempt and keeps the backoff.
+        do_connect();assert(s_standby==Standby::Off && s_connect_pending && !s_session_ready);
+        handle_proto_event(Event{EvType::SocketError,State::Error,{}});
+        assert(status=="无法连接服务器" && s_reconnect_at_ms>mock_time && s_connect_failures==1);
+        assert(s_standby==Standby::Off);
+        // An OK pressed just before an established session closes is not swallowed.
+        connected(true);proto().SetState(State::Idle);on_state_changed(State::Idle);
+        s_listen_after_connect=XZ_LISTEN_CONTINUOUS;proto().needs_restart_=true;socket_alive=false;
+        const int before_pending=connection_starts;
+        handle_proto_event(Event{EvType::Disconnected,State::Disconnected,{}});
+        assert(connection_starts==before_pending+1 && s_standby==Standby::Off && s_listen_after_connect);
+        // A Connected event from a client that already closed cannot re-arm the hello timer.
+        s_connect_pending=false;socket_alive=false;proto().hello_ok_=false;
+        handle_proto_event(Event{EvType::Connected,State::Connecting,{}});
+        assert(!s_connect_pending);
+        do_stop_app();xQueueReset(s_cmd_q);
+    }
+
     connected(true);s_reconnect_delay_ms=6000;
     for (int delay : {6000,12000,24000,48000,60000,60000}) {
         s_reconnect_at_ms=0;schedule_reconnect(kReconnectDelayMs);

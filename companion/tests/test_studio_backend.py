@@ -22,7 +22,6 @@ from PIL import Image
 
 from device_client import DeviceClient
 from mic_monitor import WindowsMicMonitor, filter_active_sessions
-from qqmusic_device import play_on_device
 from muse_hub import MuseProxyMonitor, _is_usable_lan_ipv4
 from portrait_encoder import (
     decode_portrait_to_png,
@@ -537,28 +536,23 @@ class VoiceAndHttpTests(unittest.TestCase):
             server.server_close()
             backend.stop()
 
-    def test_qq_selection_uses_paired_device_and_netease_handles_older_firmware(self) -> None:
+    def test_qq_open_and_netease_routes_handle_direct_and_older_firmware(self) -> None:
         backend = StudioBackend(start_background=False)
         server = create_http_server(backend)
         port = server.server_address[1]
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        selection = ("/media/" + "a" * 32, "测试曲", "歌手", 73)
         try:
-            with mock.patch.dict("os.environ", {"PASSPORT_QQ_STUDIO_PORT": str(port)}), \
-                    mock.patch.object(backend.device, "online", return_value=True), \
-                    mock.patch.object(backend.device, "auth_snapshot", return_value={"required": True, "paired": True}) as auth, \
-                    mock.patch.object(backend.device, "rpc", return_value={"ok": True}) as rpc:
-                self.assertTrue(play_on_device(*selection)["ok"])
-                rpc.assert_called_once_with("qq_play", {"media": selection[0], "port": 18767,
-                                            "title": "测试曲", "artist": "歌手", "duration": 73}, retries=1)
-                rpc.reset_mock()
-                self.assertEqual(play_on_device("https://other.invalid", *selection[1:])["error"], "bad_args")
-                auth.return_value["paired"] = False
-                self.assertEqual(play_on_device(*selection)["error"], "not_paired")
-                rpc.assert_not_called()
-                auth.return_value["paired"] = True
-                rpc.return_value = {"ok": False, "error": "unknown_op"}
-                self.assertIn("固件", play_on_device(*selection)["message"])
+            with mock.patch.object(backend.device, "online", return_value=True), \
+                    mock.patch.object(backend.device, "auth_snapshot", return_value={"required": True, "paired": True}), \
+                    mock.patch.object(backend.device, "rpc") as rpc:
+                rpc.side_effect = [{"ok": True, "fw": "0.2.0", "qq_direct": True}, {"ok": True}]
+                req = urllib.request.Request(f"http://127.0.0.1:{port}/api/remote/music/qq/open",
+                                             data=b"{}", headers={"Content-Type": "application/json"})
+                with urllib.request.urlopen(req, timeout=2) as res:
+                    data = json.load(res)
+                self.assertTrue(data["ok"])
+                self.assertEqual(rpc.call_args_list, [mock.call("status", {}, retries=1),
+                                                      mock.call("app_open", {"app": 18}, retries=1)])
                 rpc.reset_mock()
                 rpc.side_effect = [{"ok": False, "error": "unknown_op"}, {"ok": True}]
                 req = urllib.request.Request(f"http://127.0.0.1:{port}/api/remote/music/netease",

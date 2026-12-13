@@ -1,4 +1,5 @@
 #pragma once
+#include "netease_api.h"
 #include "netease_json.h"
 #include "netease_lyrics.h"
 #include "qq_catalog.h"

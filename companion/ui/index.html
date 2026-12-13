@@ -518,6 +518,17 @@
   }
   .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
+  .fw-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr); gap: 14px; align-items: start; }
+  @media (max-width: 960px) { .fw-grid { grid-template-columns: 1fr; } }
+  .fw-meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--card-sub-bg); border: 0.5px solid var(--hairline); font-size: 12px; }
+  .fw-meta-label { color: var(--text-secondary); display: block; font-size: 11px; }
+  .fw-meta-val { font-weight: 600; word-break: break-all; }
+  .fw-progress-track { height: 8px; border-radius: 999px; background: var(--control-bg); overflow: hidden; margin: 10px 0 6px; }
+  .fw-progress-fill { height: 100%; width: 0%; border-radius: 999px; background: var(--accent); transition: width 0.2s ease; }
+  .fw-log-box { margin-top: 8px; padding: 10px 12px; border-radius: 10px; background: var(--card-sub-bg); border: 0.5px solid var(--hairline); font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; line-height: 1.5; max-height: 180px; overflow-y: auto; white-space: pre-wrap; word-break: break-all; }
+  .fw-danger summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--red); list-style: none; }
+  .fw-danger-note { font-size: 12px; color: var(--text-secondary); line-height: 1.55; margin: 8px 0 10px; }
+
   .crop-panel { display: flex; align-items: center; gap: 16px; width: 100%; flex-wrap: wrap; }
   .crop-stage {
     position: relative; width: 144px; height: 207px; border-radius: 12px; overflow: hidden;
@@ -608,6 +619,9 @@
           </button>
           <button class="nav-item" data-tab="card" type="button">
             <span class="nav-item-left"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10.5" r="2.2"/><path d="M6.2 16c.8-1.6 4.8-1.6 5.6 0M14.5 9.5h4M14.5 13h3"/></svg>名片与头像</span>
+          </button>
+          <button class="nav-item" data-tab="firmware" type="button">
+            <span class="nav-item-left"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>固件升级</span>
           </button>
         </nav>
       </div>
@@ -1250,6 +1264,97 @@
           </div>
         </div>
       </section>
+
+      <!-- Firmware Backup & Safe Upgrade -->
+      <section id="view-firmware" class="view">
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">固件备份与安全升级</h1>
+            <p class="page-subtitle">USB 连接设备后可先整片备份 8 MB Flash；日常升级锁定只写 0x10000 应用分区并读回校验 SHA256，保留 Wi-Fi、名片与配对记录</p>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button id="fwPortsRefreshBtn" class="btn btn-secondary" type="button">刷新串口</button>
+            <button id="fwBackupNowBtn" class="btn btn-secondary" type="button">整片备份 (8 MB)</button>
+          </div>
+        </div>
+
+        <div class="fw-grid">
+          <div style="display:flex;flex-direction:column;gap:14px;">
+            <div class="card" style="padding:14px 16px;">
+              <h2 class="section-title" style="margin-top:0;">串口与备份位置</h2>
+              <div class="grouped-list" style="margin-bottom:0;">
+                <div class="setting-row">
+                  <div class="row-label"><span class="row-title">设备串口</span><span class="row-desc">优先识别 ESP32-C3 USB-JTAG/Serial 端口</span></div>
+                  <select id="fwPortSelect" class="input" style="width:240px;"></select>
+                </div>
+                <div class="setting-row">
+                  <div class="row-label"><span class="row-title">备份保存目录</span><span id="fwBackupDirDesc" class="row-desc">默认使用 Studio 备份目录</span></div>
+                  <div style="display:flex;gap:6px;align-items:center;">
+                    <input id="fwBackupDirInput" class="input" type="text" placeholder="留空使用默认目录" style="width:190px;" />
+                    <button id="fwBackupDirBtn" class="btn btn-secondary" type="button" style="height:28px;padding:0 10px;">浏览</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="card" style="padding:14px 16px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                <h2 class="section-title" style="margin:0;">保留数据升级（0x10000 · 推荐）</h2>
+                <span class="pill pill-green">自动读回校验</span>
+              </div>
+              <p class="row-desc" style="margin:6px 0 10px;">仅接受应用升级镜像（如 <code>passport-os.bin</code> 或 <code>*-app.bin</code>），拒绝误将应用写入 <code>0x0</code>。</p>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <input id="fwAppPathInput" class="input" type="text" placeholder="选择或输入 *-app.bin / passport-os.bin 路径" style="flex:1;min-width:200px;" />
+                <button id="fwPickAppBtn" class="btn btn-secondary" type="button">选择固件</button>
+              </div>
+              <div id="fwAppMeta" class="fw-meta" hidden></div>
+              <div class="setting-row" style="padding:10px 0 6px;border-bottom:0;">
+                <div class="row-label"><span class="row-title">升级前自动整片备份</span><span class="row-desc">强烈建议开启，备份失败会立即中止写入</span></div>
+                <button id="fwAutoBackupSwitch" class="apple-switch" type="button" role="switch" aria-checked="true" aria-label="升级前自动整片备份"></button>
+              </div>
+              <div style="display:flex;justify-content:flex-end;margin-top:8px;">
+                <button id="fwStartUpgradeBtn" class="btn btn-primary" type="button" disabled>开始安全升级 (0x10000)</button>
+              </div>
+            </div>
+
+            <div class="card" style="padding:14px 16px;">
+              <details class="fw-danger">
+                <summary>首次安装 / 整机重置（高风险 · 0x0 完整镜像）</summary>
+                <p class="fw-danger-note">仅限首次烧录或需要整机初始化时使用，仅接受经过分区表校验的 <code>*-full.bin</code>；写入 <code>0x0</code> 会覆盖 Wi-Fi、设置和部分存储区，<strong>严禁</strong>选错应用镜像。</p>
+                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                  <input id="fwFullPathInput" class="input" type="text" placeholder="选择 *-full.bin 路径" style="flex:1;min-width:200px;" />
+                  <button id="fwPickFullBtn" class="btn btn-secondary" type="button">选择完整镜像</button>
+                </div>
+                <div id="fwFullMeta" class="fw-meta" hidden></div>
+                <div style="display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-top:10px;">
+                  <input id="fwFullConfirmInput" class="input" type="text" placeholder="输入 FULL 以解锁" style="width:170px;" />
+                  <button id="fwStartFullBtn" class="btn btn-secondary" type="button" disabled style="color:var(--red);">烧录完整镜像 (0x0)</button>
+                </div>
+              </details>
+            </div>
+          </div>
+
+          <div class="card" style="padding:14px 16px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+              <h2 class="section-title" style="margin:0;">执行状态与校验</h2>
+              <span id="fwStatePill" class="pill pill-neutral">就绪</span>
+            </div>
+            <div class="fw-progress-track"><div id="fwProgressFill" class="fw-progress-fill"></div></div>
+            <div style="display:flex;justify-content:space-between;align-items:center;font-size:12.5px;gap:8px;">
+              <span id="fwStatusMsg" style="color:var(--text-secondary);overflow-wrap:anywhere;">等待选择操作</span>
+              <span id="fwPercentText" class="tabular" style="font-weight:600;">0%</span>
+            </div>
+            <div id="fwResultBox" class="fw-meta" style="grid-template-columns:1fr;" hidden></div>
+            <div style="display:flex;justify-content:flex-end;margin-top:10px;">
+              <button id="fwCancelBtn" class="btn btn-secondary" type="button" disabled>取消当前任务</button>
+            </div>
+            <details style="margin-top:10px;" open>
+              <summary style="cursor:pointer;font-size:12px;color:var(--text-secondary);">esptool 串口日志</summary>
+              <pre id="fwLogBox" class="fw-log-box">尚未执行串口任务</pre>
+            </details>
+          </div>
+        </div>
+      </section>
     </main>
   </div>
 
@@ -1427,6 +1532,7 @@ import { CHARACTER_META, CHARACTER_ORDER } from '/assets/pet/pet_characters.js';
     if (tab === 'card') drawHomeCardCanvas($('cardCanvas'));
     if (tab === 'voice') { drawWave(); updateCaptureDevices(); }
     if (tab === 'tasks') refreshDefaultReminderTime();
+    if (tab === 'firmware') { refreshFirmwarePorts(); refreshFirmwareStatus(); }
   }
   document.querySelectorAll('.nav-item').forEach((b) => b.addEventListener('click', () => switchTab(b.dataset.tab)));
   $('topCapsuleBtn').addEventListener('click', () => switchTab('overview'));
@@ -3593,6 +3699,189 @@ import { CHARACTER_META, CHARACTER_ORDER } from '/assets/pet/pet_characters.js';
   setInterval(() => {
     if (mirrorAuto && !mirrorAfter && activeTab === 'overview') refreshMirrorNow(true);
   }, 1800);
+
+  // Firmware Backup & Safe Upgrade
+  let fwAutoBackup = true;
+  let fwAppInfo = null;
+  let fwFullInfo = null;
+  let fwPollTimer = null;
+
+  function renderFwMeta(el, info, errText) {
+    if (!info && !errText) { el.hidden = true; el.innerHTML = ''; return; }
+    el.hidden = false;
+    if (errText) {
+      el.innerHTML = `<div style="grid-column:1/-1;color:var(--red);">${errText.replace(/[&<>]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]))}</div>`;
+      return;
+    }
+    const esc = (s) => String(s ?? '').replace(/[&<>]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+    el.innerHTML = `
+      <div><span class="fw-meta-label">镜像类型</span><span class="fw-meta-val">${esc(info.kind_label)}</span></div>
+      <div><span class="fw-meta-label">版本 / 目标地址</span><span class="fw-meta-val">${esc(info.version || '未知')} · ${esc(info.target_offset)}</span></div>
+      <div><span class="fw-meta-label">文件大小</span><span class="fw-meta-val tabular">${Number(info.size || 0).toLocaleString()} B</span></div>
+      <div><span class="fw-meta-label">SHA256</span><span class="fw-meta-val tabular">${esc((info.sha256 || '').slice(0, 16))}…</span></div>`;
+  }
+
+  function updateFwButtons(running) {
+    const port = $('fwPortSelect').value;
+    $('fwBackupNowBtn').disabled = running || !port;
+    $('fwStartUpgradeBtn').disabled = running || !port || !fwAppInfo || fwAppInfo.kind !== 'app';
+    $('fwStartFullBtn').disabled = running || !port || !fwFullInfo || fwFullInfo.kind !== 'full' || $('fwFullConfirmInput').value.trim() !== 'FULL';
+    $('fwCancelBtn').disabled = !running;
+  }
+
+  async function refreshFirmwarePorts() {
+    try {
+      const res = await apiGet('/api/firmware/ports');
+      const sel = $('fwPortSelect');
+      const prev = sel.value;
+      sel.innerHTML = '';
+      const ports = res.ports || [];
+      if (!ports.length) {
+        const opt = document.createElement('option');
+        opt.value = '';
+        opt.textContent = '未检测到串口设备';
+        sel.appendChild(opt);
+      } else {
+        for (const p of ports) {
+          const opt = document.createElement('option');
+          opt.value = p.device;
+          opt.textContent = p.is_espressif ? `${p.device} · ESP32-C3 (推荐)` : `${p.device} · ${p.description}`;
+          sel.appendChild(opt);
+        }
+        if (prev && ports.some((p) => p.device === prev)) sel.value = prev;
+      }
+      updateFwButtons(Boolean(lastState?.firmware?.running));
+    } catch (_) {}
+  }
+
+  async function inspectFwFile(path, expectedKind) {
+    const metaEl = expectedKind === 'app' ? $('fwAppMeta') : $('fwFullMeta');
+    if (!path.trim()) {
+      if (expectedKind === 'app') fwAppInfo = null; else fwFullInfo = null;
+      renderFwMeta(metaEl, null, '');
+      updateFwButtons(false);
+      return;
+    }
+    try {
+      const info = await apiPost('/api/firmware/inspect', { path: path.trim() });
+      if (!info.ok) {
+        if (expectedKind === 'app') fwAppInfo = null; else fwFullInfo = null;
+        renderFwMeta(metaEl, null, info.message || '固件校验失败');
+      } else if (info.kind !== expectedKind) {
+        if (expectedKind === 'app') fwAppInfo = null; else fwFullInfo = null;
+        const msg = expectedKind === 'app'
+          ? '所选文件是完整镜像（*-full.bin），不能用于 0x10000 保留数据升级。'
+          : '所选文件是应用镜像（*-app.bin），严禁写入 0x0！';
+        renderFwMeta(metaEl, null, msg);
+      } else {
+        if (expectedKind === 'app') fwAppInfo = info; else fwFullInfo = info;
+        renderFwMeta(metaEl, info, '');
+      }
+    } catch (_) {
+      renderFwMeta(metaEl, null, '无法校验所选固件');
+    }
+    updateFwButtons(Boolean(lastState?.firmware?.running));
+  }
+
+  function renderFwStatus(st) {
+    if (!st) return;
+    if (st.default_backup_dir && !$('fwBackupDirInput').placeholder.includes(st.default_backup_dir)) {
+      $('fwBackupDirDesc').textContent = `默认目录：${st.default_backup_dir}`;
+    }
+    $('fwProgressFill').style.width = `${Number(st.percent || 0)}%`;
+    $('fwPercentText').textContent = `${Number(st.percent || 0)}%`;
+    $('fwStatusMsg').textContent = st.message || '就绪';
+    const pill = $('fwStatePill');
+    const labels = { idle: ['就绪', 'pill-neutral'], running: ['执行中', 'pill-orange'], done: ['已完成', 'pill-green'], error: ['失败', 'pill-red'], cancelled: ['已取消', 'pill-neutral'] };
+    const [txt, cls] = labels[st.state] || labels.idle;
+    pill.textContent = txt;
+    pill.className = `pill ${cls}`;
+    const resBox = $('fwResultBox');
+    const rows = [];
+    const esc = (s) => String(s ?? '').replace(/[&<>]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+    if (st.backup_path) rows.push(`<div><span class="fw-meta-label">最近整片备份</span><span class="fw-meta-val">${esc(st.backup_path)} (${esc((st.backup_sha256 || '').slice(0, 12))}…)</span></div>`);
+    if (st.verified_sha256) rows.push(`<div><span class="fw-meta-label">写后读回校验 SHA256</span><span class="fw-meta-val">${esc(st.verified_sha256)}</span></div>`);
+    resBox.hidden = rows.length === 0;
+    resBox.innerHTML = rows.join('');
+    if (Array.isArray(st.logs) && st.logs.length) {
+      const box = $('fwLogBox');
+      box.textContent = st.logs.join('\n');
+      box.scrollTop = box.scrollHeight;
+    }
+    updateFwButtons(Boolean(st.running));
+    if (st.running && !fwPollTimer) {
+      fwPollTimer = setTimeout(async () => { fwPollTimer = null; await refreshFirmwareStatus(); }, 400);
+    }
+  }
+
+  async function refreshFirmwareStatus() {
+    try {
+      const st = await apiGet('/api/firmware/status');
+      if (st.ok) renderFwStatus(st);
+    } catch (_) {}
+  }
+
+  $('fwPortsRefreshBtn').addEventListener('click', refreshFirmwarePorts);
+  $('fwPortSelect').addEventListener('change', () => updateFwButtons(false));
+  $('fwFullConfirmInput').addEventListener('input', () => updateFwButtons(false));
+  $('fwAutoBackupSwitch').addEventListener('click', () => {
+    fwAutoBackup = !fwAutoBackup;
+    $('fwAutoBackupSwitch').setAttribute('aria-checked', String(fwAutoBackup));
+  });
+  $('fwAppPathInput').addEventListener('change', () => inspectFwFile($('fwAppPathInput').value, 'app'));
+  $('fwFullPathInput').addEventListener('change', () => inspectFwFile($('fwFullPathInput').value, 'full'));
+
+  $('fwPickAppBtn').addEventListener('click', async () => {
+    const pick = window.pywebview?.api?.pick_firmware_file;
+    if (!pick) { showToast('浏览器模式请直接粘贴 .bin 文件路径'); return; }
+    const res = await pick();
+    if (res?.ok && res.path) { $('fwAppPathInput').value = res.path; await inspectFwFile(res.path, 'app'); }
+  });
+  $('fwPickFullBtn').addEventListener('click', async () => {
+    const pick = window.pywebview?.api?.pick_firmware_file;
+    if (!pick) { showToast('浏览器模式请直接粘贴 *-full.bin 文件路径'); return; }
+    const res = await pick();
+    if (res?.ok && res.path) { $('fwFullPathInput').value = res.path; await inspectFwFile(res.path, 'full'); }
+  });
+  $('fwBackupDirBtn').addEventListener('click', async () => {
+    const pick = window.pywebview?.api?.pick_backup_dir;
+    if (!pick) { showToast('浏览器模式请直接输入备份文件夹路径'); return; }
+    const res = await pick();
+    if (res?.ok && res.path) $('fwBackupDirInput').value = res.path;
+  });
+
+  $('fwBackupNowBtn').addEventListener('click', async () => {
+    const res = await apiPost('/api/firmware/backup', { port: $('fwPortSelect').value, backup_dir: $('fwBackupDirInput').value.trim() });
+    if (!res.ok) showToast(res.message || '无法启动备份');
+    else renderFwStatus(res.status);
+  });
+  $('fwStartUpgradeBtn').addEventListener('click', async () => {
+    const res = await apiPost('/api/firmware/upgrade', {
+      port: $('fwPortSelect').value,
+      path: $('fwAppPathInput').value.trim(),
+      backup_dir: $('fwBackupDirInput').value.trim(),
+      skip_backup: !fwAutoBackup,
+    });
+    if (!res.ok) showToast(res.message || '无法启动升级');
+    else renderFwStatus(res.status);
+  });
+  $('fwStartFullBtn').addEventListener('click', async () => {
+    if (!window.confirm('确认向 0x0 烧录完整镜像？这会覆盖现有 Wi-Fi 与本地设置（默认会先整片备份）。')) return;
+    const res = await apiPost('/api/firmware/full-flash', {
+      port: $('fwPortSelect').value,
+      path: $('fwFullPathInput').value.trim(),
+      backup_dir: $('fwBackupDirInput').value.trim(),
+      confirm_text: $('fwFullConfirmInput').value.trim(),
+      skip_backup: !fwAutoBackup,
+    });
+    if (!res.ok) showToast(res.message || '无法启动完整烧录');
+    else renderFwStatus(res.status);
+  });
+  $('fwCancelBtn').addEventListener('click', async () => {
+    const res = await apiPost('/api/firmware/cancel', {});
+    showToast(res.message || '正在取消');
+    await refreshFirmwareStatus();
+  });
 })();
 </script>
 </body>

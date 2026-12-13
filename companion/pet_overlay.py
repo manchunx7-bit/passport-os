@@ -532,11 +532,11 @@ class _OverlayHost:
         th.Join()
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="AI Passport 3D Pet Overlay")
     parser.add_argument("--url", required=True)
     parser.add_argument("--cache-dir", default="")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if sys.platform != "win32":
         _emit({"type": "error", "error": "windows_only"})
         return 1

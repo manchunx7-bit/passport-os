@@ -327,9 +327,9 @@ void handle_status_or_discover(const cJSON *root, const cJSON *id_item,
     add_auth_identity(rep);
     cJSON_AddBoolToObject(rep, "known", true);
     cJSON_AddBoolToObject(rep, "qq_music", true);
-    cJSON_AddBoolToObject(rep, "qq_catalog", true);
     cJSON_AddBoolToObject(rep, "qq_seven", true);
     cJSON_AddBoolToObject(rep, "qq_scan", true);
+    cJSON_AddBoolToObject(rep, "qq_direct", true);
     cJSON_AddBoolToObject(rep, "qq_selected", app_registry_get_active() == APP_ID_QQ_MUSIC);
     cJSON_AddStringToObject(rep, "ip", wifi.GetIpAddress().c_str());
     cJSON_AddStringToObject(rep, "ssid", wifi.GetSsid().c_str());
@@ -1102,7 +1102,6 @@ void handle_pair_finish(const cJSON *root, const cJSON *id_item,
 void handle_unpair(int slot, const cJSON *id_item,
                    const struct sockaddr_in &peer, socklen_t peer_len) {
     const bool ok = companion_auth::unpair(slot);
-    if (ok) netease::forget_qq_catalog(slot);
     send_json_reply(peer, peer_len, make_reply_base(id_item, ok, ok ? nullptr : "save_failed"));
 }
 
@@ -1193,18 +1192,6 @@ void handle_json_rpc(const char *json, const struct sockaddr_in &peer, socklen_t
         send_json_reply(peer, peer_len, rep);
     } else if (!std::strcmp(op, "app_open")) {
         handle_app_open(root, id_item, peer, peer_len);
-    } else if (!std::strcmp(op, "qq_catalog")) {
-        const auto *token = cJSON_GetObjectItemCaseSensitive(root, "token");
-        const auto *version = cJSON_GetObjectItemCaseSensitive(root, "menu_version");
-        char host[INET_ADDRSTRLEN]{};
-        const char *err = "bad_args";
-        if ((!version || (cJSON_IsNumber(version) && (version->valuedouble == 1 || version->valuedouble == 2))) &&
-            cJSON_IsString(token) && strlen(token->valuestring) == 32 &&
-            strspn(token->valuestring, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_") == 32 &&
-            inet_ntop(AF_INET, &peer.sin_addr, host, sizeof(host))) {
-            err = app_registry_open_qq_catalog(host, token->valuestring, slot, version ? version->valueint : 1);
-        }
-        send_json_reply(peer, peer_len, make_reply_base(id_item, !err, err));
     } else if (!std::strcmp(op, "qq_play")) {
         handle_qq_play(root, id_item, peer, peer_len);
     } else if (!std::strcmp(op, "music_netease")) {

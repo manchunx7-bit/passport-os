@@ -475,6 +475,8 @@ StreamResult stream_station(std::size_t station, uint32_t generation, RadioSourc
             if (!received && !(finished && pending_input)) {
                 buffering = true;
                 buffer_started = esp_timer_get_time();
+                // The 12 s no-PCM watchdog measures decoding, not waiting for data.
+                decoding_since = 0;
                 if (s_finite_stream) clear_episode_levels();
                 ++refills;
                 showing_playing = false;
@@ -663,7 +665,11 @@ void player_task(void *) {
     while (!s_shutdown_requested.load(std::memory_order_acquire)) {
         if (!s_network_connected.load(std::memory_order_acquire)) {
             if (!reported_no_network) {
-                report_playback(RadioPlaybackState::Stopped, "等待网络");
+                // An episode the user still wants resumes by itself: say so, so OK
+                // is not pressed to "resume" a stream that would then really pause.
+                report_playback(s_finite_stream && s_wanted_playing.load(std::memory_order_acquire)
+                                    ? RadioPlaybackState::Reconnecting : RadioPlaybackState::Stopped,
+                                "等待网络");
                 reported_no_network = true;
             }
             vTaskDelay(pdMS_TO_TICKS(100));

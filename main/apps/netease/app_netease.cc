@@ -196,6 +196,17 @@ bool wait_wifi() {
     return !browse_cancelled();
 }
 
+// A router drop takes several seconds to reassociate. Wait for Wi-Fi (at most
+// 60 s; any key ends the wait) before spending a playback retry, instead of
+// pausing on "网络中断" while the link is still coming back.
+bool wait_wifi_back() {
+    for (uint32_t waited = 0; !WifiManager::GetInstance().IsConnected() && waited < 60000; waited += 500) {
+        if (waited == 0) set_note("等待网络恢复");
+        if (!nap(500, true)) break;
+    }
+    return WifiManager::GetInstance().IsConnected();
+}
+
 const char *network_text(Result r) {
     switch (r) {
     case Result::NoMemory: return "内存暂时不足 · 确定重试";
@@ -596,7 +607,7 @@ void dispatch(const Command &c);
 
 void play_from(uint16_t index) {
     Track t;
-    unsigned failures = 0;
+    unsigned failures = 0, prepare_retries = 0;
     set_note(nullptr);
     {
         Guard g;
@@ -653,6 +664,14 @@ void play_from(uint16_t index) {
                 index = step_index(index, 1);
                 continue;
             }
+            // One failed song-URL call (signal blip, momentary heap pressure) must not
+            // stop a playlist: retry twice, after Wi-Fi is back, before pausing.
+            if ((prepared == Result::Network || prepared == Result::NoMemory) && prepare_retries < 2) {
+                ++prepare_retries;
+                set_note("网络波动，正在重连");
+                if (nap(1500 * prepare_retries, true) && wait_wifi_back()) continue;
+                if (shutting_down()) return;
+            }
             set_note(prepared == Result::Api ? "连续几首都无法播放" : network_text(prepared));
             Command c;
             if (!wait_paused(c)) return;
@@ -660,6 +679,7 @@ void play_from(uint16_t index) {
             return;
         }
 
+        prepare_retries = 0;
         uint32_t offset = 0, total = 0;
         unsigned network_retries = 0;
         bool refreshed = false;
@@ -675,6 +695,8 @@ void play_from(uint16_t index) {
                     prefer_plain_http(t);
                 } else if (r == Result::Cancelled) {
                     o.end = PlayEnd::Interrupted;
+                } else if (r == Result::Network || r == Result::NoMemory) {
+                    o.end = PlayEnd::NetworkLost;  // transient: use the bounded network retries
                 }
             }
             if (t.url[0]) {
@@ -746,7 +768,8 @@ void play_from(uint16_t index) {
                 set_note("网络波动，正在重连");
                 if (!nap(1500 * network_retries, true) && shutting_down()) return;
                 offset = o.position;
-                if (WifiManager::GetInstance().IsConnected()) continue;
+                if (wait_wifi_back()) continue;
+                if (shutting_down()) return;
             }
             if (o.end == PlayEnd::Failed && ++failures < kMaxConsecutiveFailures) {
                 set_note("已跳过无法播放的歌曲");
@@ -973,6 +996,11 @@ bool qq_advance(int first = -1) {
     if (!q || !q->page) return false;
     set_note("正在准备下一首");
     for (unsigned attempt = 0; attempt < 12 && !qq_cancelled(); ++attempt) {
+        // Offline, every resolve fails at once and would mark the whole page played.
+        if (!wait_wifi_back()) {
+            if (!qq_cancelled()) set_note("网络中断 · 确定重试");
+            return false;
+        }
         int i = qq_pick_unplayed(q->played, q->rows.count, esp_random());
         if (attempt == 0 && first >= 0 && unsigned(first) < q->rows.count && !(q->played >> first & 1u)) i = first;
         if (i < 0) {
@@ -1075,8 +1103,9 @@ void play_qq_session() {
                    retries < kMaxConsecutiveFailures) {
             // Reopen the original Studio URL so a redirect can supply a fresh CDN link.
             set_note("网络波动，正在重连");
-            nap(1000 * ++retries, true);
-            continue;
+            if (nap(1000 * ++retries, true) && wait_wifi_back()) continue;
+            if (shutting_down()) return;
+            set_note("网络中断 · 确定重试");
         } else {
             set_note(outcome.end == PlayEnd::NoMemory ? "内存暂时不足" :
                      outcome.end == PlayEnd::Expired ? "地址失效 · 可在桌面重选" :
@@ -1096,7 +1125,11 @@ void play_qq_session() {
             s_interrupt.store(false);
             s_sleep_due.store(false, std::memory_order_release);  // a timer that fired while paused is moot
             // A failed refresh or advance leaves no link: get one before playing, else keep waiting.
-            if (model().qq_url[0] || qq_refresh_url() || qq_advance()) break;
+            if (model().qq_url[0] || qq_refresh_url()) break;
+            if (qq_advance()) {
+                offset = total = 0;  // a different song: never resume at the old song's byte offset
+                break;
+            }
         }
         retries = 0;
         {
@@ -1144,6 +1177,7 @@ void qq_catalog_command(uint16_t generation) {
             return;
         }
         if (!resolve) {
+            menu.commit_fetch();
             menu.rows = m.qq_incoming;
             if (menu.selected >= menu.row_count()) menu.selected = 0;
             m.page_id = Page::QqMenu;
@@ -1525,10 +1559,9 @@ bool qq_back(Model &m) {
     if (m.page_id == Page::Message) {
         ++menu.generation;
         s_browse_cancel.store(true);
-        if (menu.resolving) {
-            m.page_id = Page::QqMenu;
-            return true;
-        }
+        m.page_id = Page::QqMenu;
+        if (menu.resolving) return true;
+        return menu.cancel_fetch();
     }
     m.page_id = Page::QqMenu;
     return menu.back();

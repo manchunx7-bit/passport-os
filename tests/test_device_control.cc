@@ -232,6 +232,8 @@ int main(){
     news("self.news.ai_news",R"({"category":"paper","window":"7d"})");
     assert(!aihot::last.text[0]&&!strcmp(aihot::last.category,"paper")&&aihot::last.days==7);
     news("self.news.ai_daily","{}");assert(aihot::last.kind==aihot::Kind::Daily&&aihot::fetches==5);
+    answer=news("self.news.ai_weekly",R"({"limit":3})");  // reports take no limit; extra keys are ignored
+    assert(aihot::last.kind==aihot::Kind::Weekly&&aihot::fetches==6&&answer.find("\"isError\":false")!=std::string::npos);
     for(auto bad:{R"({"limit":0})",R"({"limit":11})",R"({"limit":2.5})"}){
         answer=news("self.news.ai_hot",bad);assert(answer.find("\"isError\":true")!=std::string::npos);
     }
@@ -239,7 +241,7 @@ int main(){
                   R"({"query":"一二三四五六七八九十一二三四五六七八九十一二"})"}){
         answer=news("self.news.ai_news",bad);assert(answer.find("\"isError\":true")!=std::string::npos);
     }
-    assert(aihot::fetches==5);
+    assert(aihot::fetches==6);
     aihot::fetch_result=aihot::Result::NoMemory;answer=news("self.news.ai_hot","{}");assert(answer.find("\"isError\":true")!=std::string::npos);
     aihot::fetch_result=aihot::Result::Empty;answer=news("self.news.ai_news",R"({"query":"不存在"})");
     assert(answer.find("\"isError\":false")!=std::string::npos&&answer.find("found")!=std::string::npos);
@@ -269,11 +271,11 @@ int main(){
     answer=invoke("self.audio.set_volume",R"({"percent":90})");assert(answer.find("\"isError\":true")!=std::string::npos);
     poll();assert(s_volume==0);mock_delay_hook=poll;
     bool rpc_error=false;
-    for(unsigned page=0;page<27;++page){
+    for(unsigned page=0;page<28;++page){
         auto out=reminders::mcp_result("tools/list",("{\"cursor\":\""+std::to_string(page)+"\"}").c_str(),&rpc_error);
         auto *json=cJSON_Parse(out.c_str());assert(!rpc_error&&cJSON_GetArraySize(cJSON_GetObjectItem(json,"tools"))==1);
         assert(out.size()<1800); // each tool page fits the real receive limit
-        assert(bool(cJSON_GetObjectItem(json,"nextCursor"))==(page<26));cJSON_Delete(json);
+        assert(bool(cJSON_GetObjectItem(json,"nextCursor"))==(page<27));cJSON_Delete(json);
     }
     answer=invoke("self.pomodoro.control",R"({"action":"start"})");
     assert(answer.find("running")!=std::string::npos&&answer.find("1500")!=std::string::npos&&foreground==APP_ID_XIAOZHI);
@@ -452,5 +454,5 @@ int main(){
         assert(schema_of("self.music.search").find("ONLY when the user names 网易云")!=std::string::npos);
         mock_qq_last=false;
     }
-    puts("Device control: saved settings, profile/settings updates, shelf query, guarded navigation, voice pomodoro validation/state, timeout, voice music/radio/podcast/audiobook handover, in-session search, battery/weather status, AIHOT news, QQ/NetEase music routing and 27-tool discovery PASS");
+    puts("Device control: saved settings, profile/settings updates, shelf query, guarded navigation, voice pomodoro validation/state, timeout, voice music/radio/podcast/audiobook handover, in-session search, battery/weather status, AIHOT news, QQ/NetEase music routing and 28-tool discovery PASS");
 }

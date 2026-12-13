@@ -65,6 +65,9 @@ public:
     // kIdleScanIntervalSeconds. A key press calls ScanNow() before the next look.
     void SetScanIdle(bool idle) { scan_idle_.store(idle, std::memory_order_relaxed); }
     static constexpr int kIdleScanIntervalSeconds = 300;
+    // After losing a working AP (router reboot), keep the normal backoff this
+    // long even when idle: the router is usually back within a few minutes.
+    static constexpr int kFastRejoinWindowSeconds = 300;
     void SetHostname(const std::string& hostname) { hostname_ = hostname; }
     void SetPreferredSsid(std::function<std::string()> provider) { preferred_ssid_ = std::move(provider); }
 
@@ -89,6 +92,7 @@ private:
     uint8_t failure_retry_cnt_ = 3;  // Retries on strongest AP before falling back
     int reconnect_count_ = 0;
     int64_t last_scan_now_us_ = 0;
+    int64_t lost_at_us_ = 0;  // when a working connection was last lost
     std::atomic<bool> scan_idle_{false};
 
     // Exponential backoff for scan interval

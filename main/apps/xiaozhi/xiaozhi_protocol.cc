@@ -26,7 +26,13 @@ struct __attribute__((packed)) BinaryHeaderV3 {
 };
 
 constexpr size_t kBinaryHeaderLen = sizeof(BinaryHeaderV3);
-constexpr TickType_t kSendTimeoutMs = pdMS_TO_TICKS(150);
+// esp_websocket_client treats a write timeout (transport_poll_write == 0) as a
+// fatal error and aborts the connection itself. With 150 ms, any uplink stall
+// right after listen/start (delayed ACKs, one lost segment = lwIP RTO 1.5 s)
+// silently killed the session: "无法连接服务器" ~0.8 s into speaking, TLS error 0.
+// 3 s rides out one retransmission; a dead link still aborts within 3 s. The
+// websocket task polls reads outside the client lock, so it is not starved.
+constexpr TickType_t kSendTimeoutMs = pdMS_TO_TICKS(3000);
 
 std::string MakeUuidV4() {
     uint8_t r[16];

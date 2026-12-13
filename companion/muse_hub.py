@@ -440,8 +440,9 @@ class _ConnectHandler(socketserver.StreamRequestHandler):
         try:
             client_ip = self.client_address[0] if self.client_address else ""
             if not is_private_client_ip(client_ip):
-                self.wfile.write(b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n")
                 monitor.record_event(f"from {client_ip}", "403", "client not on LAN")
+                self.wfile.write(b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n")
+                self.wfile.flush()
                 return
             line = self.rfile.readline(4096)
             if not line:
@@ -464,8 +465,9 @@ class _ConnectHandler(socketserver.StreamRequestHandler):
                 return
             port = int(port_str)
             if not is_allowed_connect_target(host, port):
-                self.wfile.write(b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n")
                 monitor.record_event(target, "403", "target not allowed")
+                self.wfile.write(b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n")
+                self.wfile.flush()
                 return
 
             up_host, up_port = monitor.upstream()
@@ -491,9 +493,9 @@ class _ConnectHandler(socketserver.StreamRequestHandler):
             else:
                 remote_sock = socket.create_connection((host, port), timeout=8.0)
 
+            monitor.record_event(target, "200 OK", "")
             self.wfile.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
             self.wfile.flush()
-            monitor.record_event(target, "200 OK", "")
 
             client_sock = self.connection
             client_sock.setblocking(False)

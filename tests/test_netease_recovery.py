@@ -106,11 +106,14 @@ Result prepare(uint16_t, Track &track) {
     return Result::Ok;
 }
 '''
+cpp += fn(app, 'bool wait_wifi_back() {')
 cpp += fn(app, 'void play_from(uint16_t index) {')
 cpp += r'''
 int main() {
     play_from(0);
-    assert(refreshes == 2 && pauses == 1 && offsets.size() == 3);
+    // A transient refresh failure uses the bounded network retries, not a pause.
+    assert(refreshes == 2 && pauses == 0 && offsets.size() == 3);
+    assert((delays==std::vector<int>{1500,3000}));
     offsets.clear();
     delays.clear();
     pauses = 0;
@@ -325,19 +328,22 @@ bool wait(int bytes_per_second) {
     const bool finished=false, buffering=true;
     const unsigned resume_at=8192;
     const int64_t buffer_started=now_us, buffer_wait_us=20000000;
+    int64_t decoding_since=1;
     bool buffer_timed_out=false;
     while(true) {
         unsigned available=(now_us-buffer_started)*bytes_per_second/1000000;
 '''
 prefill += player[player.index('        if (buffering && available < resume_at'):player.index('        if (buffering) s_buffering.store')]
 prefill += r'''
+        assert(decoding_since == 0);
         return true;
     }
-    assert(buffer_timed_out && now_us-buffer_started==20000000);
+    assert(buffer_timed_out && decoding_since == 0 && now_us-buffer_started==20000000);
     return false;
 }
 int main(){
     assert(wait(1024));
+    assert(wait(512));  // 16 s slow rebuffer (< 20 s buffer_wait_us) must clear decoding_since instead of firing 12 s watchdog
     assert(!wait(43));
     assert(wait(4096));
     puts("NetEase initial/refill wait stops after 20 s of trickle; healthy data still reaches the 8 KiB reserve");

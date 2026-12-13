@@ -23,6 +23,9 @@ public:
     static constexpr int kHlsConnectTimeoutMs = 1500;
     static constexpr int kHlsRetryTimeoutMs = 2500;
     static constexpr uint8_t kMaxMediaRetries = 2;
+    // Healthy delivery after a reconnect refills the budget: a long song or
+    // episode may survive any number of well-separated network blips.
+    static constexpr uint32_t kRetryRefillBytes = 64 * 1024;
     RadioSource(Cancelled cancelled, void *context, void *workspace = nullptr, size_t workspace_bytes = 0)
         : cancelled_(cancelled), context_(context), workspace_(workspace), workspace_bytes_(workspace_bytes) {}
     ~RadioSource();
@@ -63,6 +66,7 @@ private:
     uint32_t media_offset_{}, media_total_{};
     uint32_t range_first_{}, range_end_{}, range_total_{};
     uint8_t media_retries_{};
+    uint32_t retry_mark_{};  // media offset at the last costed reconnect
     uint16_t range_bytes_{};
     const char *agent_ = "AI-Passport-Radio/0.2.0-rc.54";
     const char *referer_ = nullptr;

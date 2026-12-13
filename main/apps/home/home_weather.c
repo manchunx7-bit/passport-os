@@ -288,8 +288,11 @@ static esp_err_t receive_current(esp_http_client_event_t *event) {
     current_response_t *response = event->user_data;
     if (event->event_id == HTTP_EVENT_ON_CONNECTED) {
         // Give TCP/TLS connection setup enough time on power-saving Wi-Fi, then
-        // use short response polls so leaving Home can still cancel promptly.
-        esp_http_client_set_timeout_ms(event->client, 500);
+        // poll in 2 s steps so leaving Home still cancels promptly. Not shorter:
+        // IDF 5.5's async perform treats a body-read poll timeout as
+        // INCOMPLETE_DATA (errno is cleared), so one 500 ms gap (a TCP
+        // retransmit or DTIM wake) failed the request and blanked PM2.5 for 30 min.
+        esp_http_client_set_timeout_ms(event->client, 2000);
         ESP_LOGI(TAG, "Current HTTPS connected");
     }
     if (event->event_id == HTTP_EVENT_HEADER_SENT) ESP_LOGI(TAG, "Current request sent");

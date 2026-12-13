@@ -212,6 +212,7 @@ PlayOutcome play(const PlayRequest &req, PlayerTasks &tasks) {
         // the first frame only delayed startup on realtime/paced sources.
         const std::size_t resume_at = capacity / 2;
         if (buffering && available < resume_at && !finished) {
+            decoding_since = 0;
             if (esp_timer_get_time() - buffer_started >= buffer_wait_us) {
                 ESP_LOGW(kTag, "Audio prefill timed out at %u/%u bytes", unsigned(available), unsigned(resume_at));
                 buffer_timed_out = true;
@@ -226,6 +227,7 @@ PlayOutcome play(const PlayRequest &req, PlayerTasks &tasks) {
         if (received) xTaskNotifyGive(reader_handle);
         if (!received && !(finished && pending)) {
             buffering = true;
+            decoding_since = 0;
             buffer_started = esp_timer_get_time();
             clear_levels();
             s_buffering.store(true, std::memory_order_relaxed);

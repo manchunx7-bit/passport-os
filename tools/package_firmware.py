@@ -96,12 +96,16 @@ def main() -> None:
         full_name = 'FoloToy-AI-Passport-v'+version+'-full.bin'
         (stage/app_name).write_bytes(app)
         (stage/full_name).write_bytes(full)
-        (stage/'source-files.sha256.json').write_text(json.dumps(source_hashes, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
-        notes = ROOT/('docs/release-rc'+version.split('rc.')[-1]+'.md')
+        (stage/'source-files.sha256.json').write_text(json.dumps(source_hashes, ensure_ascii=False, indent=2)+'\n', encoding='utf-8', newline='\n')
+        if 'rc.' in version:
+            notes = ROOT/('docs/release-rc'+version.split('rc.')[-1]+'.md')
+        else:
+            candidates = (ROOT/('docs/release-v'+version+'.md'), ROOT/('docs/release-'+version+'.md'))
+            notes = next((p for p in candidates if p.is_file()), candidates[0])
         if not notes.is_file():
             raise ValueError('candidate release notes are missing: '+str(notes))
         (stage/'RELEASE-NOTES.md').write_bytes(notes.read_bytes())
-        (stage/'verification.json').write_text(json.dumps(verification, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
+        (stage/'verification.json').write_text(json.dumps(verification, ensure_ascii=False, indent=2)+'\n', encoding='utf-8', newline='\n')
         files = {path.name: dict(bytes=path.stat().st_size, sha256=digest(path.read_bytes()))
                  for path in stage.iterdir()}
         manifest = dict(version=version, date=args.date, status='local_candidate_not_published',
@@ -115,10 +119,10 @@ def main() -> None:
                         files=files, public_defaults_verified=True,
                         app_partition_remaining=0x400000-len(app),
                         published=False, private_device_data_included=False)
-        (stage/'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
+        (stage/'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2)+'\n', encoding='utf-8', newline='\n')
         checksums = ''.join(digest(path.read_bytes())+'  '+path.name+'\n'
                             for path in sorted(stage.iterdir()))
-        (stage/'SHA256.txt').write_text(checksums, encoding='ascii')
+        (stage/'SHA256.txt').write_text(checksums, encoding='ascii', newline='\n')
         if source_snapshot() != source:
             raise ValueError('source changed during packaging')
         write_zip(bundle, {target.name+'/'+path.name: path.read_bytes() for path in stage.iterdir()})

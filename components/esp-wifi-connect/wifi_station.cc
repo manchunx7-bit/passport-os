@@ -215,7 +215,9 @@ void WifiStation::ScheduleNextScan() {
     if (!timer_handle_) return;
     esp_timer_stop(timer_handle_);
     int64_t delay = scan_current_interval_microseconds_;
-    if (scan_idle_.load(std::memory_order_relaxed))
+    const bool recently_lost = lost_at_us_ != 0 &&
+        esp_timer_get_time() - lost_at_us_ < kFastRejoinWindowSeconds * 1000LL * 1000LL;
+    if (scan_idle_.load(std::memory_order_relaxed) && !recently_lost)
         delay = std::max<int64_t>(delay, kIdleScanIntervalSeconds * 1000LL * 1000LL);
     esp_timer_start_once(timer_handle_, delay);
     UpdateScanInterval();
@@ -333,10 +335,15 @@ void WifiStation::StartConnect() {
         wifi_config.sta.failure_retry_cnt = failure_retry_cnt_;
     }
     wifi_config.sta.listen_interval = 10;
-    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_config));
-
+    // A driver in a transitional state can refuse these calls. Never abort the
+    // device or wait for an event that will not come: re-rank on the next scan.
+    esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &wifi_config);
     reconnect_count_ = 0;
-    ESP_ERROR_CHECK(esp_wifi_connect());
+    if (err == ESP_OK) err = esp_wifi_connect();
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Connect to %s not started: %s", ssid_.c_str(), esp_err_to_name(err));
+        ScheduleNextScan();
+    }
 }
 
 int8_t WifiStation::GetRssi() {
@@ -451,6 +458,7 @@ void WifiStation::WifiEventHandler(void* arg, esp_event_base_t event_base, int32
             this_->on_disconnected_(event->reason);
         }
         if (was_connected) {
+            this_->lost_at_us_ = esp_timer_get_time();
             // Re-rank all saved networks after losing a working connection,
             // rather than retrying the old SSID five times with a stale list.
             this_->connect_queue_.clear();
@@ -459,8 +467,7 @@ void WifiStation::WifiEventHandler(void* arg, esp_event_base_t event_base, int32
             return;
         }
         
-        if (this_->reconnect_count_ < MAX_RECONNECT_COUNT) {
-            esp_wifi_connect();
+        if (this_->reconnect_count_ < MAX_RECONNECT_COUNT && esp_wifi_connect() == ESP_OK) {
             this_->reconnect_count_++;
             ESP_LOGI(TAG, "Reconnecting %s (attempt %d / %d)", this_->ssid_.c_str(), this_->reconnect_count_, MAX_RECONNECT_COUNT);
             return;

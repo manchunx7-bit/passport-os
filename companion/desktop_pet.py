@@ -27,6 +27,15 @@ from typing import Any, Callable
 from pet_sim import CatSim
 
 
+def _overlay_command(page_url: str) -> list[str] | None:
+    if getattr(sys, "frozen", False):
+        return [sys.executable, "--pet-overlay", "--url", page_url]
+    overlay_script = Path(__file__).resolve().parent / "pet_overlay.py"
+    if not overlay_script.is_file():
+        return None
+    return [sys.executable, str(overlay_script), "--url", page_url]
+
+
 # ----------------------------------------------------------------------------- brain
 
 class PetBrain:
@@ -735,16 +744,13 @@ class _Win3DOverlayBridge:
             pass
 
     def run(self) -> bool:
-        import ctypes
-        from ctypes import wintypes
-
-        overlay_script = Path(__file__).resolve().parent / "pet_overlay.py"
-        if not overlay_script.is_file():
+        cmd = _overlay_command(self.o._page_url)
+        if not cmd:
             return False
 
         creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
         self.proc = subprocess.Popen(
-            [sys.executable, str(overlay_script), "--url", self.o._page_url],
+            cmd,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,

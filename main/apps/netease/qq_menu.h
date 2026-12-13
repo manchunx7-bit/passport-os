@@ -42,13 +42,16 @@ struct QqMenu {
     uint16_t generation;
     uint16_t page;           // Zero for locally rendered home and filter menus.
     uint16_t playlists_page;
+    uint16_t prev_page;
     uint8_t category;
     uint8_t selected;
     uint8_t playlist_selected;
+    uint8_t prev_selected;
     uint8_t filter;
     bool choosing_filter;
     bool resolving;
     bool confirm_logout;
+    bool has_prev_page;
     char playlist_id[33];
     char playlist_title[64];
     char current_track_id[sizeof(qq_catalog::Item::id)];
@@ -89,6 +92,7 @@ struct QqMenu {
     QqAction choose() {
         if (selected >= row_count()) return QqAction::Stay;
         if (!page) {
+            has_prev_page = false;
             if (choosing_filter) {
                 filter = selected;
                 choosing_filter = false;
@@ -105,6 +109,7 @@ struct QqMenu {
             page = 1;
         } else if (selected < rows.count) {
             if (!qq_catalog::lists_playlists(kind())) return QqAction::Play;
+            has_prev_page = false;
             playlists_page = page;
             playlist_selected = selected;
             parent_rows = rows;
@@ -112,14 +117,30 @@ struct QqMenu {
             std::memcpy(playlist_id, item.id, sizeof(playlist_id));
             std::memcpy(playlist_title, item.title, sizeof(playlist_title));
             page = 1;
-        } else if (!can_refresh()) {
-            if (rows.more && selected == rows.count) ++page;
-            else --page;
+        } else {
+            prev_page = page;
+            prev_selected = selected;
+            has_prev_page = true;
+            if (!can_refresh()) {
+                if (rows.more && selected == rows.count) ++page;
+                else --page;
+            }
         }
         selected = 0;
         return QqAction::Fetch;
     }
+    void commit_fetch() { has_prev_page = false; }
+    bool cancel_fetch() {
+        if (has_prev_page) {
+            page = prev_page;
+            selected = prev_selected;
+            has_prev_page = false;
+            return true;
+        }
+        return back();
+    }
     bool back() {
+        has_prev_page = false;
         if (playlist_id[0]) {
             playlist_id[0] = 0;
             rows = parent_rows;
