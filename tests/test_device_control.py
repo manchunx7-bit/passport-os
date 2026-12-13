@@ -64,6 +64,7 @@ signatures=['void apply_settings()', 'void settings_bootstrap(void)',
             'uint16_t settings_get_timeout(', 'ui_theme_t settings_get_theme(', 'bool settings_get_key_sound(',
             'uint8_t settings_get_alert_volume(', 'bool settings_save_alert_volume(', 'bool settings_save_volume(', 'bool settings_save_brightness(',
             'bool settings_save_theme(', 'bool settings_save_timeout(', 'bool settings_save_key_sound(',
+            'uint8_t settings_get_voice_mode(', 'bool settings_save_voice_mode(',
             'bool settings_save_voice_tap(', 'bool settings_get_voice_tap(']
 code=prefix+'\n'.join(function(s) for s in signatures)+'\n'+(root/'tests/test_device_control.cc').read_text()
 with tempfile.TemporaryDirectory(prefix='passport-control-') as temporary:
