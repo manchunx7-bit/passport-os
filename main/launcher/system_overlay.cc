@@ -11,20 +11,29 @@ lv_obj_t *s_card;
 lv_obj_t *s_label;
 lv_timer_t *s_timer;
 lv_obj_t *s_mic_dot = nullptr;
-lv_obj_t *s_mic_halo = nullptr;
+// 三层光晕,由外到内。单层纯色圆的边缘是硬的,叠三层才有"光在扩散"的渐隐感;
+// 最外层要够大,不然外围根本看不出来(上一版 16px 单层就是这个毛病)。
+constexpr int kMicDotSize = 10;
+constexpr int kMicDotX = 220;   // 中心 225 = 电池正极头(224..226)的中心
+constexpr int kMicDotY = 8;     // 26px 状态栏里居中
+struct HaloRing {
+    int size;
+    lv_opa_t dim;     // 呼吸最暗
+    lv_opa_t bright;  // 呼吸最亮 / 按住说话时常亮
+};
+constexpr HaloRing kHaloRings[] = {
+    {28, 30, 70},     // 外:12% ~ 27%
+    {20, 70, 120},    // 中:27% ~ 47%
+    {14, 110, 165},   // 内:43% ~ 65%
+};
+constexpr int kHaloCount = static_cast<int>(sizeof(kHaloRings) / sizeof(kHaloRings[0]));
+lv_obj_t *s_mic_halo[kHaloCount] = {};
 lv_timer_t *s_mic_pulse = nullptr;
 bool s_mic_steady = false;
 uint8_t s_mic_phase = 0;
 
-// 位置跟左侧信号条做左右镜像:信号 3 格从 x=18 起(格宽 4、步进 6),
-// 最前两格占 18..27 共 10px,镜像过来就是 212..221 —— 右边距 18px,和左边完全对称。
-// 纵向:状态栏 26px,10px 的圆点居中即 (26-10)/2 = 8。
-// 圆点占了 212..221,电池(200..226)必须让位,否则会叠在一起。
-constexpr int kMicDotSize = 10;
-constexpr int kMicDotX = 212;
-constexpr int kMicDotY = 8;
-constexpr int kMicHaloSize = 16;
-constexpr int kBatteryShift = -18;  // 触点到 208,和红点之间留 4px
+// 红点占了 220..229,电池(200..226)必须让位,否则会叠在一起。
+constexpr int kBatteryShift = -18;  // 触点到 208,和红点之间留 12px
 constexpr uint32_t kMicDotColor = 0xFF3B30;  // 收音中=红,录音/通话指示的通用语义
 constexpr uint32_t kMicPulseMs = 100;
 constexpr uint8_t kMicPulseSteps = 12;       // 12 * 100ms ≈ 1.2s 一次呼吸
@@ -36,21 +45,34 @@ void mic_battery_make_room(bool on) {
 
 void mic_dot_delete() {
     if (s_mic_pulse) { lv_timer_delete(s_mic_pulse); s_mic_pulse = nullptr; }
-    if (s_mic_halo) { lv_obj_delete(s_mic_halo); s_mic_halo = nullptr; }
+    for (int i = 0; i < kHaloCount; ++i) {
+        if (s_mic_halo[i]) { lv_obj_delete(s_mic_halo[i]); s_mic_halo[i] = nullptr; }
+    }
     if (s_mic_dot) { lv_obj_delete(s_mic_dot); s_mic_dot = nullptr; }
     mic_battery_make_room(false);
     s_mic_phase = 0;
 }
 
-// 只让光晕呼吸,圆点本身常亮 —— 半透明闪烁在深色状态栏上等于看不见。
-void mic_dot_pulse(lv_timer_t *) {
-    if (!s_mic_halo) return;
-    s_mic_phase = static_cast<uint8_t>((s_mic_phase + 1) % kMicPulseSteps);
+// 三层一起呼吸,外圈幅度最大 —— 半透明闪烁在深色状态栏上等于看不见,
+// 所以圆点本身始终不透明,只让光晕明暗变化。
+void mic_halo_apply() {
     const uint8_t half = kMicPulseSteps / 2;
     const uint8_t tri = s_mic_phase < half ? s_mic_phase : kMicPulseSteps - s_mic_phase;
-    const lv_opa_t opa = s_mic_steady ? LV_OPA_70
-                                      : static_cast<lv_opa_t>(LV_OPA_30 + tri * 17);
-    lv_obj_set_style_opa(s_mic_halo, opa, 0);
+    for (int i = 0; i < kHaloCount; ++i) {
+        if (!s_mic_halo[i]) continue;
+        const HaloRing &ring = kHaloRings[i];
+        const lv_opa_t opa = s_mic_steady
+            ? ring.bright
+            : static_cast<lv_opa_t>(ring.dim +
+                (ring.bright - ring.dim) * tri / half);
+        lv_obj_set_style_opa(s_mic_halo[i], opa, 0);
+    }
+}
+
+void mic_dot_pulse(lv_timer_t *) {
+    if (!s_mic_halo[0]) return;
+    s_mic_phase = static_cast<uint8_t>((s_mic_phase + 1) % kMicPulseSteps);
+    mic_halo_apply();
 }
 
 void delete_card() {
@@ -103,18 +125,22 @@ bool system_overlay_mic_badge(bool active, bool hw_ptt) {
         return true;
     }
     if (!s_mic_dot) {
-        // 光晕先建,保证它在圆点下面;两个都是 lv_layer_top 上的圆,不拦点击。
-        s_mic_halo = lv_obj_create(lv_layer_top());
-        lv_obj_remove_flag(s_mic_halo, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_remove_flag(s_mic_halo, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_set_size(s_mic_halo, kMicHaloSize, kMicHaloSize);
-        lv_obj_set_pos(s_mic_halo, kMicDotX - (kMicHaloSize - kMicDotSize) / 2,
-                       kMicDotY - (kMicHaloSize - kMicDotSize) / 2);
-        lv_obj_set_style_radius(s_mic_halo, kMicHaloSize / 2, 0);
-        lv_obj_set_style_bg_color(s_mic_halo, lv_color_hex(kMicDotColor), 0);
-        lv_obj_set_style_bg_opa(s_mic_halo, LV_OPA_40, 0);
-        lv_obj_set_style_border_width(s_mic_halo, 0, 0);
-        lv_obj_set_style_pad_all(s_mic_halo, 0, 0);
+        // 由外到内创建,后建的盖在上面;全是 lv_layer_top 上的圆,不拦点击。
+        for (int i = 0; i < kHaloCount; ++i) {
+            const int size = kHaloRings[i].size;
+            const int pad = (size - kMicDotSize) / 2;
+            lv_obj_t *h = lv_obj_create(lv_layer_top());
+            lv_obj_remove_flag(h, LV_OBJ_FLAG_SCROLLABLE);
+            lv_obj_remove_flag(h, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_set_size(h, size, size);
+            lv_obj_set_pos(h, kMicDotX - pad, kMicDotY - pad);
+            lv_obj_set_style_radius(h, size / 2, 0);
+            lv_obj_set_style_bg_color(h, lv_color_hex(kMicDotColor), 0);
+            lv_obj_set_style_bg_opa(h, kHaloRings[i].dim, 0);
+            lv_obj_set_style_border_width(h, 0, 0);
+            lv_obj_set_style_pad_all(h, 0, 0);
+            s_mic_halo[i] = h;
+        }
 
         s_mic_dot = lv_obj_create(lv_layer_top());
         lv_obj_remove_flag(s_mic_dot, LV_OBJ_FLAG_SCROLLABLE);
@@ -132,7 +158,7 @@ bool system_overlay_mic_badge(bool active, bool hw_ptt) {
     }
     // 按住说话时光晕常亮(确认"现在在录"),只是环境收音才呼吸。
     s_mic_steady = hw_ptt;
-    lv_obj_set_style_opa(s_mic_halo, s_mic_steady ? LV_OPA_70 : LV_OPA_40, 0);
+    mic_halo_apply();
     // 应用刚切换过来时状态栏是新建的,每次点亮都重新让位(幂等)。
     mic_battery_make_room(true);
     bsp_lvgl_unlock();
