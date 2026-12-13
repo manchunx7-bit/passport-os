@@ -12,6 +12,11 @@ static ui_theme_t s_ui_theme = UI_THEME_CLASSIC;
 static lv_obj_t *s_batt_frame;
 static lv_obj_t *s_batt_tip;
 static lv_obj_t *s_batt_label;
+// 当前的让位要求。红点在 layer_top 上不随页面切换消失,而状态栏是每个页面
+// 各建一份,所以这个"要挪多少"必须记在模块里,新建电池时自动照做。
+static int s_batt_shift_dx;
+static bool s_batt_shift_hide;
+static void battery_apply_shift();
 
 /* Palettes share fonts, images and layout; colour data adds no live UI tree. */
 static const uint32_t s_palettes[UI_THEME_COUNT][UI_COLOR_COUNT] = {
@@ -433,11 +438,30 @@ ui_pixel_battery_t ui_pixel_battery_create(lv_obj_t *parent, int x, int y,
     s_batt_frame = frame;
     s_batt_tip = tip;
     s_batt_label = b.label;
+    // 红点挂在 layer_top 上,切页面时不会跟着消失,但状态栏是新建的 —— 不在这里
+    // 补一次让位,新电池就会回到原位和红点叠在一起(应用列表页就是这么叠的)。
+    battery_apply_shift();
     return b;
+}
+
+// 把记住的让位量套到当前这组电池上。切换页面/新建状态栏后都要重放。
+static void battery_apply_shift()
+{
+    if (!s_batt_shift_dx && !s_batt_shift_hide) return;
+    if (s_batt_frame) lv_obj_set_style_translate_x(s_batt_frame, s_batt_shift_dx, 0);
+    if (s_batt_tip) lv_obj_set_style_translate_x(s_batt_tip, s_batt_shift_dx, 0);
+    if (s_batt_label) {
+        lv_obj_set_style_translate_x(s_batt_label, s_batt_shift_dx, 0);
+        if (s_batt_shift_hide) lv_obj_add_flag(s_batt_label, LV_OBJ_FLAG_HIDDEN);
+    }
 }
 
 void ui_pixel_battery_shift(int dx, bool hide_label)
 {
+    // 记住这次的要求:之后新建的状态栏(切应用、回首页)要自动照做。
+    s_batt_shift_dx = dx;
+    s_batt_shift_hide = hide_label;
+
     // 应用切走后旧电池已被删除,句柄可能悬空 —— 先验一遍再动。
     if (s_batt_frame && !lv_obj_is_valid(s_batt_frame)) s_batt_frame = NULL;
     if (s_batt_tip && !lv_obj_is_valid(s_batt_tip)) s_batt_tip = NULL;
