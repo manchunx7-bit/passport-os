@@ -1481,6 +1481,23 @@ def _writable_log_path(name: str) -> Path:
     return dirs[-1] / name
 
 
+def _studio_wv2_dir() -> Path:
+    """主窗口的 WebView2 数据目录。
+
+    pywebview 在 private_mode 下用 `tempfile.TemporaryDirectory().name` 当数据目录,
+    那个临时对象一被回收目录就没了,WebView2 只能自己重建;机器上残留的临时目录
+    一旦不可用,页面会加载但渲染进程起不来,表现为界面停在静态骨架、一个请求都不发。
+    桌面宠物窗口早就是用持久目录(`pet_wv2`)的,主窗口同样给一个稳定目录。
+    """
+    base = os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()
+    path = Path(base) / "AI Passport" / "studio_wv2"
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return Path(tempfile.gettempdir()) / "passport-studio-wv2"
+    return path
+
+
 def _setup_windowless_logging() -> Path:
     log_path = _writable_log_path("passport-studio.log")
     if sys.stdout is None or sys.stderr is None:
@@ -1776,6 +1793,7 @@ def run_desktop_app(port: int = 0, browser_only: bool = False, headless_check: b
     try:
         webview.start(
             gui="edgechromium",
+            storage_path=str(_studio_wv2_dir()),
             icon=str(LOGO_ICO_PATH) if LOGO_ICO_PATH.is_file() else None,
         )
     except Exception as exc:

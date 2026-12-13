@@ -3,6 +3,17 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<script>
+/* 兜底：模块脚本一旦没跑起来，界面会停在静态骨架的「正在连接 Studio 服务…」，
+   看起来像后端挂了。12 秒后仍没启动就直说，别让人一直等。 */
+setTimeout(function () {
+  if (window.__studioBooted) return;
+  var cap = document.getElementById('topCapsuleText');
+  if (cap) cap.textContent = '界面脚本未能加载';
+  var hint = document.getElementById('connectionHint');
+  if (hint) hint.textContent = '请关闭伴侣后重新打开；若仍如此，说明本机 WebView2 组件异常。';
+}, 12000);
+</script>
 <title>AI Passport Studio</title>
 <link rel="icon" type="image/svg+xml" href="/assets/logo.svg" />
 <link rel="alternate icon" href="/favicon.ico" />
@@ -1384,7 +1395,18 @@
 </div>
 
 <script type="module">
-import { CHARACTER_META, CHARACTER_ORDER } from '/assets/pet/pet_characters.js';
+// 角色表只是桌面宠物用的可选资源。原来写成静态 import,它一旦加载失败
+// (404 / 被拦),整个模块都不会执行,界面就永久停在静态骨架的
+// 「正在连接 Studio 服务…」上,而且一个请求都不会发。改成带兜底的动态导入。
+let CHARACTER_META = { rongrong: { defaultName: '绒绒', role: '呼噜猫', signature: '招招手', skins: [] } };
+let CHARACTER_ORDER = [];
+try {
+  const petCharacters = await import('/assets/pet/pet_characters.js');
+  if (petCharacters.CHARACTER_META) CHARACTER_META = petCharacters.CHARACTER_META;
+  if (Array.isArray(petCharacters.CHARACTER_ORDER)) CHARACTER_ORDER = petCharacters.CHARACTER_ORDER;
+} catch (error) {
+  console.error('pet character table unavailable', error);
+}
 (function () {
   const THEMES = {
     0: { name: '经典绿',   bg: '#03120B', surface: '#091E14', border: '#37694B', text: '#A8EDBB', dim: '#80AF90', accent: '#8CF5A6', clock: '#A8EDBB', band: '#8CF5A6', temp: '#A8EDBB', weatherAccent: '#8CF5A6', tones: ['#03120B', '#3A5B46', '#71A480', '#A8EDBB'] },
@@ -3743,6 +3765,7 @@ import { CHARACTER_META, CHARACTER_ORDER } from '/assets/pet/pet_characters.js';
   } catch (error) {
     console.error('initial renderState failed', error);
   }
+  window.__studioBooted = true;
   pollState();
   // 看门狗：10 秒内没有一次成功状态，就明确提示服务未响应并继续重试，而不是一直假装在连接。
   setTimeout(() => {
