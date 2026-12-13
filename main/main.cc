@@ -1,4 +1,5 @@
 #include "launcher/launcher.h"
+#include "launcher/system_overlay.h"
 #include "launcher/timer_resume.h"
 #include "launcher/app_registry.h"
 #include "launcher/ok_gesture.h"
@@ -367,6 +368,12 @@ static void handle_serial_command(int c) {
         int target_id = c - '0';
         ESP_LOGI(TAG, "[SerialCmd] Direct switch to App ID %d", target_id);
         app_registry_switch_to(static_cast<passport_app_id_t>(target_id));
+    } else if (c == 'v') {
+        // TEMP-DIAG: 强制切换收音指示,用于确认位置/大小是否被外壳圆角挡住。
+        static bool mic_on = false;
+        mic_on = !mic_on;
+        ESP_LOGI(TAG, "[SerialCmd] mic badge -> %d", mic_on ? 1 : 0);
+        system_overlay_mic_badge(mic_on, false);
     }
 }
 
