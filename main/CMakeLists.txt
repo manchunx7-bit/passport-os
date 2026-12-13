@@ -36,6 +36,7 @@ idf_component_register(
         "launcher/network_diagnostics.cc"
         "launcher/timer_resume.cc"
         "launcher/settings.cc"
+        "launcher/feature_picker.cc"
         "launcher/power.cc"
         "launcher/system_overlay.cc"
         "fonts/buddy_font_16.c"

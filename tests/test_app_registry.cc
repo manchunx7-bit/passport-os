@@ -487,6 +487,29 @@ int main(){
  assert(!app_registry_set_enabled(APP_ID_QQ_MUSIC,false));app_registry_process_pending_switch();
  assert(app_registry_get_active()==APP_ID_HOME);
  puts("Music: 200 deferred switches, independent visibility and low heap guards PASS");
+ // Feature visibility is persisted by stable identity (en_name), not by enum bit:
+ // an upstream release that inserts an app shifts every bit and would otherwise
+ // hide the wrong feature after an upgrade.
+ assert(!app_registry_set_enabled(APP_ID_TETRIS,false));
+ assert(std::strstr(saved_hidden,"TETRIS")&&!std::strstr(saved_hidden,"SOUND_JUMP"));
+ const uint32_t tetris_bit=1u<<APP_ID_TETRIS;
+ assert((app_registry_disabled_mask()&tetris_bit)!=0);
+ assert(app_registry_get_count()==kAppCount-1);
+ assert(!app_registry_switch_pending());
+ s_disabled=0;
+ saved_mask=1u<<APP_ID_GAME;                  // stale bit after an enum shift
+ saved_ver=static_cast<uint16_t>(kAppCount-1); // app set changed since the save
+ load_app_preferences();
+ assert(app_registry_disabled_mask()==tetris_bit);
+ assert(saved_ver==kAppCount&&std::strstr(saved_hidden,"TETRIS"));
+ // With the layout unchanged the mask is authoritative: Studio edits it directly.
+ s_disabled=0;saved_mask=1u<<APP_ID_MUSE;
+ load_app_preferences();
+ assert(app_registry_disabled_mask()==(1u<<APP_ID_MUSE));
+ app_registry_restore_all_features();
+ assert(app_registry_disabled_mask()==0&&saved_hidden[0]=='\0');
+ assert(app_registry_get_count()==kAppCount);
+ puts("Features: stable-key migration, Studio mask sync and restore-all PASS");
  mock_active=nullptr;for(auto *p:mock_screens)delete p;mock_screens.clear();
  delete s_switch_mutex;delete s_display_awake_lock;
  puts("Registry: pending worker gate, feedback ownership, single click, wake gesture, latest target and screen lifecycle, clean launch PASS");

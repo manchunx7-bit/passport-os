@@ -6,6 +6,7 @@
 #include "apps/podcast/media_visuals.h"
 #include "apps/voice/app_types.h"
 #include "launcher/app_registry.h"
+#include "launcher/feature_picker.h"
 #include "launcher/wifi_picker.h"
 #include "launcher/network_diagnostics.h"
 #include "esp_timer.h"
@@ -45,9 +46,9 @@ constexpr char kNvsNamespace[] = "system_prefs";
 constexpr uint8_t kVolumeStep = 10;
 constexpr uint8_t kBrightness[] = {20, 40, 60, 80, 100};
 constexpr uint16_t kTimeouts[] = {0, 15, 30, 60, 120, 300};
-constexpr size_t kRowCount = 12;
+constexpr size_t kRowCount = 13;
 constexpr size_t kVoiceRow = 8;
-constexpr size_t kPomodoroRow = 9, kReminderRow = 10, kResetRow = 11;
+constexpr size_t kPomodoroRow = 9, kReminderRow = 10, kFeatureRow = 11, kResetRow = 12;
 std::atomic<uint8_t> s_alert_volumes[2]{UI_SFX_ALARM_VOLUME, UI_SFX_ALARM_VOLUME};
 std::atomic<uint8_t> s_voice_mode{APP_VOICE_MODE_HOLD};
 
@@ -203,7 +204,7 @@ void refresh_ui() {
     static const char *hints[kRowCount] = {
         "确定后上下调音量", "长按下键满亮两分钟",
         "确定切换熄屏时间", "确定切换主题",
-        "轻触反馈", "手机配网、资料与名片", "设备选网与已存网络", "查看网络、时间与电量", "确定切换上键录音方式", "确定后上下调音量", "确定后上下调音量", "仅恢复设备设置"
+        "轻触反馈", "手机配网、资料与名片", "设备选网与已存网络", "查看网络、时间与电量", "确定切换上键录音方式", "确定后上下调音量", "确定后上下调音量", "隐藏不用的应用入口", "仅恢复设备设置"
     };
     lv_obj_set_flag(s_confirm, LV_OBJ_FLAG_HIDDEN, !s_reset_pending);
     lv_obj_set_flag(s_help, LV_OBJ_FLAG_HIDDEN, s_reset_pending);
@@ -261,7 +262,7 @@ void create_ui() {
     s_seen_sel = kRowCount;
 
     static const char *labels[kRowCount] = {
-        "音量", "屏幕亮度", "自动熄屏", "外观主题", "按键音效", "手机设置", "无线网络", "网络与时间", "随身语音", "番茄钟音量", "提醒音量", "恢复默认"
+        "音量", "屏幕亮度", "自动熄屏", "外观主题", "按键音效", "手机设置", "无线网络", "网络与时间", "随身语音", "番茄钟音量", "提醒音量", "功能选择", "恢复默认"
     };
     for (size_t i = 0; i < kRowCount; ++i) {
         const int y = 38 + static_cast<int>(i) * 29;
@@ -338,6 +339,7 @@ void settings_start() {
 }
 
 void settings_stop() {
+    feature_picker_close();
     wifi_picker_close();
     network_diagnostics_close();
     if (s_volume_editing) {
@@ -361,6 +363,11 @@ void settings_stop() {
 }
 
 void settings_on_key(uint8_t btn, app_btn_event_t event, uint16_t) {
+    if (feature_picker_active()) {
+        feature_picker_key(btn, event);
+        if (!feature_picker_active()) settings_start();
+        return;
+    }
     if (wifi_picker_active()) {
         wifi_picker_key(btn, event);
         if (!wifi_picker_active()) settings_start();
@@ -427,6 +434,10 @@ void settings_on_key(uint8_t btn, app_btn_event_t event, uint16_t) {
                 return;
             case 7:
                 settings_stop(); network_diagnostics_open(); return;
+            case kFeatureRow:
+                settings_stop();
+                if (!feature_picker_open()) settings_start();
+                return;
             case kVoiceRow:
                 settings_save_voice_mode(static_cast<uint8_t>(
                     (settings_get_voice_mode() + 1) % APP_VOICE_MODE_COUNT));
@@ -451,6 +462,7 @@ void settings_on_key(uint8_t btn, app_btn_event_t event, uint16_t) {
                 s_theme = UI_THEME_CLASSIC;
                 ui_sfx_set_enabled(true);
                 settings_save_voice_mode(APP_VOICE_MODE_HOLD);
+                app_registry_restore_all_features();
                 if (!companion_auth::clear_all() && !companion_auth::clear_all()) {
                     ESP_LOGE("settings", "Factory reset: companion pairings not erased from NVS");
                 }

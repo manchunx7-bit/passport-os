@@ -16,6 +16,14 @@ uint32_t app_registry_manageable_mask(void);
 uint32_t app_registry_disabled_mask(void);
 // Returns nullptr on success, otherwise a companion error code.
 const char *app_registry_set_enabled(passport_app_id_t id, bool enabled);
+// 设备侧"功能选择"用:可管理应用(含已隐藏)按菜单顺序枚举。
+size_t app_registry_manageable_count(void);
+const passport_app_t *app_registry_manageable_at(size_t index);
+// 重新显示全部可选功能。隐藏状态按稳定的功能身份(en_name)持久化,
+// 所以升级后枚举顺序变化不会把设置错位到别的应用。
+void app_registry_restore_all_features(void);
+// 立即保存当前隐藏集合;失败返回 false(设置界面据此提示)。
+bool app_registry_save_features(void);
 
 // 获取指定索引的应用描述
 const passport_app_t *app_registry_get_by_index(size_t index);
