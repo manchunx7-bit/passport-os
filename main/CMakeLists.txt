@@ -76,7 +76,6 @@ idf_component_register(
         "apps/xiaozhi/app_xiaozhi.cc"
         "apps/netease/app_netease.cc"
         "apps/netease/netease_api.cc"
-        "apps/netease/qq_catalog.cc"
         "apps/netease/qq_direct.cc"
         "apps/netease/qq_catalog_config.cc"
         "apps/netease/netease_voice_search.cc"

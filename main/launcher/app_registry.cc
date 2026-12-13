@@ -590,20 +590,6 @@ bool app_registry_request_remote_switch(passport_app_id_t id) {
     return true;
 }
 
-const char *app_registry_open_qq_catalog(const char *host, const char *token, int slot, unsigned version) {
-    SwitchGuard guard;
-    if (!guard.try_take(0)) return "busy";
-    if (disabled(APP_ID_QQ_MUSIC)) return "app_disabled";
-    if (!prepare_remote_navigation()) return "busy";
-    netease::QqCatalogEndpoint endpoint{};
-    snprintf(endpoint.host, sizeof(endpoint.host), "%s", host);
-    snprintf(endpoint.token, sizeof(endpoint.token), "%s", token);
-    if (!netease::save_qq_catalog(&endpoint, slot, version)) return "save_failed";
-    netease::clear_qq_track();
-    s_pending_target = APP_ID_QQ_MUSIC;
-    return nullptr;
-}
-
 const char *app_registry_request_music(const char *media_url, const char *title,
                                       const char *artist, int duration_seconds) {
     SwitchGuard guard;

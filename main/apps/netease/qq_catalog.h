@@ -1,6 +1,7 @@
 #pragma once
 
-#include "apps/netease/netease_api.h"
+#include <cstddef>
+#include <cstdint>
 
 namespace qq_catalog {
 
@@ -24,17 +25,5 @@ struct Page {
     uint8_t count;
     bool more;
 };
-
-struct Login {
-    char state[16];
-    char url[176];
-};
-bool login(bool start, Login &out, char *error, size_t error_size, netease::Cancelled cancelled);
-
-// Pages start at one. Song lists take a playlist ID, new releases take a region ID.
-bool fetch(Kind kind, const char *id, unsigned page, Page &out,
-           char *error, size_t error_size, netease::Cancelled cancelled);
-bool resolve(const char *mid, char *url, size_t url_size, char *error, size_t error_size,
-             netease::Cancelled cancelled);
 
 }  // namespace qq_catalog

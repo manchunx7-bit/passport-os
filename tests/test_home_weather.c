@@ -71,7 +71,7 @@ esp_err_t esp_http_client_perform(esp_http_client_handle_t c) {
     if(stalled_request||(stall_host&&strstr(c->config.url,stall_host)))return ESP_ERR_HTTP_EAGAIN;
     if(!c->connected){
         c->connected=true;esp_http_client_event_t connected={.event_id=HTTP_EVENT_ON_CONNECTED,.user_data=c->config.user_data,.client=c};
-        assert(c->config.event_handler(&connected)==ESP_OK);assert(c->config.timeout_ms==500);
+        assert(c->config.event_handler(&connected)==ESP_OK);assert(c->config.timeout_ms==2000);
     }
     if(switch_city){switch_city=false;assert(home_profile_set_text(&zhuhai)==ESP_OK);}
     size_t n=strlen(c->body)-c->offset;if(n>9)n=9;

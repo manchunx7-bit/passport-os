@@ -1,3 +1,9 @@
+> **🤖 One-line AI install**: send this sentence to your AI coding agent (Claude Code / Codex / Cursor / Gemini CLI …). It will walk you through backup, download, flashing and Wi-Fi setup:
+>
+> ```text
+> Read https://raw.githubusercontent.com/manchunx7-bit/passport-os/main/docs/AI_INSTALL.md and follow it step by step to install Passport OS on my FoloToy AI Passport.
+> ```
+
 <div align="center">
 
 <img src="../companion/ui/assets/logo.png" width="88" alt="Passport OS Logo" />
@@ -7,7 +13,7 @@
 **Turn FoloToy AI Passport into a practical pocket smart terminal and desktop companion**
 
 <p>
-  <a href="release-rc71.md"><img src="https://img.shields.io/badge/Version-v0.2.0--rc.71-16a34a?style=flat-square" alt="Version v0.2.0-rc.71" /></a>
+  <a href="release-rc73.md"><img src="https://img.shields.io/badge/Version-v0.2.0--rc.73-16a34a?style=flat-square" alt="Version v0.2.0-rc.73" /></a>
   <img src="https://img.shields.io/badge/Hardware-ESP32--C3%20%7C%208%20MB%20Flash-2563eb?style=flat-square" alt="ESP32-C3 8 MB Flash" />
   <img src="https://img.shields.io/badge/Companion-Windows%2010%2F11-0891b2?style=flat-square" alt="Windows 10/11 Companion" />
   <a href="../LICENSE"><img src="https://img.shields.io/badge/License-MIT-6b7280?style=flat-square" alt="License MIT" /></a>
@@ -15,70 +21,242 @@
 
 [简体中文](../README.md) · **English**
 
-[Core Features](#core-features) · [Voice Control](#voice-control-with-xiaozhi) · [Windows Companion](#windows-companion-ai-passport-studio) · [Flashing](#flash-prebuilt-firmware) · [Build from Source](#build-from-source) · [Support the Project](#support-the-project)
+[At a Glance](#at-a-glance) · [Feature Tour](#feature-tour) · [Windows Companion](#windows-companion-ai-passport-studio) · [Install](#install) · [Build from Source](#build-from-source) · [Support](#support-the-project)
+
+<br />
+
+<img src="assets/readme/tour.gif" width="340" alt="Passport OS on-device tour" />
+
+<sub>All device screens are real 240×320 captures from the hardware, not renders. The UI language is Chinese.</sub>
 
 </div>
 
 ---
 
-Passport OS is an open-source firmware built for **FoloToy AI Passport** (ESP32-C3, 8 MB Flash). It brings together a **Home screen + 15 everyday apps + 5 visual themes + 26 Xiaozhi voice tools**, paired with the open-source Windows desktop companion **AI Passport Studio**.
+Passport OS is open-source firmware for **FoloToy AI Passport** (ESP32-C3, 8 MB Flash, no PSRAM). Three physical buttons, a 240×320 screen, a microphone and a speaker carry:
 
-> Current release: **`v0.2.0-rc.71`** · [Get prebuilt firmware](https://ai-passport.folotoy.cn/plays/438/?v=5579-4) · [Release notes (ZH)](release-rc71.md)
+<div align="center">
 
-## Core Features
+| 🏠 Home | 📱 16 apps | 🎨 5 themes | 🗣️ 28 voice tools | 💻 Windows companion |
+| :---: | :---: | :---: | :---: | :---: |
+| Clock · weather · portrait · cards | Voice · music · radio · productivity · games | Classic Green / Travel Instrument / Pixel White / Neon Dark / Obsidian Studio | Control the whole device by voice | Wireless mic · remote & sync · 3D desktop pets |
 
-| Area | Highlights |
+</div>
+
+> Current release: **`v0.2.0-rc.73`** (fixes Xiaozhi dropping with "cannot connect to server" mid-conversation, music/podcast/Wi-Fi recover automatically after network drops, fixes Xiaozhi AI news and adds the weekly report, Studio firmware backup and safe upgrade) · [Release notes (ZH)](release-rc73.md) · [Get prebuilt firmware](https://ai-passport.folotoy.cn/plays/438/?v=5579-4)
+
+## At a Glance
+
+| Area | Apps & capabilities |
 | --- | --- |
-| **Home & Personalization** | Clock, local weather & PM2.5, true-color portraits, up to 6 visiting cards/QR codes; 5 built-in themes (**Classic Green / Travel Instrument / Pixel White / Neon Dark / Obsidian Studio**), offline phone portal setup, and hideable app cards |
-| **AI & Voice** | **Xiaozhi AI** (global voice control & chat), **AI Voice** (wireless PC mic / voice typing), **Muse** (streaming AI chat with automatic companion proxy sync) |
-| **Audio & Media** | **City Radio** (local/province & CNR/QingTing HLS streams with fast switching), **NetEase Music** (QR login, playlists & search), **Podcast** (daily page rotation), **Audiobook** (5-book shelf resume) |
-| **Productivity & Games** | **Pomodoro**, **Stopwatch**, **Reminders** (recurring alarms), **Lists** (two-way PC sync), **Tetris**, **Why Barking**, **Sound Jump**, **Settings** |
+| **Home & Personalization** | Clock, local weather & PM2.5, true-color portrait, up to 6 visiting cards/QR codes; 5 themes; offline phone-portal setup; hideable apps |
+| **AI & Voice** | **Xiaozhi AI** (global wake, chat and device control) · **AI Voice** (wireless PC mic / voice typing) · **Muse** (lightweight streaming chat with companion proxy sync) |
+| **Audio** | **QQ Music** (QR login, charts/playlists/new releases, live lyrics, continuous play) · **NetEase Music** (QR login, playlists, search) · **City Radio** (local stations nationwide + CNR) · **Podcasts** · **Audiobooks** (shelf with resume) |
+| **Productivity** | **Pomodoro** · **Stopwatch** · **Reminders** (recurring alarms) · **Lists** (two-way PC sync) · **Settings** |
+| **Games** | **Tetris** · **Why Barking** (fly by making noise) · **Sound Jump** (long sound = long jump) |
+
+## Feature Tour
+
+### 🏠 Home & App Drawer
+
+<table>
+<tr>
+<td width="300" align="center"><img src="assets/readme/home-drawer.gif" width="280" alt="Home and app drawer" /></td>
+<td>
+
+- **Home**: large pixel clock, date and city, live weather / humidity / wind / PM2.5, plus your portrait, nickname and signature.
+- **Visiting cards**: short-press **UP** to flip through up to 6 cards or QR codes.
+- **App drawer**: short-press **OK**, then UP/DOWN to browse the 16 apps; hide the ones you don't use from the phone page or the companion.
+- **Phone setup**: on first boot join the `Passport-WiFi-XXXX` hotspot and finish Wi-Fi, avatar, cards and profile in a phone browser — no app needed. Long-press **DOWN** to reopen it anytime.
+
+</td>
+</tr>
+</table>
+
+### 🗣️ Xiaozhi AI: say it, and it's done
+
+<table>
+<tr>
+<td width="300" align="center"><img src="assets/readme/xiaozhi.gif" width="280" alt="Xiaozhi AI" /></td>
+<td>
+
+**Double-press OK** on any screen (even asleep) to wake Xiaozhi; short-press to interrupt/end, long-press to exit. **28 built-in device tools** let you control everything in plain speech:
+
+| Area | Just say |
+| --- | --- |
+| **Listen** | "Play China Voice, stop in 30 minutes" / "Play a Jay Chou song" / "Play a tech podcast" / "Show my audiobook shelf" |
+| **News** | "What's hot in AI today?" / "Read today's AI briefing" / "What happened in AI this week?" (weekly report) / "How much battery is left?" |
+| **Plan** | "Remind me to drink water in 10 minutes" / "Every Monday at 9 am remind me of the weekly meeting" / "Make a shopping list: milk, eggs" |
+| **Focus** | "Start a Pomodoro" / "How long is left?" / "Pause the Pomodoro" |
+| **Device** | "Switch to the Obsidian Studio theme" / "Set volume to 30%" / "Hide Sound Jump" / "Change my signature to Stay Curious" |
+
+</td>
+</tr>
+</table>
+
+### 🎵 QQ Music · NetEase Music
+
+<table>
+<tr>
+<td width="300" align="center"><img src="assets/readme/qq-music.gif" width="280" alt="QQ Music with live lyrics" /></td>
+<td>
+
+- **QQ Music direct playback**: QR login on your phone, then hot songs, charts, liked songs, your playlists, new releases, featured playlists and recommendations.
+- **Line-by-line lyrics** with title, artist, credits and a live spectrum.
+- **Continuous play**: the next track starts automatically; expired signed URLs are refreshed and playback resumes in place.
+- **Voice requests**: ask Xiaozhi to play a song on QQ Music — if you're not logged in yet, it runs right after the QR login.
+- **NetEase Music**: liked songs, daily picks, hot/new/rising/original charts and search after QR login.
+
+</td>
+</tr>
+</table>
+
+### 📻 City Radio
+
+<table>
+<tr>
+<td width="300" align="center"><img src="assets/readme/radio.gif" width="280" alt="City radio" /></td>
+<td>
+
+- **Local stations nationwide + CNR**: stations for your city are listed automatically, alongside national channels such as China Voice.
+- **Radio-style UI**: tuning dial, big frequency digits and a dancing spectrum; UP/DOWN to switch, OK to pause.
+- **Stutter-resistant HLS streaming** with fast switching, plus a sleep timer ("stop in 30 minutes").
+
+</td>
+</tr>
+</table>
+
+### 🎧 Podcasts & Audiobooks
+
+<table>
+<tr>
+<td width="300" align="center"><img src="assets/readme/podcast-book.gif" width="280" alt="Podcasts and audiobooks" /></td>
+<td>
+
+- **Podcasts**: topics such as trending, today's theme, business, stories and crosstalk, refreshed daily; cassette-style player that remembers your last episode.
+- **Audiobooks**: trending, mystery, history and classic/sci-fi categories with chapter lists.
+- **Pocket shelf**: keep up to 5 books, each with its own **resume position**; or double-press OK and let Xiaozhi pick for you.
+
+</td>
+</tr>
+</table>
+
+### ⏱️ Productivity
+
+<table>
+<tr>
+<td width="300" align="center"><img src="assets/readme/productivity.gif" width="280" alt="Pomodoro, stopwatch, lists and reminders" /></td>
+<td>
+
+- **Pomodoro**: 25-minute focus with 5-minute short and 15-minute long breaks, round counter and chimes.
+- **Stopwatch**: 0.01 s precision with laps.
+- **Lists**: tick off shopping and to-do lists, **synced both ways** with the companion.
+- **Reminders**: one-off, daily, weekday or weekly alarms — or just tell Xiaozhi "remind me in 10 minutes…".
+
+</td>
+</tr>
+</table>
+
+### 🎮 Games
+
+<table>
+<tr>
+<td width="300" align="center"><img src="assets/readme/games.gif" width="280" alt="Games" /></td>
+<td>
+
+- **Tetris**: move, rotate and hard-drop with three buttons; score and line counters.
+- **Why Barking**: make a noise into the mic and the puppy flies up through the pipes.
+- **Sound Jump**: long sound for a long jump, short sound for a short one — 8 levels.
+
+</td>
+</tr>
+</table>
+
+### 🎙️ AI Voice · ⚙️ Settings
+
+<table>
+<tr>
+<td width="300" align="center"><img src="assets/readme/voice-input.gif" width="280" alt="AI Voice" /></td>
+<td width="300" align="center"><img src="assets/readme/settings.gif" width="280" alt="Settings" /></td>
+</tr>
+<tr>
+<td>
+
+**AI Voice** turns the device into a **low-latency wireless PC microphone**: hold UP to talk, release to send; works with your IME for voice typing. A privacy badge lights up while it listens.
+
+</td>
+<td>
+
+**Settings**: volume, brightness, screen timeout, theme, key sounds, phone setup and Wi-Fi — all with three buttons, or just ask Xiaozhi.
+
+</td>
+</tr>
+</table>
 
 <details>
-<summary><strong>Hardware Button Quick Reference</strong></summary>
+<summary><strong>⌨️ Button quick reference</strong></summary>
 
-- **Global double-press OK**: Wake Xiaozhi from any screen (including sleep); short-press OK to interrupt/end, long-press OK to exit.
-- **Home**: Short-press OK to open the app drawer; short-press Up to flip through 6 cards/QR codes; short-press Down for Home details; long-press Down for Phone Setup.
-- **Inside Apps**: Up/Down to navigate or turn pages, short-press OK to select/play, long-press OK to go back.
+| Where | Action |
+| --- | --- |
+| **Anywhere** | **Double-press OK**: wake Xiaozhi (even asleep); short-press to interrupt/end, long-press to exit |
+| **Home** | OK: app drawer · UP: flip 6 cards/QR codes · DOWN: home details · long DOWN: phone setup |
+| **In apps** | UP/DOWN: navigate/page · OK: select/play · long OK: go back |
 
 </details>
 
-## Voice Control with Xiaozhi
-
-Double-press the **OK button** anywhere (even when the screen is off) to wake Xiaozhi and control the device using **26 built-in voice tools**:
-
-| Just say | What the device does |
-| --- | --- |
-| **Play audio** | "Play China Voice for 30 minutes" / "Play a tech podcast" / "Check my audiobook shelf" / "Play my liked songs" |
-| **Check info** | "What are today's AI highlights?" / "Read today's AI briefing" / "Check battery and weather" |
-| **Tasks & alarms** | "Remind me to drink water in 10 minutes" / "Every Monday at 9 am..." / "Create a shopping list: milk, eggs" |
-| **Focus** | "Start a Pomodoro" / "How much time is left?" / "Pause Pomodoro" |
-| **Device settings** | "Switch to Obsidian Studio theme" / "Set volume to 30%" / "Hide Sound Jump" / "Set signature to Stay Curious" |
-
 ## Windows Companion: AI Passport Studio
 
-Located in [`companion/`](../companion/), this **Windows 10/11** desktop app pairs securely over the same Wi-Fi using a **6-digit on-screen code**:
+A **Windows 10/11** desktop app in [`companion/`](../companion/). Join the same Wi-Fi as the device and enter the **6-digit code** shown on its screen to pair securely.
 
-- **Remote Control & Sync**: View battery and Wi-Fi signal trends (6 h / 24 h / 7 d), mirror the device screen, toggle app visibility, trigger single-turn Xiaozhi chats, and sync checklists, reminders, Pomodoro sessions, profiles, and portraits two-way.
-- **Wireless Virtual Microphone**: Works with VB-CABLE so holding a PC hotkey turns the device into a low-latency wireless mic (enforces an on-device privacy badge while capturing).
-- **3D Desktop Pet**: Always-on-top transparent companion featuring **Cat (Calico / Orange / Blue / Ragdoll), Shiba, Frog, and Xiaozhi** — lip-syncs to speech, taps keys while typing, earns treats, covers its eyes on password fields, and hides behind fullscreen games (`Ctrl+Alt+P` to toggle).
+<div align="center">
+<img src="assets/readme/studio.gif" width="760" alt="AI Passport Studio" />
+</div>
+
+- **Remote control & sync**: battery and signal trends (6 h / 24 h / 7 d), live screen mirror, app visibility, one-click Xiaozhi chats, and two-way sync for lists, reminders, Pomodoro, cards and portraits.
+- **Firmware backup & safe upgrade**: built-in 8 MB serial full-flash backup and safe `0x10000` app upgrade with automatic readback SHA256 verification.
+- **Wireless virtual microphone**: with [VB-CABLE](https://vb-audio.com/Cable/), hold a hotkey to use the device as a wireless PC mic; IME hotkeys for voice typing.
+- **Light & dark appearance**.
+
+### 🐾 3D Desktop Pets
+
+<div align="center">
+<img src="assets/readme/desktop-pets.gif" width="760" alt="3D desktop pets" />
+</div>
+
+An always-on-top transparent companion. Five characters, four looks each: **Rongrong** (calico / ginger / blue / ragdoll cat), **Doushiba** (red / black / cream / sesame shiba), **Mianmian** (lop-eared rabbit), **Aurora** (penguin) and **Xiaozhi**.
+
+- Types along on a tiny keyboard as you type; save up keystrokes to **feed it treats**.
+- **Lip-syncs** while the device talks, **covers its eyes** on password fields, and **hides** during fullscreen games or videos.
+- Signature moves, idle animations, drag-to-place and click-through; toggle with `Ctrl+Alt+P`.
+
+## Install
+
+### Option 1: Let your AI do it (recommended)
+
+Send the sentence at the **very top of this page** to your AI coding agent. Following the [AI install guide](AI_INSTALL.md), it checks the hardware → backs up the whole flash → downloads and verifies firmware → flashes → guides Wi-Fi setup, asking for your OK before any write.
+
+### Option 2: Flash prebuilt firmware manually
+
+Download from the [community firmware page](https://ai-passport.folotoy.cn/plays/438/?v=5579-4) — no compiler needed.
+
+> [!WARNING]
+> - **Exact hardware required**: only for **FoloToy AI Passport (ESP32-C3, 8 MB Flash, DIO, 80 MHz)**.
+> - **Choose the right binary (back up first)**: `*-full.bin` at `0x0` for a fresh install or reset; `*-app.bin` at `0x10000` to upgrade while keeping Wi-Fi, cards and pairings. **Never flash `*-app.bin` to `0x0`** or the device won't boot.
+
+See the [**Safe Flashing Guide**](safe-flashing.en.md) for full `esptool` commands and recovery. On first boot, join `Passport-WiFi-XXXX` and open `http://192.168.4.1`.
+
+### Install the companion (optional)
+
+Download the zero-setup portable bundle (`AI-Passport-Studio-win64-portable.zip`) from Releases, or run from source:
 
 ```bat
-:: Windows setup & launch (Python 3.11+ required; VB-CABLE needed for wireless mic)
+:: Windows (Python 3.11+; VB-CABLE for the wireless mic)
+git clone https://github.com/manchunx7-bit/passport-os.git
+cd passport-os
 python -m venv companion\.venv
 companion\.venv\Scripts\pip install -r companion\requirements.txt
 companion\Start_Passport_Studio.bat
 ```
-
-## Flash Prebuilt Firmware
-
-No compiler setup needed — download the prebuilt package from the [latest firmware page](https://ai-passport.folotoy.cn/plays/438/?v=5579-4).
-
-> [!WARNING]
-> - **Exact hardware required**: Only for **FoloToy AI Passport (ESP32-C3, 8 MB Flash, DIO, 80 MHz)**. Do not flash onto incompatible boards.
-> - **Choose the right binary (back up first)**: Flash `*-full.bin` at `0x0` for a fresh install or full reset. Flash `*-app.bin` at `0x10000` only when upgrading Passport OS while keeping your Wi-Fi, cards, and pairings. **Never flash `*-app.bin` to `0x0`**, or the device will fail to boot!
-
-See the [**Safe Flashing Guide**](safe-flashing.en.md) for full `esptool` commands and recovery steps. On first boot, connect to the `Passport-WiFi-XXXX` hotspot and open `http://192.168.4.1`.
 
 ## Build from Source
 
@@ -90,13 +268,13 @@ cd passport-os
 bash build.sh release
 ```
 
-Outputs are written to `build-public/FoloToy-AI-Passport-full.bin` (`0x0`) and `build-public/passport-os.bin` (`0x10000`). After editing code, run `bash tools/validate.sh --static` for static checks and host tests.
+Outputs: `build-public/FoloToy-AI-Passport-full.bin` (`0x0`) and `build-public/passport-os.bin` (`0x10000`). After editing code, run `bash tools/validate.sh --static` for static checks and host tests.
 
 - **Related projects**: [Muse (`ai-passport-muse`)](https://github.com/manchunx7-bit/ai-passport-muse) · [AI Voice (`folo-ai-passport-voice`)](https://github.com/manchunx7-bit/folo-ai-passport-voice)
 
 ## Support the Project
 
-If Passport OS is useful to you, consider giving it a **Star** ⭐ or buying the author a coffee to support ongoing development:
+If Passport OS is useful to you, consider giving it a **Star** ⭐ or buying the author a coffee:
 
 <div align="center">
 <table>

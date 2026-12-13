@@ -147,8 +147,8 @@ for name, path, marker in (
     start = player.index('const bool finished = reader.finished.load')
     end = player.index(marker, start)
     gates += f'bool {name}(size_t bytes,bool finished){{Reader reader{{finished,{{bytes}}}};active=&reader;waits=0;'
-    gates += 'constexpr size_t capacity=16384,pending=0,pending_input=0,kInputSize=4096;constexpr uint32_t stream_offset=0;constexpr int64_t decoding_since=0,buffer_started=0,buffer_wait_us=20000000;bool buffering=true;[[maybe_unused]] bool reached_end=false,buffer_timed_out=false;while(true){'
-    gates += player[start:end] + 'return true;}return false;}\n'
+    gates += 'constexpr size_t capacity=16384,pending=0,pending_input=0,kInputSize=4096;constexpr uint32_t stream_offset=0;[[maybe_unused]] int64_t decoding_since=0;constexpr int64_t buffer_started=0,buffer_wait_us=20000000;bool buffering=true;[[maybe_unused]] bool reached_end=false,buffer_timed_out=false;while(true){'
+    gates += player[start:end] + '(void)decoding_since;return true;}return false;}\n'
 gates += r'''
 int main(){
  for(auto admit:{music,radio}){

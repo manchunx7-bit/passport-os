@@ -19,9 +19,10 @@ import webbrowser
 from PIL import Image, ImageDraw
 
 from device_client import DeviceClient, capture_serial_screenshot
+from firmware_flasher import FirmwareFlasher, inspect_firmware_image, list_serial_ports
 from mic_monitor import WindowsMicMonitor, list_capture_devices, set_default_capture_device
 from pairing import PairingStore
-from qqmusic_device import open_music_page, send_selection
+from qqmusic_device import open_music_page
 from telemetry import DeviceTelemetry
 from desktop_pet import DesktopPet
 from muse_hub import (
@@ -61,7 +62,12 @@ APP_NAMES = {
     18: "QQ 音乐",
 }
 
-ASSETS_DIR = Path(__file__).resolve().parent / "ui" / "assets"
+def _bundle_dir() -> Path:
+    base = getattr(sys, "_MEIPASS", "")
+    return Path(base) if base else Path(__file__).resolve().parent
+
+
+ASSETS_DIR = _bundle_dir() / "ui" / "assets"
 LOGO_SVG_PATH = ASSETS_DIR / "logo.svg"
 LOGO_PNG_PATH = ASSETS_DIR / "logo.png"
 LOGO_ICO_PATH = ASSETS_DIR / "logo.ico"
@@ -251,6 +257,7 @@ class StudioBackend:
             listen_port=int(self.cfg.get("monitor_port") or 17897),
             upstream_port=int(self.cfg.get("upstream_port") or 7897),
         )
+        self.flasher = FirmwareFlasher()
         self._last_auto_ip = ""
         self._auto_lock = threading.Lock()
         self._auto_stop = False
@@ -423,6 +430,7 @@ class StudioBackend:
         self.voice.stop()
         self.muse_monitor.stop()
         self.telemetry.flush()
+        self.flasher.shutdown()
         self.pet.stop()
 
     def _hotkey_is_tap(self) -> bool:
@@ -764,6 +772,7 @@ class StudioBackend:
             "app_names": APP_NAMES,
             "telemetry": self.telemetry.summary(),
             "pet": self.pet.snapshot(),
+            "firmware": self.flasher.snapshot(),
         }
 
     def set_speaker(self, *, level: int | None = None, muted: bool | None = None) -> dict[str, Any]:
@@ -934,7 +943,7 @@ def create_http_server(
     port: int = 0,
     window_ctrl: dict[str, Any] | None = None,
 ) -> ThreadingHTTPServer:
-    ui_dir = Path(__file__).resolve().parent / "ui"
+    ui_dir = _bundle_dir() / "ui"
     ui_html_path = ui_dir / "index.html"
     pet_html_path = ui_dir / "pet.html"
     pet_assets = {
@@ -1154,6 +1163,14 @@ def create_http_server(
                     self._send_json(404, {"ok": False, "error": msg})
                 return
 
+            if parsed.path == "/api/firmware/ports":
+                self._send_json(200, {"ok": True, "ports": list_serial_ports()})
+                return
+
+            if parsed.path == "/api/firmware/status":
+                self._send_json(200, {"ok": True, **backend.flasher.snapshot()})
+                return
+
             self._send_json(404, {"ok": False, "error": "not_found"})
 
         def do_POST(self) -> None:  # noqa: N802
@@ -1195,11 +1212,7 @@ def create_http_server(
                 return
 
             if parsed.path == "/api/remote/music/qq/open":
-                self._send_json(200, open_music_page(self.server.server_address[1], backend.device))
-                return
-
-            if parsed.path == "/api/remote/music/qq/play":
-                self._send_json(200, send_selection(backend.device, body))
+                self._send_json(200, open_music_page(backend.device))
                 return
 
             if parsed.path == "/api/remote/music/netease":
@@ -1351,6 +1364,47 @@ def create_http_server(
                 self._send_json(200, backend.save_alert_config(body))
                 return
 
+            if parsed.path == "/api/firmware/inspect":
+                raw_path = str(body.get("path") or "").strip()
+                if not raw_path:
+                    self._send_json(200, {"ok": False, "error": "missing_path", "message": "请先选择固件文件。"})
+                    return
+                try:
+                    self._send_json(200, inspect_firmware_image(raw_path))
+                except ValueError as exc:
+                    self._send_json(200, {"ok": False, "error": "invalid_image", "message": str(exc)})
+                return
+
+            if parsed.path == "/api/firmware/backup":
+                self._send_json(200, backend.flasher.start_backup(
+                    str(body.get("port") or ""),
+                    str(body.get("backup_dir") or "").strip() or None,
+                ))
+                return
+
+            if parsed.path == "/api/firmware/upgrade":
+                self._send_json(200, backend.flasher.start_app_upgrade(
+                    str(body.get("port") or ""),
+                    str(body.get("path") or ""),
+                    str(body.get("backup_dir") or "").strip() or None,
+                    skip_backup=bool(body.get("skip_backup", False)),
+                ))
+                return
+
+            if parsed.path == "/api/firmware/full-flash":
+                self._send_json(200, backend.flasher.start_full_flash(
+                    str(body.get("port") or ""),
+                    str(body.get("path") or ""),
+                    str(body.get("backup_dir") or "").strip() or None,
+                    confirm_text=str(body.get("confirm_text") or ""),
+                    skip_backup=bool(body.get("skip_backup", False)),
+                ))
+                return
+
+            if parsed.path == "/api/firmware/cancel":
+                self._send_json(200, backend.flasher.cancel())
+                return
+
             if parsed.path == "/api/window/action":
                 act = str(body.get("action") or "")
                 fn = (window_ctrl or {}).get(act) if act in {"minimize", "toggle_maximize", "hide", "quit"} else None
@@ -1367,11 +1421,12 @@ def create_http_server(
 
 
 def _log_dir_candidates() -> list[Path]:
-    """Repo-local output/ first, then %LOCALAPPDATA%\\AI Passport\\logs."""
-    dirs = [Path(__file__).resolve().parent.parent / "output"]
+    """Repo-local output/ first when running from source, else %LOCALAPPDATA%\\AI Passport\\logs."""
     local = os.environ.get("LOCALAPPDATA")
-    dirs.append(Path(local) / "AI Passport" / "logs" if local else Path.home() / ".cache" / "ai-passport" / "logs")
-    return dirs
+    app_logs = Path(local) / "AI Passport" / "logs" if local else Path.home() / ".cache" / "ai-passport" / "logs"
+    if getattr(sys, "frozen", False):
+        return [app_logs]
+    return [Path(__file__).resolve().parent.parent / "output", app_logs]
 
 
 def _writable_log_path(name: str) -> Path:
@@ -1506,7 +1561,23 @@ def run_desktop_app(port: int = 0, browser_only: bool = False, headless_check: b
     def save_screenshot():
         return _save_window_screenshot(backend.device, window)
 
-    window.expose(save_screenshot)
+    def pick_firmware_file():
+        dialog = webview.FileDialog.OPEN if hasattr(webview, "FileDialog") else webview.OPEN_DIALOG
+        selected = window.create_file_dialog(dialog, file_types=("固件镜像 (*.bin)",))
+        if not selected:
+            return {"ok": False, "cancelled": True}
+        path = selected if isinstance(selected, str) else selected[0]
+        return {"ok": True, "path": str(path)}
+
+    def pick_backup_dir():
+        dialog = webview.FileDialog.FOLDER if hasattr(webview, "FileDialog") else webview.FOLDER_DIALOG
+        selected = window.create_file_dialog(dialog)
+        if not selected:
+            return {"ok": False, "cancelled": True}
+        path = selected if isinstance(selected, str) else selected[0]
+        return {"ok": True, "path": str(path)}
+
+    window.expose(save_screenshot, pick_firmware_file, pick_backup_dir)
 
     def _on_shown():
         if sys.platform == "win32":
@@ -1698,6 +1769,16 @@ def run_desktop_app(port: int = 0, browser_only: bool = False, headless_check: b
 
 
 def main() -> int:
+    if len(sys.argv) >= 2 and sys.argv[1] == "--pet-overlay":
+        import pet_overlay
+
+        return pet_overlay.main(sys.argv[2:])
+    if len(sys.argv) >= 2 and sys.argv[1] == "--esptool":
+        import esptool
+
+        sys.argv = ["esptool", *sys.argv[2:]]
+        esptool._main()
+        return 0
     ap = argparse.ArgumentParser(description="AI Passport Studio 电脑伴侣桌面应用")
     ap.add_argument("--port", type=int, default=0, help="指定本地 UI 服务端口（默认自动分配）")
     ap.add_argument("--browser", action="store_true", help="使用系统浏览器打开而不启动桌面窗口")

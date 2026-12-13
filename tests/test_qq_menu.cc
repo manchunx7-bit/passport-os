@@ -19,11 +19,24 @@ int main() {
     assert(select(menu, 7) == QqAction::Login && !menu.page && menu.category == 0);
     for (unsigned chart = 0; chart < 3; ++chart) {
         assert(select(menu, chart) == QqAction::Fetch);
+        assert(!menu.has_prev_page);
+        // Failed initial category fetch falls back to the home category menu.
+        assert(menu.cancel_fetch() && !menu.page && menu.selected == chart);
+        assert(select(menu, chart) == QqAction::Fetch);
+        menu.commit_fetch();
         menu.rows = {};
         menu.rows.count = 10;
         menu.rows.more = true;
+        // Failed next-page fetch restores page 1 and the "下一页" selection.
+        assert(select(menu, 10) == QqAction::Fetch && menu.page == 2 && menu.has_prev_page);
+        assert(menu.cancel_fetch() && menu.page == 1 && menu.selected == 10 && !menu.has_prev_page);
+        // Committed next-page fetch followed by failed prev-page fetch restores page 2.
         assert(select(menu, 10) == QqAction::Fetch && menu.page == 2);
+        menu.commit_fetch();
+        assert(select(menu, 11) == QqAction::Fetch && menu.page == 1 && menu.has_prev_page);
+        assert(menu.cancel_fetch() && menu.page == 2 && menu.selected == 11);
         assert(select(menu, 11) == QqAction::Fetch && menu.page == 1);
+        menu.commit_fetch();
         assert(select(menu, 1) == QqAction::Play);
         assert(menu.back() && menu.selected == chart && !menu.page);
     }
@@ -52,11 +65,12 @@ int main() {
         std::strcpy(menu.rows.items[1].id, "42");
         std::strcpy(menu.rows.items[1].title, "Parent list");
         assert(select(menu, 1) == QqAction::Fetch);
+        assert(!menu.has_prev_page);
         assert(menu.page == 1 && menu.kind() == (list == 2 ? Kind::PublicPlaylist : Kind::Playlist));
         assert(!std::strcmp(menu.request_id(), "42"));
         menu.rows = {};
         assert(!menu.row_count() && select(menu, 0) == QqAction::Stay);
-        assert(menu.back() && menu.page == 2 && menu.selected == 1);
+        assert(menu.cancel_fetch() && menu.page == 2 && menu.selected == 1);
         assert(!std::strcmp(menu.rows.items[1].title, "Parent list"));
         assert(menu.back());
         if (list < 2) {
@@ -66,11 +80,14 @@ int main() {
         assert(!menu.page && !menu.choosing_filter);
     }
     assert(select(menu, 6) == QqAction::Fetch && menu.kind() == Kind::Guess);
+    menu.commit_fetch();
     menu.rows = {};
-    assert(menu.row_count() == 1 && select(menu, 0) == QqAction::Fetch);
+    assert(menu.row_count() == 1 && select(menu, 0) == QqAction::Fetch && menu.has_prev_page);
+    assert(menu.cancel_fetch() && menu.page == 1 && menu.selected == 0 && !menu.has_prev_page);
     menu.rows.count = 5;
     assert(menu.row_count() == 6 && select(menu, 4) == QqAction::Play);
-    assert(select(menu, 5) == QqAction::Fetch && menu.page == 1 && !menu.selected);
+    assert(select(menu, 5) == QqAction::Fetch && menu.page == 1 && !menu.selected && menu.has_prev_page);
+    assert(menu.cancel_fetch() && menu.page == 1 && menu.selected == 5);
     assert(menu.back() && !menu.back());
     // Continuous play visits every row once, in any random order, then reports -1.
     for (unsigned seed : {0u, 7u, 123456789u, 0xffffffffu}) {

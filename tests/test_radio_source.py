@@ -217,6 +217,25 @@ void test_episode_recovery() {
         assert(drain(source) == audio.substr(0, 856) && !source.complete());
         assert(requests[url] == 3);
     }
+    // Three drops in one long episode, each after >64 KiB of healthy delivery:
+    // the budget refills, so the episode completes (the old lifetime cap of
+    // two reconnects ended it at the third drop).
+    reset();
+    {
+        std::string longer(240000, ' ');
+        for (size_t i = 0; i < longer.size(); ++i) longer[i] = char('!' + i % 89);
+        longer.replace(0, 3, "ID3");
+        Response part{longer, "audio/mpeg"};
+        part.slice_range = true;
+        Response a = part, b = part, c = part;
+        a.early_eof_at = 66000; b.early_eof_at = 132000; c.early_eof_at = 198000;
+        responses[url] = {a, b, c, part};
+        RadioSource source(stop, nullptr);
+        assert(source.open_episode(url));
+        std::string out; uint8_t data[127];
+        for (unsigned i = 0; i < 10000; ++i) {int n = source.read(data, sizeof(data)); if (n <= 0) break; out.append((char*)data, n);}
+        assert(out == longer && source.complete() && requests[url] == 4);
+    }
     reset();
     responses[url] = {normal};
     {

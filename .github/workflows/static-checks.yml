@@ -21,9 +21,6 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
-      - name: Run hardware-independent regression tests
-        run: bash tools/test-host.sh
-
       - name: Install verified actionlint
         run: |
           actionlint_bin="$(bash tools/install-actionlint.sh "$RUNNER_TEMP/actionlint")"
@@ -31,3 +28,20 @@ jobs:
 
       - name: Validate repository and run host tests
         run: bash tools/validate.sh --static
+
+  companion-tests:
+    name: Windows Studio unit and headless checks
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Install companion dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r companion/requirements.txt
+
+      - name: Run Studio unit tests
+        run: python -m unittest discover -s companion/tests -v
+
+      - name: Run Studio headless smoke check
+        run: python companion/studio_app.py --headless-check

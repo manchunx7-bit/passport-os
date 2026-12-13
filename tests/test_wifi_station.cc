@@ -97,6 +97,24 @@ int main() {
   station.SetScanIdle(false);scan(station,{});assert(station.timer_handle_->delay==10*1000*1000);
   station.Stop();
  }
+ {
+  // Router reboot while idle: a lost working connection keeps the normal
+  // backoff for 5 minutes instead of waiting the 5-minute idle floor at once.
+  WifiStation station;station.SetScanIntervalRange(10,60);station.Start();
+  connected(station);station.SetScanIdle(true);disconnected(station);
+  scan(station,{});assert(station.timer_handle_->delay==10*1000*1000);
+  mock_now_us+=301LL*1000*1000;scan(station,{});
+  assert(station.timer_handle_->delay==int64_t(WifiStation::kIdleScanIntervalSeconds)*1000*1000);
+  station.Stop();
+ }
+ {
+  // A refused connect call schedules the next scan instead of stalling.
+  saved.AddSsid("refused","password");
+  WifiStation station;station.SetScanIntervalRange(10,60);station.Start();
+  mock_connect_error=ESP_FAIL;scan(station,{ap("refused",-40)});
+  assert(!station.IsConnected()&&station.timer_handle_->active);
+  mock_connect_error=ESP_OK;station.Stop();saved.Clear();
+ }
  assert(mock_timers==0);
  // Saved profiles survive a fresh station/SSID-manager instance. Unsorted dense
  // scans retain the strongest BSSID per SSID without a candidate per unknown AP.

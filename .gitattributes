@@ -1,1 +1,4 @@
 *.sh text eol=lf
+# Real AIHOT replies: the gzip test compares *.md byte-for-byte with the inflated *.md.gz.
+tests/fixtures/aihot/*.gz binary
+tests/fixtures/aihot/*.md -text

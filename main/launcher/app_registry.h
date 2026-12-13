@@ -34,7 +34,6 @@ const char *app_registry_xiaozhi_status(bool *can_end);
 bool app_registry_request_remote_switch(passport_app_id_t id);
 // A null media URL selects NetEase. An accepted request restarts the current
 // music app through its normal worker shutdown and shared-workspace handoff.
-const char *app_registry_open_qq_catalog(const char *host, const char *token, int slot, unsigned version);
 const char *app_registry_request_music(const char *media_url, const char *title,
                                       const char *artist, int duration_seconds);
 

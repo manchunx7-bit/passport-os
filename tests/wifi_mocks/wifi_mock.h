@@ -79,7 +79,8 @@ inline int esp_wifi_disconnect(){return ESP_OK;}
 inline int esp_wifi_set_max_tx_power(int8_t){return ESP_OK;}
 inline int esp_wifi_set_ps(int){return ESP_OK;}
 inline int esp_wifi_set_config(int,const wifi_config_t *c){mock_config=*c;return ESP_OK;}
-inline int esp_wifi_connect(){++mock_connects;return ESP_OK;}
+inline int mock_connect_error=ESP_OK;
+inline int esp_wifi_connect(){++mock_connects;return mock_connect_error;}
 inline int esp_wifi_sta_get_ap_info(wifi_ap_record_t *r){*r={};r->rssi=-35;return ESP_OK;}
 using esp_netif_t=int;
 inline esp_netif_t mock_netif=1;

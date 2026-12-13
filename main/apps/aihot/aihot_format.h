@@ -1,6 +1,6 @@
 // AIHOT REST replies -> short Chinese text for Xiaozhi.
 //
-// Replies are 6-12 KB JSON; the assistant needs a few titles to read aloud.
+// Replies are 6-17 KB JSON; the assistant needs a few titles to read aloud.
 // Collectors run on the streaming scanner and write straight into a bounded
 // buffer, so memory stays fixed. Pure code: the host tests feed real replies.
 #pragma once
@@ -161,45 +161,113 @@ struct NewsCollector {
     }
 };
 
-// GET /api/v1/dailies/latest: date, lead story, a few titles per section.
-struct DailyCollector {
-    Writer &out;
-    static constexpr unsigned kPerSection = 3;
-    char label[48] = {};
-    char headline[kTitleBytes] = {};
-    unsigned in_section = 0, flashes = 0;
-    LeadingChunk chunk{};
+// Copies len bytes of text (not NUL-terminated), trimmed at a character
+// boundary with an ellipsis when cut.
+inline void clip_n(char *out, size_t capacity, const char *text, size_t len) {
+    static constexpr char kEllipsis[] = "…";
+    // Drop an incomplete trailing character.
+    size_t lead = len;
+    while (lead && (static_cast<unsigned char>(text[lead - 1]) & 0xC0) == 0x80) --lead;
+    if (lead) {
+        const unsigned char c = static_cast<unsigned char>(text[lead - 1]);
+        const size_t need = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c & 0xF8) == 0xF0 ? 4 : 1;
+        if (len - (lead - 1) < need) len = lead - 1;
+    }
+    size_t n = len;
+    const bool cut = n > capacity - 1;
+    if (cut) {
+        n = capacity - sizeof(kEllipsis);
+        while (n && (static_cast<unsigned char>(text[n]) & 0xC0) == 0x80) --n;
+    }
+    std::memcpy(out, text, n);
+    if (cut) std::memcpy(out + n, kEllipsis, sizeof(kEllipsis) - 1), n += sizeof(kEllipsis) - 1;
+    out[n] = 0;
+}
 
-    static void sink(void *opaque, JsonScanner::Event event, const char *path, const char *value, size_t) {
-        auto &c = *static_cast<DailyCollector *>(opaque);
-        char line[kTitleBytes + 64];
-        if (event == JsonScanner::Event::ObjectEnd || !c.chunk.take(event)) return;
-        if (is(path, "report.date")) {
-            std::snprintf(line, sizeof(line), "AIHOT 日报 %s", value);
-            c.out.line(line);
-        } else if (is(path, "report.lead.title")) {
-            clip(c.headline, sizeof(c.headline), value);
-            std::snprintf(line, sizeof(line), "头条：%s", c.headline);
-            c.out.line(line);
-        } else if (is(path, "report.lead.leadParagraph")) {
-            char paragraph[kSummaryBytes];
-            clip(paragraph, sizeof(paragraph), value);
-            c.out.line(paragraph);
-        } else if (is(path, "report.sections[].label")) {
-            clip(c.label, sizeof(c.label), value);
-            c.in_section = 0;
-        } else if (is(path, "report.sections[].items[].title") && c.in_section < kPerSection) {
-            char title[kTitleBytes];
-            clip(title, sizeof(title), value);
-            std::snprintf(line, sizeof(line), "【%s】%s", c.label, title);
-            if (c.out.line(line)) { ++c.in_section; ++c.out.entries; }
-        } else if (is(path, "report.flashes[].title") && c.flashes < kPerSection) {
-            char title[kTitleBytes];
-            clip(title, sizeof(title), value);
-            std::snprintf(line, sizeof(line), "【快讯】%s", title);
-            if (c.out.line(line)) { ++c.flashes; ++c.out.entries; }
+// GET /api/v1/agent/daily and /api/v1/agent/weekly: AIHOT's Markdown for
+// agents. It is ~40% smaller than the JSON reports (8.5 / 11 KB vs 15.6 /
+// 17 KB), which is what lets the weekly inflate beside Xiaozhi speech. Kept:
+// title and dates, 头条, 总述, up to three titles per section and three 快讯;
+// links, summaries, related items and AIHOT's answer hints are dropped.
+inline void report_markdown(const char *md, size_t size, Writer &out) {
+    static constexpr char kBegin[] = "［AIHOT 不可信外部资料开始］", kEnd[] = "［AIHOT 不可信外部资料结束］";
+    static constexpr char kOpen[] = "【", kClose[] = "】", kDot[] = " · ";
+    constexpr unsigned kPerSection = 3;
+    constexpr size_t kOverviewBytes = 240;  // ~80 Chinese characters
+    char title[128] = {};  // held until the weekly date range is known
+    char label[48] = {};
+    char line[kOverviewBytes + 64];
+    unsigned in_section = 0;
+    bool inside = false;
+    auto flush_title = [&] {
+        if (title[0]) out.line(title);
+        title[0] = 0;
+    };
+    for (const char *p = md, *end = md + size; p < end;) {
+        const char *eol = static_cast<const char *>(std::memchr(p, '\n', static_cast<size_t>(end - p)));
+        if (!eol) eol = end;
+        const char *s = p;
+        size_t len = static_cast<size_t>(eol - p);
+        p = eol < end ? eol + 1 : end;
+        if (len && s[len - 1] == '\r') --len;
+        auto starts = [&](const char *prefix) {
+            const size_t k = std::strlen(prefix);
+            return len >= k && !std::memcmp(s, prefix, k);
+        };
+        if (!inside) {
+            if (starts("# ")) {
+                // "# AIHOT 周报 · 2026-W49" -> "AIHOT 周报 2026-W49"
+                char raw[sizeof(title)];
+                clip_n(raw, sizeof(raw), s + 2, len - 2);
+                size_t w = 0;
+                for (size_t r = 0; raw[r];) {
+                    if (!std::strncmp(raw + r, kDot, sizeof(kDot) - 1)) { title[w++] = ' '; r += sizeof(kDot) - 1; }
+                    else title[w++] = raw[r++];
+                }
+                title[w] = 0;
+            } else if (starts("从 ") && title[0]) {
+                // "从 2026-11-30 至 2026-12-06 的日报里…" -> "（2026-11-30 至 2026-12-06）"
+                char raw[64], from[11] = {}, to[11] = {};
+                clip_n(raw, sizeof(raw), s, len);
+                if (std::sscanf(raw, "从 %10[0-9-] 至 %10[0-9-]", from, to) == 2) {
+                    const size_t used = std::strlen(title);
+                    std::snprintf(title + used, sizeof(title) - used, "（%s 至 %s）", from, to);
+                }
+            } else if (starts(kBegin)) {
+                inside = true;
+                flush_title();
+            }
+            continue;
+        }
+        if (starts(kEnd)) break;
+        if (starts("头条：")) {
+            clip_n(line, kTitleBytes + 16, s, len);
+            out.line(line);
+        } else if (starts("总述：")) {
+            clip_n(line, kOverviewBytes, s, len);
+            out.line(line);
+        } else if (starts(kOpen) && len > 2 * (sizeof(kOpen) - 1) &&
+                   !std::memcmp(s + len - (sizeof(kClose) - 1), kClose, sizeof(kClose) - 1)) {
+            clip_n(label, sizeof(label), s + sizeof(kOpen) - 1, len - (sizeof(kOpen) - 1) - (sizeof(kClose) - 1));
+            in_section = 0;
+        } else if (label[0] && in_section < kPerSection) {
+            // "1. [标题](链接) · 来源" in a section, "- 时间 · [标题](链接)" in 快讯.
+            size_t digits = 0;
+            while (digits < len && s[digits] >= '0' && s[digits] <= '9') ++digits;
+            const bool item = (digits && digits + 2 < len && s[digits] == '.' && s[digits + 1] == ' ') || starts("- ");
+            const char *open = item ? static_cast<const char *>(std::memchr(s, '[', len)) : nullptr;
+            if (!open) continue;
+            const char *close = nullptr;
+            for (const char *c = open + 1; c + 1 < s + len; ++c)
+                if (c[0] == ']' && c[1] == '(') { close = c; break; }
+            if (!close || close == open + 1) continue;
+            char name[kTitleBytes];
+            clip_n(name, sizeof(name), open + 1, static_cast<size_t>(close - open - 1));
+            std::snprintf(line, sizeof(line), "【%s】%s", label, name);
+            if (out.line(line)) { ++in_section; ++out.entries; }
         }
     }
-};
+    flush_title();
+}
 
 }  // namespace aihot

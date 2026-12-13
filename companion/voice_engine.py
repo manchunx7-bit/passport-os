@@ -13,6 +13,7 @@ from pathlib import Path
 import platform
 import socket
 import struct
+import sys
 import threading
 import time
 from typing import Any, Callable
@@ -497,7 +498,15 @@ class VoiceEngine:
         self._inject_guard_until = 0.0
         # Device decided this gesture was a tap: close the held key and toggle at end.
         self._latch_session = False
-        self._output_dir = output_dir or (Path(__file__).resolve().parent.parent / "output")
+        if output_dir is not None:
+            self._output_dir = output_dir
+        elif getattr(sys, "frozen", False):
+            local = os.environ.get("LOCALAPPDATA")
+            self._output_dir = (
+                Path(local) / "AI Passport" / "output" if local else Path.home() / ".cache" / "ai-passport" / "output"
+            )
+        else:
+            self._output_dir = Path(__file__).resolve().parent.parent / "output"
         self._enabled = True
         self._config = {
             "hotkey_key": "right-shift",
