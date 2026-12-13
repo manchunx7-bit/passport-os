@@ -40,9 +40,10 @@ constexpr uint32_t kMicDotColor = 0xFF3B30;  // 收音中=红,录音/通话指�
 constexpr uint32_t kMicPulseMs = 100;
 constexpr uint8_t kMicPulseSteps = 12;       // 12 * 100ms ≈ 1.2s 一次呼吸
 
-// 电池左移腾出右端;百分比这时候藏起来,否则会压到左边标题上。
+// 电池左移腾出右端。百分比跟着一起平移就行 —— 实测首页标题只到 x=119,
+// 让位 18px 后百分比落在 149..176,还有 30px 余量,不需要藏起来。
 void mic_battery_make_room(bool on) {
-    ui_pixel_battery_shift(on ? kBatteryShift : 0, on);
+    ui_pixel_battery_shift(on ? kBatteryShift : 0, false);
 }
 
 void mic_dot_delete() {
