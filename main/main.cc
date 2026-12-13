@@ -367,7 +367,7 @@ static void handle_serial_command(int c) {
         int target_id = c - '0';
         ESP_LOGI(TAG, "[SerialCmd] Direct switch to App ID %d", target_id);
         app_registry_switch_to(static_cast<passport_app_id_t>(target_id));
-
+    }
 }
 
 static void serial_cmd_task(void *arg) {
