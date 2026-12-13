@@ -79,6 +79,10 @@ ui_pixel_battery_t ui_pixel_battery_create(lv_obj_t *parent, int x, int y,
 void ui_pixel_battery_set(ui_pixel_battery_t *batt, int soc);  // soc<0 显示 "--"
 void ui_pixel_battery_set_on_dark(ui_pixel_battery_t *batt, int soc);
 
+// 把状态栏电池整体水平挪 dx 像素(负值左移),hide_label 时顺带隐藏百分比。
+// dx=0 且 hide_label=false 即恢复原样。收音红点占住右端时靠它给电池让位。
+void ui_pixel_battery_shift(int dx, bool hide_label);
+
 // Wi-Fi 信号 3 格(几何条,不依赖图标字体)。
 void ui_pixel_wifi_bars_create(lv_obj_t *parent, int x, int y,
                                lv_obj_t *bars[3]);

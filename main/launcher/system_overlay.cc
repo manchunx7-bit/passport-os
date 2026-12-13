@@ -16,21 +16,29 @@ lv_timer_t *s_mic_pulse = nullptr;
 bool s_mic_steady = false;
 uint8_t s_mic_phase = 0;
 
-// 面板是 240x320 直角屏,但外壳是圆角,右上角会被遮住一块:电池描边 200..223、
-// 右缘触点到 226,再往右到 240 那段正好落在圆角里。所以点不能贴边,也不能太小。
-// 10px 实心点放在 (227,12),纵向偏下避开圆弧;外面再套一圈 16px 光晕做呼吸。
+// 位置跟左侧信号条做左右镜像:信号 3 格从 x=18 起(格宽 4、步进 6),
+// 最前两格占 18..27 共 10px,镜像过来就是 212..221 —— 右边距 18px,和左边完全对称。
+// 纵向:状态栏 26px,10px 的圆点居中即 (26-10)/2 = 8。
+// 圆点占了 212..221,电池(200..226)必须让位,否则会叠在一起。
 constexpr int kMicDotSize = 10;
-constexpr int kMicDotX = 227;
-constexpr int kMicDotY = 12;
+constexpr int kMicDotX = 212;
+constexpr int kMicDotY = 8;
 constexpr int kMicHaloSize = 16;
+constexpr int kBatteryShift = -18;  // 触点到 208,和红点之间留 4px
 constexpr uint32_t kMicDotColor = 0xFF3B30;  // 收音中=红,录音/通话指示的通用语义
 constexpr uint32_t kMicPulseMs = 100;
 constexpr uint8_t kMicPulseSteps = 12;       // 12 * 100ms ≈ 1.2s 一次呼吸
+
+// 电池左移腾出右端;百分比这时候藏起来,否则会压到左边标题上。
+void mic_battery_make_room(bool on) {
+    ui_pixel_battery_shift(on ? kBatteryShift : 0, on);
+}
 
 void mic_dot_delete() {
     if (s_mic_pulse) { lv_timer_delete(s_mic_pulse); s_mic_pulse = nullptr; }
     if (s_mic_halo) { lv_obj_delete(s_mic_halo); s_mic_halo = nullptr; }
     if (s_mic_dot) { lv_obj_delete(s_mic_dot); s_mic_dot = nullptr; }
+    mic_battery_make_room(false);
     s_mic_phase = 0;
 }
 
@@ -125,6 +133,8 @@ bool system_overlay_mic_badge(bool active, bool hw_ptt) {
     // 按住说话时光晕常亮(确认"现在在录"),只是环境收音才呼吸。
     s_mic_steady = hw_ptt;
     lv_obj_set_style_opa(s_mic_halo, s_mic_steady ? LV_OPA_70 : LV_OPA_40, 0);
+    // 应用刚切换过来时状态栏是新建的,每次点亮都重新让位(幂等)。
+    mic_battery_make_room(true);
     bsp_lvgl_unlock();
     return true;
 }

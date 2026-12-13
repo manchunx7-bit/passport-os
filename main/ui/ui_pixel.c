@@ -6,6 +6,13 @@
 
 static ui_theme_t s_ui_theme = UI_THEME_CLASSIC;
 
+// 最近一次创建的像素电池(描边框 / 右缘触点 / 百分比文字)。收音红点占住
+// 状态栏右端时,靠这三个句柄把电池整体挪开;换应用后旧对象被删,句柄靠
+// lv_obj_is_valid() 判失效。
+static lv_obj_t *s_batt_frame;
+static lv_obj_t *s_batt_tip;
+static lv_obj_t *s_batt_label;
+
 /* Palettes share fonts, images and layout; colour data adds no live UI tree. */
 static const uint32_t s_palettes[UI_THEME_COUNT][UI_COLOR_COUNT] = {
     [UI_THEME_CLASSIC] = {
@@ -408,7 +415,7 @@ ui_pixel_battery_t ui_pixel_battery_create(lv_obj_t *parent, int x, int y,
     lv_obj_set_style_border_width(frame, 2, 0);
     lv_obj_set_style_border_color(frame, lv_color_hex(frame_color), 0);
     lv_obj_set_style_radius(frame, 0, 0);
-    block(parent, x + 24, y + 3, 3, 6, frame_color);      // 右缘触点
+    lv_obj_t *tip = block(parent, x + 24, y + 3, 3, 6, frame_color);  // 右缘触点
 
     b.fill = block(frame, 2, 2, 2, 6, frame_color);
     lv_obj_set_style_radius(b.fill, 0, 0);
@@ -420,7 +427,31 @@ ui_pixel_battery_t ui_pixel_battery_create(lv_obj_t *parent, int x, int y,
     lv_obj_set_size(b.label, 42, height);
     lv_label_set_long_mode(b.label, LV_LABEL_LONG_MODE_CLIP);
     lv_obj_set_style_text_align(b.label, LV_TEXT_ALIGN_RIGHT, 0);
+
+    // 收音红点要占住状态栏最右侧,电池得整体让位。这里留一份句柄给
+    // ui_pixel_battery_shift() 用;切换应用时旧对象被删,句柄由有效性检查清掉。
+    s_batt_frame = frame;
+    s_batt_tip = tip;
+    s_batt_label = b.label;
     return b;
+}
+
+void ui_pixel_battery_shift(int dx, bool hide_label)
+{
+    // 应用切走后旧电池已被删除,句柄可能悬空 —— 先验一遍再动。
+    if (s_batt_frame && !lv_obj_is_valid(s_batt_frame)) s_batt_frame = NULL;
+    if (s_batt_tip && !lv_obj_is_valid(s_batt_tip)) s_batt_tip = NULL;
+    if (s_batt_label && !lv_obj_is_valid(s_batt_label)) s_batt_label = NULL;
+
+    // 用 translate 而不是 set_pos:不改原始布局坐标,dx=0 就是原样,
+    // 不需要记住"基准位置"。
+    if (s_batt_frame) lv_obj_set_style_translate_x(s_batt_frame, dx, 0);
+    if (s_batt_tip) lv_obj_set_style_translate_x(s_batt_tip, dx, 0);
+    if (s_batt_label) {
+        lv_obj_set_style_translate_x(s_batt_label, dx, 0);
+        if (hide_label) lv_obj_add_flag(s_batt_label, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_remove_flag(s_batt_label, LV_OBJ_FLAG_HIDDEN);
+    }
 }
 
 static void battery_set(ui_pixel_battery_t *batt, int soc, bool dark)
