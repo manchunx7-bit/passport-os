@@ -466,6 +466,8 @@ void draw_app_icon(passport_app_id_t id, uint32_t color) {
 }
 
 void update_card_content() {
+    // 全部隐藏时 count 为 0:先返回,避免无符号下溢成 SIZE_MAX 后停在旧内容。
+    if (app_registry_get_count() == 0) return;
     if (s_selected_index >= app_registry_get_count()) s_selected_index = app_registry_get_count() - 1;
     const passport_app_t *app = app_registry_get_by_index(s_selected_index);
     if (!app) return;

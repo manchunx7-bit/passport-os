@@ -4,7 +4,9 @@
 #include "companion_auth.h"
 
 #include "apps/podcast/media_visuals.h"
+#include "apps/voice/app_types.h"
 #include "launcher/app_registry.h"
+#include "launcher/feature_picker.h"
 #include "launcher/wifi_picker.h"
 #include "launcher/network_diagnostics.h"
 #include "esp_timer.h"
@@ -28,6 +30,14 @@
 namespace {
 
 constexpr char kTag[] = "settings";
+
+const char *voice_mode_name(uint8_t mode) {
+    switch (mode) {
+    case APP_VOICE_MODE_TAP: return "点按切换";
+    case APP_VOICE_MODE_AUTO: return "自动";
+    default: return "按住说话";
+    }
+}
 constexpr char kNvsNamespace[] = "system_prefs";
 
 // Volume is adjusted in place: OK enters, UP/DOWN step and stop at the ends,
@@ -36,11 +46,11 @@ constexpr char kNvsNamespace[] = "system_prefs";
 constexpr uint8_t kVolumeStep = 10;
 constexpr uint8_t kBrightness[] = {20, 40, 60, 80, 100};
 constexpr uint16_t kTimeouts[] = {0, 15, 30, 60, 120, 300};
-constexpr size_t kRowCount = 12;
+constexpr size_t kRowCount = 13;
 constexpr size_t kVoiceRow = 8;
-constexpr size_t kPomodoroRow = 9, kReminderRow = 10, kResetRow = 11;
+constexpr size_t kPomodoroRow = 9, kReminderRow = 10, kFeatureRow = 11, kResetRow = 12;
 std::atomic<uint8_t> s_alert_volumes[2]{UI_SFX_ALARM_VOLUME, UI_SFX_ALARM_VOLUME};
-std::atomic<bool> s_voice_tap{false};
+std::atomic<uint8_t> s_voice_mode{APP_VOICE_MODE_HOLD};
 
 uint8_t s_volume = 80;
 uint8_t s_brightness = 80;
@@ -184,17 +194,31 @@ void refresh_ui() {
     lv_label_set_text(s_values[5], "打开");
     lv_label_set_text(s_values[6], "打开");
     lv_label_set_text(s_values[7], "查看");
-    ui_pixel_label_set_text(s_values[kVoiceRow], s_voice_tap ? "点按切换" : "按住说话");
+    ui_pixel_label_set_text(s_values[kVoiceRow], voice_mode_name(s_voice_mode.load()));
     for (size_t row : {kPomodoroRow, kReminderRow}) {
         std::snprintf(value, sizeof(value), s_volume_editing && s_selected == row ? "- %u%% +" : "%u%%",
                       unsigned(settings_get_alert_volume(row == kReminderRow)));
         lv_label_set_text(s_values[row], value);
     }
     lv_label_set_text(s_values[kResetRow], s_reset_pending ? "再次确定" : "恢复");
+    // 功能选择右侧显示"已开启/总量"(如 9/10):和手机里"已启用 9/10"的读法一致,
+    // 一眼看出还剩几个没开,也不用再进二级页确认。
+    {
+        const uint32_t manageable = app_registry_manageable_mask();
+        const uint32_t hidden = app_registry_disabled_mask() & manageable;
+        unsigned total = 0, shown = 0;
+        for (unsigned bit = 0; bit < 32; ++bit) {
+            if (!(manageable & (1u << bit))) continue;
+            ++total;
+            if (!(hidden & (1u << bit))) ++shown;
+        }
+        std::snprintf(value, sizeof(value), "%u/%u", shown, total);
+        lv_label_set_text(s_values[kFeatureRow], value);
+    }
     static const char *hints[kRowCount] = {
         "确定后上下调音量", "长按下键满亮两分钟",
         "确定切换熄屏时间", "确定切换主题",
-        "轻触反馈", "手机配网、资料与名片", "设备选网与已存网络", "查看网络、时间与电量", "确定切换上键录音方式", "确定后上下调音量", "确定后上下调音量", "仅恢复设备设置"
+        "轻触反馈", "手机配网、资料与名片", "设备选网与已存网络", "查看网络、时间与电量", "确定切换上键录音方式", "确定后上下调音量", "确定后上下调音量", "隐藏不用的应用入口", "仅恢复设备设置"
     };
     lv_obj_set_flag(s_confirm, LV_OBJ_FLAG_HIDDEN, !s_reset_pending);
     lv_obj_set_flag(s_help, LV_OBJ_FLAG_HIDDEN, s_reset_pending);
@@ -252,7 +276,7 @@ void create_ui() {
     s_seen_sel = kRowCount;
 
     static const char *labels[kRowCount] = {
-        "音量", "屏幕亮度", "自动熄屏", "外观主题", "按键音效", "手机设置", "无线网络", "网络与时间", "随身语音", "番茄钟音量", "提醒音量", "恢复默认"
+        "音量", "屏幕亮度", "自动熄屏", "外观主题", "按键音效", "手机设置", "无线网络", "网络与时间", "随身语音", "番茄钟音量", "提醒音量", "功能选择", "恢复默认"
     };
     for (size_t i = 0; i < kRowCount; ++i) {
         const int y = 38 + static_cast<int>(i) * 29;
@@ -322,13 +346,14 @@ void settings_start() {
     if (!s_battery_timer) s_battery_timer = lv_timer_create([](lv_timer_t *) {
         if (s_screen && app_registry_screen_is_on()) {
             ui_pixel_battery_set(&s_battery, bsp_battery_soc());
-            ui_pixel_label_set_text(s_values[kVoiceRow], s_voice_tap ? "点按切换" : "按住说话");
+            ui_pixel_label_set_text(s_values[kVoiceRow], voice_mode_name(s_voice_mode.load()));
         }
     }, 5000, nullptr);
     bsp_lvgl_unlock();
 }
 
 void settings_stop() {
+    feature_picker_close();
     wifi_picker_close();
     network_diagnostics_close();
     if (s_volume_editing) {
@@ -352,6 +377,11 @@ void settings_stop() {
 }
 
 void settings_on_key(uint8_t btn, app_btn_event_t event, uint16_t) {
+    if (feature_picker_active()) {
+        feature_picker_key(btn, event);
+        if (!feature_picker_active()) settings_start();
+        return;
+    }
     if (wifi_picker_active()) {
         wifi_picker_key(btn, event);
         if (!wifi_picker_active()) settings_start();
@@ -418,8 +448,13 @@ void settings_on_key(uint8_t btn, app_btn_event_t event, uint16_t) {
                 return;
             case 7:
                 settings_stop(); network_diagnostics_open(); return;
+            case kFeatureRow:
+                settings_stop();
+                if (!feature_picker_open()) settings_start();
+                return;
             case kVoiceRow:
-                settings_save_voice_tap(!settings_get_voice_tap());
+                settings_save_voice_mode(static_cast<uint8_t>(
+                    (settings_get_voice_mode() + 1) % APP_VOICE_MODE_COUNT));
                 bsp_lvgl_lock(-1);
                 refresh_ui();
                 bsp_lvgl_unlock();
@@ -440,7 +475,8 @@ void settings_on_key(uint8_t btn, app_btn_event_t event, uint16_t) {
                 s_timeout = 60;
                 s_theme = UI_THEME_CLASSIC;
                 ui_sfx_set_enabled(true);
-                settings_save_voice_tap(false);
+                settings_save_voice_mode(APP_VOICE_MODE_HOLD);
+                app_registry_restore_all_features();
                 if (!companion_auth::clear_all() && !companion_auth::clear_all()) {
                     ESP_LOGE("settings", "Factory reset: companion pairings not erased from NVS");
                 }
@@ -497,8 +533,15 @@ void settings_bootstrap(void) {
         nvs_get_u8(handle, "brightness", &s_brightness);
         nvs_get_u16(handle, "timeout", &s_timeout);
         uint8_t theme = static_cast<uint8_t>(UI_THEME_CLASSIC);
-        uint8_t tap = 0;
-        s_voice_tap = nvs_get_u8(handle, "voice_tap", &tap) == ESP_OK && tap == 1;
+        uint8_t mode = 0;
+        if (nvs_get_u8(handle, "voice_mode", &mode) == ESP_OK && mode < APP_VOICE_MODE_COUNT) {
+            s_voice_mode = mode;
+        } else {
+            // 旧固件只存了 voice_tap 布尔量,升级后按它迁移一次。
+            uint8_t tap = 0;
+            s_voice_mode = (nvs_get_u8(handle, "voice_tap", &tap) == ESP_OK && tap == 1)
+                               ? APP_VOICE_MODE_TAP : APP_VOICE_MODE_HOLD;
+        }
         uint8_t key_sound = 1;
         if (nvs_get_u8(handle, "key_sound", &key_sound) == ESP_OK)
             ui_sfx_set_enabled(key_sound != 0);
@@ -579,11 +622,18 @@ bool settings_save_timeout(uint16_t seconds) {
     app_registry_set_screen_timeout(seconds);
     return true;
 }
-bool settings_get_voice_tap(void) { return s_voice_tap.load(); }
+bool settings_get_voice_tap(void) { return s_voice_mode.load() == APP_VOICE_MODE_TAP; }
 bool settings_save_voice_tap(bool tap) {
-    if (s_voice_tap == tap) return true;
-    if (!save_percent("voice_tap", tap ? 1 : 0)) return false;
-    s_voice_tap = tap;
+    return settings_save_voice_mode(tap ? APP_VOICE_MODE_TAP : APP_VOICE_MODE_HOLD);
+}
+uint8_t settings_get_voice_mode(void) { return s_voice_mode.load(); }
+bool settings_save_voice_mode(uint8_t mode) {
+    if (mode >= APP_VOICE_MODE_COUNT) return false;
+    if (s_voice_mode == mode) return true;
+    if (!save_percent("voice_mode", mode)) return false;
+    // 同步旧键,回退到旧固件时行为不丢。
+    save_percent("voice_tap", mode == APP_VOICE_MODE_TAP ? 1 : 0);
+    s_voice_mode = mode;
     return true;
 }
 bool settings_save_key_sound(bool enabled) {

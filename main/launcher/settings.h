@@ -27,6 +27,9 @@ ui_theme_t settings_get_theme(void);
 bool settings_get_key_sound(void);
 bool settings_get_voice_tap(void);
 bool settings_save_voice_tap(bool tap);
+// 三档录音方式:0 按住说话 / 1 点按切换 / 2 自动(短按切换,长按按住)
+uint8_t settings_get_voice_mode(void);
+bool settings_save_voice_mode(uint8_t mode);
 
 extern const passport_app_t g_settings_app;
 

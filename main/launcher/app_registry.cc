@@ -30,6 +30,7 @@
 #include "apps/netease/qq_catalog_config.h"
 #include "nvs.h"
 #include <atomic>
+#include <cstring>
 #include <vector>
 
 static const char *TAG = "app_registry";
@@ -343,14 +344,108 @@ void show_clean_launch_notice(passport_app_id_t id) {
     if (screen) vTaskDelay(pdMS_TO_TICKS(400));
 }
 
+// 隐藏集合的稳定身份:用 en_name 当键,而不是枚举位。
+// 枚举位会随上游增删应用整体平移(APP_ID_* 只保证追加,不保证顺序不变),
+// 位掩码在升级后可能把"隐藏俄罗斯方块"错认成别的应用。字符串列表则不会:
+// 升级后按名字重新映射,认不出来的键直接忽略(新增应用因此默认显示)。
+constexpr size_t kHiddenKeyMax = 192;
+constexpr char kHiddenSeparator = ';';
+
+const char *stable_feature_key(const passport_app_t *app) {
+    return (app && app->en_name && app->en_name[0]) ? app->en_name : nullptr;
+}
+
+uint32_t mask_from_hidden_keys(const char *list) {
+    uint32_t mask = 0;
+    if (!list || !list[0]) return 0;
+    const char *cursor = list;
+    while (*cursor) {
+        const char *end = strchr(cursor, kHiddenSeparator);
+        const size_t len = end ? static_cast<size_t>(end - cursor) : strlen(cursor);
+        if (len > 0) {
+            for (const auto *app : s_apps) {
+                const char *key = stable_feature_key(app);
+                if (key && strlen(key) == len && strncmp(key, cursor, len) == 0) {
+                    mask |= 1u << app->id;
+                    break;
+                }
+            }
+        }
+        if (!end) break;
+        cursor = end + 1;
+    }
+    return mask & app_registry_manageable_mask();
+}
+
+bool build_hidden_keys(uint32_t mask, char *out, size_t size) {
+    if (!out || size == 0) return false;
+    out[0] = '\0';
+    size_t used = 0;
+    for (const auto *app : s_apps) {
+        const char *key = stable_feature_key(app);
+        if (!key || !(mask & (1u << app->id))) continue;
+        const size_t len = strlen(key);
+        const size_t need = used + (used ? 1 : 0) + len;
+        if (need + 1 > size) return false;
+        if (used) out[used++] = kHiddenSeparator;
+        memcpy(out + used, key, len);
+        used += len;
+        out[used] = '\0';
+    }
+    return true;
+}
+
+// 三处一起写:位掩码留给 Studio(它只认这个),稳定身份列表留给固件自己,
+// hidden_ver 记录写入时的应用集合规模,用来判断枚举是否被上游改过。
+bool persist_app_preferences(uint32_t mask) {
+    char keys[kHiddenKeyMax];
+    if (!build_hidden_keys(mask, keys, sizeof(keys))) {
+        ESP_LOGW(TAG, "Hidden feature list too long; keeping previous preferences");
+        return false;
+    }
+    nvs_handle_t prefs;
+    if (nvs_open("system_prefs", NVS_READWRITE, &prefs) != ESP_OK) return false;
+    auto err = nvs_set_u32(prefs, "disabled_apps", mask);
+    if (err == ESP_OK) err = nvs_set_str(prefs, "hidden_apps", keys);
+    if (err == ESP_OK) err = nvs_set_u16(prefs, "hidden_ver", static_cast<uint16_t>(kAppCount));
+    if (err == ESP_OK) err = nvs_commit(prefs);
+    nvs_close(prefs);
+    return err == ESP_OK;
+}
+
 void load_app_preferences() {
     nvs_handle_t prefs;
     uint32_t stored = 0;
+    uint16_t stored_version = 0;
+    char keys[kHiddenKeyMax] = {};
+    size_t keys_len = sizeof(keys);
+    bool have_keys = false;
     if (nvs_open("system_prefs", NVS_READONLY, &prefs) == ESP_OK) {
         nvs_get_u32(prefs, "disabled_apps", &stored);
+        nvs_get_u16(prefs, "hidden_ver", &stored_version);
+        if (nvs_get_str(prefs, "hidden_apps", keys, &keys_len) == ESP_OK && keys[0]) have_keys = true;
         nvs_close(prefs);
     }
-    s_disabled = stored & app_registry_manageable_mask();
+    const uint32_t manageable = app_registry_manageable_mask();
+    if (!have_keys) {
+        // 旧固件只存了位掩码:按当前布局迁移一次,顺手写出稳定身份列表。
+        s_disabled = stored & manageable;
+        if (s_disabled.load()) persist_app_preferences(s_disabled.load());
+        return;
+    }
+    const uint32_t from_keys = mask_from_hidden_keys(keys);
+    if (stored_version == kAppCount) {
+        // 应用集合没变:位掩码可能被 Studio 改过,以它为准并回写列表。
+        const uint32_t mask = stored & manageable;
+        s_disabled = mask;
+        if (mask != from_keys) persist_app_preferences(mask);
+    } else {
+        // 上游增删过应用:枚举位可能已错位,只信稳定身份列表。
+        ESP_LOGI(TAG, "Feature layout changed (%u -> %u apps); migrating by feature key",
+                 static_cast<unsigned>(stored_version), static_cast<unsigned>(kAppCount));
+        s_disabled = from_keys;
+        persist_app_preferences(from_keys);
+    }
 }
 
 } // namespace
@@ -412,22 +507,49 @@ uint32_t app_registry_disabled_mask(void) { return s_disabled.load(); }
 const char *app_registry_set_enabled(passport_app_id_t id, bool enabled) {
     if (static_cast<unsigned>(id) >= APP_ID_COUNT || !(app_registry_manageable_mask() & (1u << id)))
         return "unsupported_app";
+    // 没有 en_name 就没有稳定身份,存下去升级后可能错位到别的应用。
+    if (!stable_feature_key(app_registry_get_by_id(id))) {
+        ESP_LOGW(TAG, "App %d has no stable key; visibility change rejected", static_cast<int>(id));
+        return "unsupported_app";
+    }
     SwitchGuard guard;
     if (!guard.try_take(0)) return "busy";
     if (disabled(id) == !enabled) return nullptr;  // Idempotent after a lost UDP reply.
     if (app_registry_switch_pending() || reminders::alarm_active()) return "busy";
     const uint32_t bit = 1u << id;
     const uint32_t mask = enabled ? s_disabled.load() & ~bit : s_disabled.load() | bit;
-    nvs_handle_t prefs;
-    if (nvs_open("system_prefs", NVS_READWRITE, &prefs) != ESP_OK) return "save_failed";
-    auto err = nvs_set_u32(prefs, "disabled_apps", mask);
-    if (err == ESP_OK) err = nvs_commit(prefs);
-    nvs_close(prefs);
-    if (err != ESP_OK) return "save_failed";
+    if (!persist_app_preferences(mask)) return "save_failed";
     s_disabled = mask;
     if (!enabled && s_active_id == id) s_pending_target = APP_ID_HOME;
     if (s_active_id == APP_ID_LAUNCHER) launcher_ui_refresh_apps();
     return nullptr;
+}
+
+size_t app_registry_manageable_count(void) {
+    size_t count = 0;
+    for (const auto *app : s_apps) {
+        if (app->id != APP_ID_SETTINGS) ++count;
+    }
+    return count;
+}
+
+const passport_app_t *app_registry_manageable_at(size_t index) {
+    for (const auto *app : s_apps) {
+        if (app->id == APP_ID_SETTINGS) continue;
+        if (index-- == 0) return app;
+    }
+    return nullptr;
+}
+
+bool app_registry_save_features(void) { return persist_app_preferences(s_disabled.load()); }
+
+void app_registry_restore_all_features(void) {
+    SwitchGuard guard;
+    if (!guard.try_take()) return;
+    if (s_disabled.load() == 0) return;
+    if (!persist_app_preferences(0)) return;
+    s_disabled = 0;
+    if (s_active_id == APP_ID_LAUNCHER) launcher_ui_refresh_apps();
 }
 
 passport_app_id_t app_registry_take_clean_launch(void) {

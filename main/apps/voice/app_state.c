@@ -5,6 +5,9 @@
 
 #define PC_STATUS_TIMEOUT_MS 3500u
 #define UP_PRESS_MAX_MV 400u
+// AUTO 模式:松手后等 CLICK/LONG 判定,超时才按"按住"收尾。按键组件先报
+// PRESS_UP 再报 SINGLE_CLICK,顺序不作保证,所以不能在该边沿立刻结束。
+#define AUTO_RELEASE_GRACE_MS 300u
 static void emit(app_action_t *out, uint8_t *n, app_action_type_t type) {
     if (*n < APP_ACT_MAX) out[(*n)++] = (app_action_t){ .type = type };
 }
@@ -17,13 +20,18 @@ static void end_voice(app_state_t *s, uint64_t now, bool cancel, app_action_t *o
     s->stream_started = false;
     s->pc_ptt = false;
     s->net_busy = false;
+    s->session_auto = false;
+    s->auto_release_ms = 0;
 }
 static bool start_voice(app_state_t *s, uint64_t now, bool from_pc, app_action_t *out, uint8_t *n) {
     if (s->state != APP_ST_READY || !s->link_up || !s->pc_ready) return false;
     s->state = APP_ST_LISTENING;
     s->state_since_ms = now;
     s->stream_started = true;
-    s->session_tap = !from_pc && s->tap_mode;
+    const bool auto_mode = !from_pc && s->voice_mode == APP_VOICE_MODE_AUTO;
+    s->session_tap = !from_pc && (s->voice_mode == APP_VOICE_MODE_TAP || s->tap_mode) && !auto_mode;
+    s->session_auto = auto_mode;
+    s->auto_release_ms = 0;
     s->pc_ptt = from_pc;
     s->pc_ptt_ms = now;
     s->toast_until_ms = 0;
@@ -47,6 +55,7 @@ void app_state_snapshot(const app_state_t *s, uint64_t now, app_ui_snapshot_t *s
     snap->panel_on = s->panel_on;
     snap->net_busy = s->net_busy;
     snap->tap_mode = s->state == APP_ST_LISTENING ? s->session_tap : s->tap_mode;
+    snap->voice_mode = s->voice_mode;
     snap->pc_ptt = s->state == APP_ST_LISTENING && s->pc_ptt;
     snap->elapsed_ms = (uint32_t)(now - s->state_since_ms);
     snprintf(snap->link_name, sizeof(snap->link_name), "WiFi");
@@ -84,6 +93,7 @@ void app_state_reduce(app_state_t *s, const app_event_t *ev, uint64_t now, app_a
             end_voice(s, now, false, out, n);
         } else if (start_voice(s, now, false, out, n)) {
             s->tap_key_down = s->session_tap;
+            s->auto_release_ms = 0;
         }
         break;
     case APP_EV_KEY_RELEASE:
@@ -91,7 +101,20 @@ void app_state_reduce(app_state_t *s, const app_event_t *ev, uint64_t now, app_a
         // The PC hotkey owns its own session; a stray UP release must not cut it.
         if (ev->u.key.btn == APP_BTN_UP) {
             s->tap_key_down = false;
-            if (!s->pc_ptt && !s->session_tap) end_voice(s, now, false, out, n);
+            if (s->session_auto && s->state == APP_ST_LISTENING && !s->pc_ptt) {
+                // AUTO: hold the decision until CLICK (short → latch) or the grace
+                // window expires (treat as a hold and stop now).
+                s->auto_release_ms = now;
+            } else if (!s->pc_ptt && !s->session_tap) {
+                end_voice(s, now, false, out, n);
+            }
+        }
+        break;
+    case APP_EV_KEY_LONG:
+        // AUTO: reached the long-press threshold, so this gesture is "hold".
+        if (ev->u.key.btn == APP_BTN_UP) {
+            s->session_auto = false;
+            s->auto_release_ms = 0;
         }
         break;
     case APP_EV_PC_PTT:
@@ -108,6 +131,16 @@ void app_state_reduce(app_state_t *s, const app_event_t *ev, uint64_t now, app_a
     case APP_EV_KEY_CLICK:
         // CLICK is emitted once on a short press. Never send while still recording
         // or after the PC heartbeat expires. Release ADC readings are not key IDs.
+        if (ev->u.key.btn == APP_BTN_UP && s->session_auto &&
+            s->state == APP_ST_LISTENING && !s->pc_ptt) {
+            // AUTO short press: latch the session and tell the companion to inject a
+            // tap instead of a held key.
+            s->session_auto = false;
+            s->session_tap = true;
+            s->auto_release_ms = 0;
+            emit(out, n, APP_ACT_SEND_VOICE_LATCH);
+            break;
+        }
         if (ev->u.key.btn == APP_BTN_DOWN && s->state == APP_ST_READY &&
             s->link_up && s->pc_ready) {
             out[(*n)++] = (app_action_t){.type = APP_ACT_SEND_KEY_ACTION,
@@ -123,7 +156,21 @@ void app_state_reduce(app_state_t *s, const app_event_t *ev, uint64_t now, app_a
         break;
     case APP_EV_AUDIO_DROP_START: s->net_busy = s->state == APP_ST_LISTENING; break;
     case APP_EV_AUDIO_DROP_END: s->net_busy = false; break;
+    case APP_EV_SILENCE_STOP:
+        // Device-side VAD gave up on this utterance; close it like a release.
+        if (s->state == APP_ST_LISTENING) {
+            end_voice(s, now, false, out, n);
+            snprintf(s->toast, sizeof(s->toast), "静音自动结束");
+            s->toast_until_ms = now + 2000;
+        }
+        break;
     case APP_EV_TICK:
+        if (s->session_auto && s->auto_release_ms &&
+            now - s->auto_release_ms >= AUTO_RELEASE_GRACE_MS) {
+            s->session_auto = false;
+            s->auto_release_ms = 0;
+            end_voice(s, now, false, out, n);
+        }
         if (s->pc_ready && now - s->pc_status_ms > PC_STATUS_TIMEOUT_MS) {
             s->pc_ready = false;
             end_voice(s, now, true, out, n);

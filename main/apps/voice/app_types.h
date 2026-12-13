@@ -76,7 +76,17 @@ typedef enum {
     APP_EV_TIME_SET,         // 校时下行(epoch 秒 UTC;双通道共用:CTRL time.set 行 + SYS time set)
     APP_EV_PC_STATUS,        // Hotkey forwarder capability heartbeat (not ASR status)
     APP_EV_PC_PTT,           // 电脑键盘按住输入法热键:开麦/续期(active=true)或关麦(false)
+    APP_EV_SILENCE_STOP,     // 设备侧静音超时:本端主动收束会话(伴侣/输入法无感知)
 } app_event_type_t;
+
+// 设备上键录音方式。AUTO = 短按切换 / 长按按住(由按键时长在设备侧判别),
+// 与 OpenLess 等输入法的"自动"录音方式对齐。
+typedef enum {
+    APP_VOICE_MODE_HOLD = 0,   // 按住说话,松开结束
+    APP_VOICE_MODE_TAP = 1,    // 点按切换,再按结束
+    APP_VOICE_MODE_AUTO = 2,   // 短按切换 / 长按按住
+    APP_VOICE_MODE_COUNT,
+} app_voice_mode_t;
 
 // ---------------- 链路通道(双通道常开架构,2026-08-28) ----------------
 // 旧互斥模式(BLE=0/USB=2, NVS 持久化 + 重启切换)已整体退役:BLE 广播常驻,
@@ -168,6 +178,7 @@ typedef enum {
     APP_ACT_UI_PANEL_ON,    // 面板 SLPOUT 上电(唤醒)
     APP_ACT_SEND_VOICE_START,
     APP_ACT_SEND_VOICE_END,
+    APP_ACT_SEND_VOICE_LATCH,  // 自动模式下判为"短按":告诉伴侣本次会话要点按注入
     APP_ACT_SEND_KEY_ACTION,   // 上行按键动作(enter/clear,PC client 执行注入)
     APP_ACT_SEND_AGENT_ACTION,
     APP_ACT_STREAM_START,
@@ -209,6 +220,7 @@ typedef struct {
     bool           panel_on;      // 面板供电(SLPIN 断电后 false)
     bool           net_busy;      // 音频丢帧中 → BUSY 横幅
     bool           tap_mode;
+    uint8_t        voice_mode;    // app_voice_mode_t(按住说话/点按切换/自动)
     bool           pc_ptt;        // 本次录音由电脑热键发起(提示"松开电脑热键")
     bool           ble_connected; // BLE 连接是否建立(未订阅时图标灰色)
     char           link_name[8];  // 当前链路通道名:"BLE"/"USB"(断线横幅按此渲染)

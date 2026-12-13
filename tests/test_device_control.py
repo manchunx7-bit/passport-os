@@ -33,6 +33,9 @@ static ui_theme_t s_theme=UI_THEME_CLASSIC;
 static ui_theme_t applied_theme=UI_THEME_CLASSIC;
 static constexpr uint16_t kTimeouts[]={0,15,30,60,120,300};
 static std::atomic<bool> s_voice_tap{false};
+// settings_bootstrap 现在按三档 voice_mode 迁移,旧 voice_tap 仅作兼容读取。
+static constexpr uint8_t APP_VOICE_MODE_HOLD=0,APP_VOICE_MODE_TAP=1,APP_VOICE_MODE_AUTO=2,APP_VOICE_MODE_COUNT=3;
+static std::atomic<uint8_t> s_voice_mode{APP_VOICE_MODE_HOLD};
 static bool mock_key_sound=true;
 extern "C" {
 bool ui_sfx_enabled(void){return mock_key_sound;}
@@ -61,6 +64,7 @@ signatures=['void apply_settings()', 'void settings_bootstrap(void)',
             'uint16_t settings_get_timeout(', 'ui_theme_t settings_get_theme(', 'bool settings_get_key_sound(',
             'uint8_t settings_get_alert_volume(', 'bool settings_save_alert_volume(', 'bool settings_save_volume(', 'bool settings_save_brightness(',
             'bool settings_save_theme(', 'bool settings_save_timeout(', 'bool settings_save_key_sound(',
+            'uint8_t settings_get_voice_mode(', 'bool settings_save_voice_mode(',
             'bool settings_save_voice_tap(', 'bool settings_get_voice_tap(']
 code=prefix+'\n'.join(function(s) for s in signatures)+'\n'+(root/'tests/test_device_control.cc').read_text()
 with tempfile.TemporaryDirectory(prefix='passport-control-') as temporary:

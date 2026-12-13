@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import threading
@@ -31,6 +32,7 @@ from muse_hub import (
     discover_lan_adapters,
     probe_local_proxy_ports,
 )
+import openless_sync
 from portrait_encoder import (
     encode_pt35_mono,
     encode_pt37_rgb565,
@@ -107,6 +109,7 @@ def _load_config() -> dict[str, Any]:
             "auto_capsule": True,
             "auto_virtual_mic": True,
             "ignore_system_settings": True,
+            "follow_openless": True,
         },
     }
     with _CONFIG_LOCK:
@@ -191,6 +194,44 @@ def _save_config(cfg: dict[str, Any]) -> bool:
                     pass
 
 
+def relaunch_command() -> list[str]:
+    """重启时用来原样拉起自己的命令行(保留 --port 之类的参数)。"""
+    if getattr(sys, "frozen", False):
+        return [sys.executable]
+    return [sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]]
+
+
+# 独立进程等待本进程退出后再拉起新实例:直接 Popen 会和旧进程抢 HTTP 端口,
+# 表现为新窗口一闪而过、旧进程还在。DETACHED_PROCESS 让它不挂控制台。
+_RELAUNCH_HELPER = "\n".join([
+    "import ctypes, subprocess, sys, time",
+    "pid = int(sys.argv[1]); cwd = sys.argv[2]; cmd = sys.argv[3:]",
+    "k = ctypes.windll.kernel32",
+    "h = k.OpenProcess(0x00100001, False, pid)",  # SYNCHRONIZE | TERMINATE
+    "if h:",
+    "    if k.WaitForSingleObject(h, 8000) == 0x102:",  # WAIT_TIMEOUT
+    "        k.TerminateProcess(h, 0)",
+    "        k.WaitForSingleObject(h, 5000)",
+    "    k.CloseHandle(h)",
+    # 旧进程若还占着单实例互斥体,新实例只会把旧窗口调到前台就退出,看起来像“重启没反应”。
+    "time.sleep(0.8)",
+    "subprocess.Popen(cmd, cwd=cwd, creationflags=0x00000008 | 0x00000200)",
+])
+
+_DETACHED = 0x00000008 | 0x00000200
+
+
+def spawn_restart() -> None:
+    """安排一次「本进程退出后自动重启」。调用方随后照常退出。"""
+    cmd = relaunch_command()
+    subprocess.Popen(
+        [sys.executable, "-c", _RELAUNCH_HELPER, str(os.getpid()),
+         str(Path(__file__).resolve().parent), *cmd],
+        creationflags=_DETACHED,
+        close_fds=True,
+    )
+
+
 def build_tray_icon_image(size: int = 64) -> Image.Image:
     """Load the Passport Studio PNG emblem (or procedural fallback) for the system tray."""
     if LOGO_PNG_PATH.is_file():
@@ -243,6 +284,8 @@ class StudioBackend:
         self.voice = VoiceEngine(voice_session=self.device.voice_session,
                                  lease_enabled=self.device.set_voice_enabled)
         self.voice.update_config(self.cfg["voice"])
+        self._openless_info: dict[str, Any] = {"found": False}
+        self._openless_ts = 0.0
         self._auto_wake = threading.Event()
         self.mic_monitor = WindowsMicMonitor(
             ignore_system_settings=bool(self.cfg["voice"].get("ignore_system_settings", True)),
@@ -270,6 +313,9 @@ class StudioBackend:
         self._mic_next_command = 0.0
         self._last_capture_ts = 0.0
         self._windows_mic_blocked = False
+        # 见 _sync_pc_mic:设备会话收尾后要解除"按麦克风占用自动开麦"的武装,避免自激。
+        self._demand_armed = True
+        self._prev_recording = False
         self._auto_mic_state: dict[str, Any] = {
             "active": False,
             "mode": "idle",
@@ -288,6 +334,8 @@ class StudioBackend:
         }
         self._muse_diag_running = False
         self._last_muse_sync_attempt = 0.0
+        # 依赖 _auto_lock / _bg_hotkey_* 已就绪（save_voice_config 会清热键锁存）。
+        self._apply_openless_settings()
         self.voice.set_pc_ptt_callback(self._on_pc_hotkey_ptt)
 
         if start_background:
@@ -424,11 +472,26 @@ class StudioBackend:
         self.flasher.shutdown()
         self.pet.stop()
 
+    def _hotkey_is_tap(self) -> bool:
+        return str(self.cfg["voice"].get("hotkey_mode") or "hold") == "tap"
+
     def _on_pc_hotkey_ptt(self, active: bool) -> None:
+        # hold mode: press starts, release stops.
+        # tap mode: press latches the mic on, the next press latches it off (release ignored).
         with self._auto_lock:
-            self._bg_hotkey_held = bool(active)
-            self._bg_hotkey_ts = time.monotonic() if active else 0.0
+            if self._hotkey_is_tap():
+                if active:
+                    self._bg_hotkey_held = not self._bg_hotkey_held
+                    self._bg_hotkey_ts = time.monotonic() if self._bg_hotkey_held else 0.0
+            else:
+                self._bg_hotkey_held = bool(active)
+                self._bg_hotkey_ts = time.monotonic() if active else 0.0
         self._auto_wake.set()
+
+    def _clear_hotkey_latch(self) -> None:
+        with self._auto_lock:
+            self._bg_hotkey_held = False
+            self._bg_hotkey_ts = 0.0
 
     def auto_mic_snapshot(self) -> dict[str, Any]:
         with self._auto_lock:
@@ -491,14 +554,32 @@ class StudioBackend:
         now = time.monotonic()
         auto_enabled = self.cfg["voice"].get("auto_virtual_mic", True)
         apps = list(self.mic_monitor.snapshot().get("apps") or []) if auto_enabled else []
-        if apps:
-            self._last_capture_ts = now
-        windows_demand = auto_enabled and (bool(apps) or (self._last_capture_ts > 0 and now - self._last_capture_ts < 0.6))
-        with self._auto_lock:
-            hotkey = self._bg_hotkey_held and now - self._bg_hotkey_ts < 2.0
-            previous_error = self._auto_mic_state["last_error"]
         dev = self.device.snapshot()
         voice = self.voice.snapshot()
+        # 设备自己开的会话刚收尾时，Windows 侧"某个 App 正在用麦克风"其实是我们刚喂给
+        # 它的回声：OpenLess 的麦克风是因为我们注入了热键才打开的。若据此立刻再开一路
+        # pc.ptt，伴侣会重新注入热键把 OpenLess 又打开，形成
+        # 「设备静音收束 → 伴侣重开 → 输入法继续收音频」的自激环路
+        # （实测静音结束 143 ms 就重开，设备一直"正在传音"，上键也停不下来）。
+        # 所以设备会话收尾时先解除武装，必须等麦克风占用真正归零一次才允许自动再开。
+        with self._auto_lock:
+            if self._hotkey_is_tap():
+                hotkey = self._bg_hotkey_held
+            else:
+                hotkey = self._bg_hotkey_held and now - self._bg_hotkey_ts < 2.0
+            previous_error = self._auto_mic_state["last_error"]
+        recording = bool(voice.get("recording"))
+        # 会话收尾时热键已松开 → 后续"某个 App 占用麦克风"是我们自己喂出来的回声,
+        # 解除武装,必须等占用真正归零一次才允许自动再开。
+        if self._prev_recording and not recording and not hotkey:
+            self._demand_armed = False
+        self._prev_recording = recording
+        if not apps:
+            self._demand_armed = True
+        if apps:
+            self._last_capture_ts = now
+        windows_demand = (auto_enabled and self._demand_armed
+                          and (bool(apps) or (self._last_capture_ts > 0 and now - self._last_capture_ts < 0.6)))
         session = self.device.voice_session()
         if self._manual_session is not session or not dev["online"] or not voice["enabled"]:
             self._manual_session = None
@@ -520,10 +601,20 @@ class StudioBackend:
         else:
             reason = ""
 
+        # 设备自己正在收音时，音频已经在往虚拟声卡送，"某个 App 在用麦克风"是结果不是
+        # 需求。此时若再认领一路会话，伴侣就会在设备收尾后又把热键注回去。
+        if reason == "windows_app" and recording and not self._owned_mode:
+            reason = ""
+
         route, error = "", ""
         if reason and not self._auto_stop:
             route, error = self._pc_mic_route(dev, voice)
-            if not error and (session is None or (manual_start and self._manual_session is not session)):
+            # "某个 App 占用麦克风"不等于"用户按住了热键":voice_ptt 只由 hotkey/manual
+            # 驱动。否则 OpenLess 一直挂着麦克风就会把设备钉在无限录音里(实测 115 s 不停,
+            # 屏幕永远不熄)。
+            if route == "voice_ptt" and reason == "windows_app":
+                route, error = "", ""
+            if route and not error and (session is None or (manual_start and self._manual_session is not session)):
                 route, error = "", "voice_pairing_required"
 
         if self._owned_mode and (self._owned_mode != route or self._owned_session is not session):
@@ -668,6 +759,13 @@ class StudioBackend:
             self._muse_sync_stop.wait(1.5)
 
     def state_payload(self) -> dict[str, Any]:
+        now = time.monotonic()
+        if now - self._openless_ts >= 5.0:
+            self._openless_ts = now
+            try:
+                self._apply_openless_settings()
+            except Exception as exc:  # never let a third-party config break /api/state
+                _log_warning(f"openless sync failed: {exc}")
         adapters = discover_lan_adapters()
         dev = self.device.snapshot()
         lan_ip = self._select_best_lan_ip(adapters, str(dev.get("ip") or ""))
@@ -689,6 +787,10 @@ class StudioBackend:
             "voice_extra": {
                 "auto_virtual_mic": bool(self.cfg["voice"].get("auto_virtual_mic", True)),
                 "ignore_system_settings": bool(self.cfg["voice"].get("ignore_system_settings", True)),
+                "inject_enabled": bool(self.cfg["voice"].get("inject_enabled", True)),
+                "pc_ptt": bool(self.cfg["voice"].get("pc_ptt", True)),
+                "follow_openless": bool(self.cfg["voice"].get("follow_openless", True)),
+                "openless": dict(self._openless_info),
             },
             "muse_monitor": self.muse_monitor.snapshot(),
             "muse_cfg": {
@@ -736,6 +838,28 @@ class StudioBackend:
                 self._audible_volume[peer] = level
             return reply
 
+    def _apply_openless_settings(self) -> None:
+        """Mirror OpenLess's dictation hotkey/mode so the user configures it once."""
+        # 单元测试构建的临时后端不读真实 OpenLess 配置，避免测试受本机环境影响。
+        if not self._start_background:
+            self._openless_info = {"found": False, "follow": False}
+            return
+        if not bool(self.cfg["voice"].get("follow_openless", True)):
+            self._openless_info = {"found": False, "follow": False}
+            return
+        info = openless_sync.read_voice_settings()
+        if not info:
+            self._openless_info = {"found": False, "follow": True}
+            return
+        self._openless_info = {"follow": True, **info}
+        patch: dict[str, Any] = {}
+        if self.cfg["voice"].get("hotkey_key") != info["hotkey_key"]:
+            patch["hotkey_key"] = info["hotkey_key"]
+        if self.cfg["voice"].get("hotkey_mode") != info["hotkey_mode"]:
+            patch["hotkey_mode"] = info["hotkey_mode"]
+        if patch:
+            self.save_voice_config(patch)
+
     def save_voice_config(self, patch: dict[str, Any]) -> dict[str, Any]:
         with self._voice_config_lock:
             updated = self.voice.snapshot()["config"]
@@ -745,14 +869,25 @@ class StudioBackend:
             updated.update(_STUDIO_VOICE_ROUTE)
             for key in ("auto_virtual_mic", "ignore_system_settings"):
                 updated[key] = bool(patch.get(key, self.cfg["voice"].get(key, True)))
+            # follow_openless 只属于伴侣配置,语音引擎的 update_config 不认识它,
+            # 不在这里显式带上就会被静默丢弃。
+            if "follow_openless" in patch:
+                updated["follow_openless"] = bool(patch["follow_openless"])
+            else:
+                updated["follow_openless"] = bool(self.cfg["voice"].get("follow_openless", True))
             with _CONFIG_LOCK:
                 if not _save_config({**self.cfg, "voice": updated}):
                     return {"ok": False, "error": "config_write_failed"}
                 self.cfg["voice"] = updated
             self.voice.update_config(updated)
             self.device.set_voice_realtime(bool(updated.get("pc_ptt") or updated["auto_virtual_mic"]))
+            if {"hotkey_mode", "hotkey_key"} & set(patch):
+                self._clear_hotkey_latch()
             if "ignore_system_settings" in patch:
                 self.mic_monitor.set_ignore_system_settings(updated["ignore_system_settings"])
+            if "follow_openless" in patch:
+                self._openless_ts = 0.0
+                self._apply_openless_settings()
             return {"ok": True, "config": updated}
 
     def save_muse_config(self, body: dict[str, Any]) -> dict[str, Any]:
@@ -1346,6 +1481,23 @@ def _writable_log_path(name: str) -> Path:
     return dirs[-1] / name
 
 
+def _studio_wv2_dir() -> Path:
+    """主窗口的 WebView2 数据目录。
+
+    pywebview 在 private_mode 下用 `tempfile.TemporaryDirectory().name` 当数据目录,
+    那个临时对象一被回收目录就没了,WebView2 只能自己重建;机器上残留的临时目录
+    一旦不可用,页面会加载但渲染进程起不来,表现为界面停在静态骨架、一个请求都不发。
+    桌面宠物窗口早就是用持久目录(`pet_wv2`)的,主窗口同样给一个稳定目录。
+    """
+    base = os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()
+    path = Path(base) / "AI Passport" / "studio_wv2"
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return Path(tempfile.gettempdir()) / "passport-studio-wv2"
+    return path
+
+
 def _setup_windowless_logging() -> Path:
     log_path = _writable_log_path("passport-studio.log")
     if sys.stdout is None or sys.stderr is None:
@@ -1378,12 +1530,23 @@ def _acquire_windows_single_instance() -> int | None | bool:
         mutex = kernel32.CreateMutexW(None, False, "Local\\AIPassportStudioSingleInstance")
         if mutex:
             if kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
-                hwnd = user32.FindWindowW(None, "AI Passport Studio")
+                # 旧实例可能刚启动、窗口还没建出来,先轮询一小会儿再下结论。
+                # 反过来,如果旧实例是个没有窗口的幽灵进程(重启后残留、卡在 import 阶段),
+                # 直接 return None 会让用户点图标毫无反应 —— 那种情况宁可放行,
+                # 起一个真正能用的新实例(端口各自随机分配,互不冲突)。
+                hwnd = 0
+                for _ in range(20):
+                    hwnd = user32.FindWindowW(None, "AI Passport Studio")
+                    if hwnd:
+                        break
+                    time.sleep(0.15)
                 if hwnd:
                     user32.ShowWindow(hwnd, 9)  # SW_RESTORE
                     user32.SetForegroundWindow(hwnd)
+                    kernel32.CloseHandle(mutex)
+                    return None
                 kernel32.CloseHandle(mutex)
-                return None
+                return True
             return int(mutex)
     except Exception:
         pass
@@ -1553,6 +1716,18 @@ def run_desktop_app(port: int = 0, browser_only: bool = False, headless_check: b
         if not backend.pet.trigger_action("feed"):
             backend._notify("零食罐空啦", "多敲敲键盘，每 300 键攒一份零食")
 
+    def _tray_restart(icon, item):
+        nonlocal force_quit
+        try:
+            spawn_restart()
+        except Exception as exc:  # 拉起失败就不要退出,否则用户会失去托盘
+            backend._notify("重启失败", str(exc))
+            return
+        backend._notify("正在重新启动", "伴侣会在两秒内自动回来")
+        force_quit = True
+        icon.stop()
+        window.destroy()
+
     def _tray_quit(icon, item):
         nonlocal force_quit
         force_quit = True
@@ -1612,6 +1787,7 @@ def run_desktop_app(port: int = 0, browser_only: bool = False, headless_check: b
             enabled=lambda item: bool(backend.pet.config.get("enabled", True)),
         ),
         pystray.Menu.SEPARATOR,
+        pystray.MenuItem("重新启动伴侣", _tray_restart),
         pystray.MenuItem("退出伴侣", _tray_quit),
     )
     tray_icon = pystray.Icon("ai-passport-studio", build_tray_icon_image(), "AI Passport Studio", tray_menu)
@@ -1628,6 +1804,7 @@ def run_desktop_app(port: int = 0, browser_only: bool = False, headless_check: b
     try:
         webview.start(
             gui="edgechromium",
+            storage_path=str(_studio_wv2_dir()),
             icon=str(LOGO_ICO_PATH) if LOGO_ICO_PATH.is_file() else None,
         )
     except Exception as exc:

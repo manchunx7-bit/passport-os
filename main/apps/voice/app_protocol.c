@@ -214,6 +214,15 @@ size_t app_protocol_voice_end(char *buf, size_t cap) {
     return n;
 }
 
+// AUTO 模式判为"短按"时补发:伴侣据此把本次注入从"按住"改成"点按"。
+size_t app_protocol_voice_latch(char *buf, size_t cap) {
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "event", "voice.latch");
+    size_t n = serialize(o, buf, cap);
+    cJSON_Delete(o);
+    return n;
+}
+
 size_t app_protocol_device_status(char *buf, size_t cap, uint32_t drop_count) {
     cJSON *o = cJSON_CreateObject();
     cJSON_AddStringToObject(o, "event", "status");
