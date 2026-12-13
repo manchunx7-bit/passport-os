@@ -138,7 +138,10 @@ bool system_overlay_mic_badge(bool active, bool hw_ptt) {
             lv_obj_set_pos(h, kMicDotX - pad, kMicDotY - pad);
             lv_obj_set_style_radius(h, size / 2, 0);
             lv_obj_set_style_bg_color(h, lv_color_hex(kMicDotColor), 0);
-            lv_obj_set_style_bg_opa(h, kHaloRings[i].dim, 0);
+            // 背景必须不透明,透明度统一交给对象级 opa —— 两处都设的话 LVGL 会相乘,
+            // 40x40/255 只剩 2%,最外层直接变成背景色(这就是"外围看不出来"的原因)。
+            lv_obj_set_style_bg_opa(h, LV_OPA_COVER, 0);
+            lv_obj_set_style_opa(h, kHaloRings[i].dim, 0);
             lv_obj_set_style_border_width(h, 0, 0);
             lv_obj_set_style_pad_all(h, 0, 0);
             s_mic_halo[i] = h;
