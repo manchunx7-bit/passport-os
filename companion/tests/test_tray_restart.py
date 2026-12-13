@@ -1,4 +1,5 @@
 """Tray restart: relaunch must reuse the running interpreter, script and CLI args."""
+import inspect
 import sys
 import unittest
 from pathlib import Path
@@ -35,6 +36,23 @@ class RelaunchCommandTests(unittest.TestCase):
         helper = studio_app._RELAUNCH_HELPER
         self.assertIn("TerminateProcess", helper)
         self.assertLess(helper.index("TerminateProcess"), helper.index("subprocess.Popen"))
+
+
+class SingleInstanceTests(unittest.TestCase):
+    def test_waits_briefly_before_deciding_the_old_instance_is_alive(self):
+        # 旧实例刚启动时窗口还没建出来,立刻 FindWindowW 会得到 0 并误判成“没在运行”。
+        src = inspect.getsource(studio_app._acquire_windows_single_instance)
+        self.assertIn("FindWindowW", src)
+        self.assertIn("for _ in range(", src)
+        self.assertIn("time.sleep(", src)
+
+    def test_a_windowless_ghost_instance_does_not_block_startup(self):
+        # 重启后残留的幽灵进程(单线程、无窗口)仍然占着命名互斥体。以前这里直接
+        # return None,新实例静默退出 —— 用户点图标完全没反应,看起来像“伴侣打不开”。
+        # 找不到窗口时必须放行,让新实例自己起服务。
+        src = inspect.getsource(studio_app._acquire_windows_single_instance)
+        tail = src[src.index("for _ in range("):]
+        self.assertIn("return True", tail)
 
 
 if __name__ == "__main__":

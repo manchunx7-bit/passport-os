@@ -1530,12 +1530,23 @@ def _acquire_windows_single_instance() -> int | None | bool:
         mutex = kernel32.CreateMutexW(None, False, "Local\\AIPassportStudioSingleInstance")
         if mutex:
             if kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
-                hwnd = user32.FindWindowW(None, "AI Passport Studio")
+                # 旧实例可能刚启动、窗口还没建出来,先轮询一小会儿再下结论。
+                # 反过来,如果旧实例是个没有窗口的幽灵进程(重启后残留、卡在 import 阶段),
+                # 直接 return None 会让用户点图标毫无反应 —— 那种情况宁可放行,
+                # 起一个真正能用的新实例(端口各自随机分配,互不冲突)。
+                hwnd = 0
+                for _ in range(20):
+                    hwnd = user32.FindWindowW(None, "AI Passport Studio")
+                    if hwnd:
+                        break
+                    time.sleep(0.15)
                 if hwnd:
                     user32.ShowWindow(hwnd, 9)  # SW_RESTORE
                     user32.SetForegroundWindow(hwnd)
+                    kernel32.CloseHandle(mutex)
+                    return None
                 kernel32.CloseHandle(mutex)
-                return None
+                return True
             return int(mutex)
     except Exception:
         pass
