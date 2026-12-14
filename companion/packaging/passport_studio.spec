@@ -11,6 +11,7 @@ hiddenimports = [
     "desktop_pet",
     "device_client",
     "firmware_flasher",
+    "firmware_update",
     "mic_monitor",
     "muse_hub",
     "pairing",

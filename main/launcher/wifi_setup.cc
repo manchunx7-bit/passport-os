@@ -9,6 +9,7 @@
 #include "ui_pixel.h"
 #include "app_fonts.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include <atomic>
@@ -17,6 +18,10 @@ namespace {
 std::atomic<bool> s_required{false};
 std::atomic<bool> s_active{false};
 std::atomic<bool> s_completing{false};
+// Stay lit while the user is likely at the phone; after that the normal screen
+// timeout applies, so a device left on this page does not drain its battery.
+constexpr int64_t kSetupAwakeUs = 5 * 60 * 1000000LL;
+std::atomic<int64_t> s_started_us{0};
 lv_obj_t *s_screen = nullptr;
 lv_obj_t *s_status = nullptr;
 ui_pixel_battery_t s_battery{};
@@ -36,6 +41,7 @@ bool wifi_setup_can_leave(void) { return !home_upload_busy(); }
 void wifi_setup_init(void) {}
 
 void wifi_setup_start(void) {
+    s_started_us = esp_timer_get_time();
     s_active = true;
     home_profile_init();
     if (SsidManager::GetInstance().GetSsidList().empty()) s_required = true;
@@ -93,7 +99,8 @@ void wifi_setup_on_key(uint8_t btn, app_btn_event_t event, uint16_t) {
 
 void wifi_setup_tick(void) {
     if (!s_active.load()) return;
-    app_registry_keep_awake();
+    if (home_upload_busy() || esp_timer_get_time() - s_started_us.load() < kSetupAwakeUs)
+        app_registry_keep_awake();
     if (home_upload_finished()) {
         // Home's JPEG decoder needs >4 KB stack; never switch from sys_mon's 2560 B stack.
         if (!s_completing.exchange(true)) {

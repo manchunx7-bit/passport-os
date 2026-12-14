@@ -75,6 +75,7 @@ struct Session {
     bool latest = false;
     unsigned page = 1;
     unsigned selected = 0;
+    bool select_last = false;  // UP from a page's first item lands on the previous page's last
     bool player_ready = false;
     bool returning = false;
     bool online = false;
@@ -406,16 +407,18 @@ bool finish_fetch(Session &v) {
     if (has_episodes) {
         v.page = page;
         v.page_data = std::move(done->result);
-        v.selected = 0;
+        v.selected = v.select_last ? v.page_data.count - 1 : 0;
         v.message = nullptr;
     } else if (fetched) v.message = "此页没有可显示的单集";
     else if (v.view == View::Episodes && v.page_data.count && page != v.page) {
         v.message = page > v.page ? "翻页失败 · 长按下键重试" : "翻页失败 · 长按上键重试";
     } else v.message = "列表获取失败，按确定重试";
     delete done;
+    const bool stepped_back = v.select_last;
+    v.select_last = false;
 
     unsigned bookmarked = v.page_data.count;
-    if (has_episodes && !v.latest) {
+    if (has_episodes && !v.latest && !stepped_back) {
         for (unsigned i = 0; i < v.page_data.count; ++i) {
             if (v.page_data.episodes[i].id == v.bookmark.episode) bookmarked = v.selected = i;
         }
@@ -714,7 +717,9 @@ void refresh() {
                 ? shown(v.programs.items[v.program].title) : std::string("播客");
             ui_pixel_label_set_text(list_heading, prog_title.c_str());
             char cnt[24];
-            std::snprintf(cnt, sizeof(cnt), "第 %u 页", v.page);
+            const unsigned pages = v.page_data.total ? (v.page_data.total + kPageSize - 1) / kPageSize : 0;
+            if (pages) std::snprintf(cnt, sizeof(cnt), "%u / %u 页", v.page, pages);
+            else std::snprintf(cnt, sizeof(cnt), "第 %u 页", v.page);
             ui_pixel_label_set_text(list_counter, cnt);
         }
 
@@ -1263,12 +1268,15 @@ void on_key(uint8_t button, app_btn_event_t event, uint16_t) {
             fetch(v);
         }
     } else if (v.view == View::Episodes && !request) {
+        const bool more = v.page < 100000 && (v.page_data.total ?
+            v.page * kPageSize < v.page_data.total : v.page_data.count == kPageSize);
         if (event == BTN_EVT_LONG) {
             if (button == BSP_BTN_UP && v.page > 1) fetch(v, v.page - 1);
-            if (button == BSP_BTN_DOWN && v.page < 100000 && (v.page_data.total ?
-                v.page * kPageSize < v.page_data.total : v.page_data.count == kPageSize)) fetch(v, v.page + 1);
+            if (button == BSP_BTN_DOWN && more) fetch(v, v.page + 1);
         } else if (button == BSP_BTN_UP && v.selected) { --v.selected; v.message = nullptr; }
         else if (button == BSP_BTN_DOWN && v.selected + 1 < v.page_data.count) { ++v.selected; v.message = nullptr; }
+        else if (button == BSP_BTN_UP && v.page > 1) { v.select_last = fetch(v, v.page - 1); }
+        else if (button == BSP_BTN_DOWN && more && v.page_data.count) fetch(v, v.page + 1);
         else if (button == BSP_BTN_OK) {
             if (!v.page_data.count) fetch(v, v.page);
             else {

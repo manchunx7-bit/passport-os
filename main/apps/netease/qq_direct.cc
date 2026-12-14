@@ -333,7 +333,7 @@ const char *call(Session &s, const char *module, const char *method, const char 
     case 1000:
     case 104401:
     case 104400:
-        return "登录过期，请退出后扫码";
+        return qq_catalog::kLoginExpired;
     default:
         return "QQ 音乐暂时不可用";
     }
@@ -354,7 +354,7 @@ const char *fetch(Kind kind, const char *id, unsigned page, Page &out, Cancelled
     const bool personal = kind == Kind::Favorites || kind == Kind::Playlists || kind == Kind::Collected ||
                           kind == Kind::Playlist || kind == Kind::Guess;
     if (personal && !x->account.load())
-        return "请先用微信扫码登录";
+        return qq_catalog::kLoginRequired;
     const char *module = nullptr, *method = nullptr;
     char params[448]{};
     switch (kind) {
@@ -484,7 +484,7 @@ const char *resolve(const char *mid, char *url, size_t size, netease::Lyrics *ly
         return err;
     ESP_LOGI("qq_direct", "playback result=%d", r.result);
     if (r.result == 104003 || r.result == 104013)
-        return auth ? "该账号暂无播放权限" : "请先用微信扫码登录";
+        return auth ? "该账号暂无播放权限" : qq_catalog::kLoginRequired;
     return r.playback_url(url, size) ? nullptr : "无法获取播放地址";
 }
 } // namespace qq_direct

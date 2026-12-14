@@ -62,6 +62,8 @@ namespace reminders {
  void dismiss_for_navigation(){mock_reminder_active=false;}
 }
 void launcher_ui_refresh_apps(){}
+static passport_app_id_t launcher_selected=APP_ID_COUNT;
+void launcher_ui_select(passport_app_id_t id){launcher_selected=id;}
 void launcher_ui_show(){start();} void launcher_ui_hide(){stop();}
 void launcher_ui_on_key(uint8_t,app_btn_event_t){++keys;}
 bool wifi_setup_can_leave(){return mock_setup;}
@@ -217,6 +219,8 @@ int main(){
  // often they are re-entered; light apps never restart.
  app_registry_switch_to(APP_ID_HOME);assert(mock_restarts==0);
  app_registry_switch_to(APP_ID_MUSE);assert(app_registry_get_active()==APP_ID_MUSE&&mock_restarts==0);
+ // Returning to the drawer selects the card of the app just left.
+ app_registry_switch_to(APP_ID_LAUNCHER);assert(launcher_selected==APP_ID_MUSE);
  app_registry_switch_to(APP_ID_HOME);app_registry_switch_to(APP_ID_XIAOZHI);
  app_registry_switch_to(APP_ID_HOME);app_registry_switch_to(APP_ID_RADIO);
  assert(app_registry_get_active()==APP_ID_RADIO&&mock_restarts==0);
@@ -401,6 +405,15 @@ int main(){
  s_clean_launch[0]=kCleanLaunchMagic;s_clean_launch[1]=APP_ID_MUSE^kCleanLaunchMagic;
  assert(app_registry_take_clean_launch()==APP_ID_MUSE);
  app_registry_switch_to(APP_ID_MUSE);assert(app_registry_get_active()==APP_ID_MUSE&&mock_restarts==3);
+ // Muse keeps a full TLS RX record on the heap (17,058 B at a 16 KiB content
+ // limit) next to its 12 KiB worker stack: the old 20/44 KiB gate admitted a
+ // heap that cannot hold both.
+ {const HeapNeed muse=heap_need(APP_ID_MUSE);
+  assert(muse.largest>=12*1024+CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN+674);
+  assert(muse.free>=44*1024+CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN+674);
+  assert(needs_clean_launch(APP_ID_MUSE,24*1024,100000));
+  assert(needs_clean_launch(APP_ID_MUSE,40000,56*1024));
+  assert(!needs_clean_launch(APP_ID_MUSE,40000,100000));}
  mock_largest=40000;mock_free=100000;
 
  // Background wireless mic keeps polling/audio exclusive and stops before entering heavy/audio apps.

@@ -388,7 +388,7 @@ void show_alert(const Record *r, const char *error) {
         alert = lv_obj_create(lv_layer_top());
         lv_obj_remove_flag(alert, LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_set_pos(alert, 8, 42);
-        lv_obj_set_size(alert, 224, 232);
+        lv_obj_set_size(alert, 224, 276);  // down to y=318: hides the page footer
         lv_obj_set_style_radius(alert, studio ? 10 : 0, 0);
         lv_obj_set_style_pad_all(alert, 0, 0);
         lv_obj_set_style_border_width(alert, 2, 0);

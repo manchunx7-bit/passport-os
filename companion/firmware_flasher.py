@@ -263,6 +263,7 @@ class FirmwareFlasher:
         self._backup_path = ""
         self._backup_sha256 = ""
         self._verified_sha256 = ""
+        self._target_version = ""
         self._logs: deque[str] = deque(maxlen=250)
         self._proc: subprocess.Popen[str] | None = None
         self._cancel_requested = False
@@ -281,6 +282,7 @@ class FirmwareFlasher:
                 "backup_path": self._backup_path,
                 "backup_sha256": self._backup_sha256,
                 "verified_sha256": self._verified_sha256,
+                "target_version": self._target_version,
                 "default_backup_dir": str(default_backup_dir()),
                 "logs": list(self._logs),
             }
@@ -507,6 +509,7 @@ class FirmwareFlasher:
             self._percent = 0
             self._port = clean_port
             self._verified_sha256 = ""
+            self._target_version = ""
             self._logs.clear()
 
         def _runner() -> None:
@@ -520,6 +523,8 @@ class FirmwareFlasher:
                         self._message = f"整片备份完成：{self._backup_path}"
                     elif operation == "upgrade":
                         self._message = "安全升级并读回校验通过，设备已重启！"
+                    elif operation == "online_upgrade":
+                        self._message = f"已升级到 {self._target_version}，读回校验通过，设备已重启！"
                     else:
                         self._message = "完整镜像烧录并读回校验通过，设备已重启！"
             except InterruptedError as exc:
@@ -581,6 +586,50 @@ class FirmwareFlasher:
 
         return self._launch("upgrade", port, _work)
 
+    def start_online_upgrade(
+        self,
+        port: str,
+        backup_dir: str | Path | None = None,
+        skip_backup: bool = False,
+        release_finder: Callable[[], dict[str, Any] | None] | None = None,
+        downloader: Callable[..., Path] | None = None,
+        download_dir: Path | None = None,
+    ) -> dict[str, Any]:
+        """Download the newest GitHub release app image, then run the safe app-only upgrade."""
+        from firmware_update import download_app_image, latest_release
+
+        find = release_finder or latest_release
+        fetch = downloader or download_app_image
+        target_dir = Path(backup_dir).expanduser() if backup_dir else default_backup_dir()
+        ddir = download_dir or default_backup_dir().parent / "firmware-downloads"
+
+        def _work() -> None:
+            self._set_progress("download", "正在查询 GitHub 最新版本…", 1)
+            info = find()
+            if not info:
+                raise ValueError("GitHub 上没有找到可用的应用固件（*-app.bin）")
+            with self._lock:
+                self._target_version = info["version"]
+            self._append_log(f"最新版本 {info['version']}：{info['asset_name']}（{info['size']:,} B）")
+
+            def _progress(done: int, total: int) -> None:
+                pct = done * 100 // total if total else 0
+                self._set_progress("download", f"正在下载 {info['version']}（{pct}%）", 1 + pct * 13 // 100)
+
+            path = fetch(info, ddir, cancelled=lambda: self._cancel_requested, progress=_progress)
+            image = inspect_firmware_image(path)
+            if image["kind"] != "app" or image.get("version") != info["version"] or image.get("project_name") != "passport-os":
+                raise ValueError("下载的文件不是对应版本的 Passport OS 应用镜像，已停止升级")
+            self._append_log(f"下载完成并校验 SHA256：{image['sha256']}")
+            prefix = self._command_resolver()
+            if not skip_backup:
+                self._do_backup(prefix, port.strip(), target_dir, after="no-reset", pct_start=15, pct_end=50)
+                self._do_flash_and_verify(prefix, port.strip(), image, "0x10000", 50, 78, 99)
+            else:
+                self._do_flash_and_verify(prefix, port.strip(), image, "0x10000", 15, 60, 99)
+
+        return self._launch("online_upgrade", port, _work)
+
     def start_full_flash(
         self,
         port: str,
@@ -617,10 +666,15 @@ class FirmwareFlasher:
 
         return self._launch("full_flash", port, _work)
 
-    def cancel(self) -> dict[str, Any]:
+    def cancel(self, force: bool = False) -> dict[str, Any]:
         with self._lock:
             if not self._running:
                 return {"ok": False, "error": "not_running", "message": "当前没有运行中的串口任务。"}
+            # Killing esptool mid-write leaves a half-written partition the
+            # device cannot boot from; only Studio shutdown may force it.
+            if self._phase == "write" and not force:
+                return {"ok": False, "error": "writing",
+                        "message": "正在写入固件，中断会导致设备无法启动，请等待写入完成。"}
             self._cancel_requested = True
             proc = self._proc
         if proc is not None:
@@ -636,7 +690,7 @@ class FirmwareFlasher:
 
     def shutdown(self) -> None:
         if self._running:
-            self.cancel()
+            self.cancel(force=True)
         t = self._thread
         if t is not None and t.is_alive():
             t.join(timeout=3.0)

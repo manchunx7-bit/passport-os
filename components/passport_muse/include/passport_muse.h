@@ -15,6 +15,9 @@ typedef enum {
 typedef struct {
     passport_muse_stage_t stage;
     bool sdk_token_set, paired, reply_is_answer;
+    // ERROR for one voice turn while the cloud link is still up: retry by
+    // talking again; OK returns to ready instead of reconnecting.
+    bool turn_error;
     uint16_t level;
     uint32_t reply_revision;
     char name[64], device_name[32], detail[96], reply[1024];

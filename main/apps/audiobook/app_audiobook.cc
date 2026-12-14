@@ -100,6 +100,7 @@ struct Session {
     unsigned book_index = 0;
     unsigned page = 1;
     unsigned selected = 0;
+    bool select_last = false;  // UP from a page's first chapter lands on the previous page's last
     unsigned skipped_pages = 0;
     char query[voice_intent::kNameBytes]{};
     bool autoplay = false;   // start the first playable chapter after the fetch
@@ -121,6 +122,9 @@ struct Session {
     uint32_t volume_until_ms = 0;
     int64_t save_at = 0;
     const char *message = nullptr;
+    // Removing a book also drops its progress: the first long UP only asks;
+    // the next key decides (another long UP removes, anything else cancels).
+    bool remove_armed = false;
 };
 
 Session *session;
@@ -504,13 +508,14 @@ bool finish_fetch(Session &v) {
     if (has_chapters) {
         v.page = page;
         v.page_data = std::move(done->result);
-        v.selected = 0;
+        v.selected = v.select_last ? v.page_data.count - 1 : 0;
         v.message = nullptr;
     } else if (fetched) v.message = "此页没有章节";
     else if (v.view == View::Chapters && v.page_data.count && page != v.page) {
         v.message = page > v.page ? "翻页失败 · 长按下键重试" : "翻页失败 · 长按上键重试";
     } else v.message = "章节获取失败，按确定重试";
     delete done;
+    v.select_last = false;
 
     if (v.advancing) {
         v.advancing = false;
@@ -1479,11 +1484,16 @@ void on_key(uint8_t button, app_btn_event_t event, uint16_t) {
     if (!session || exiting.load() || session->returning || session->shutting_down) { bsp_lvgl_unlock(); return; }
     auto &v = *session;
     const unsigned previous_listing = v.book_index, previous_episode = v.selected;
+    const bool remove_confirmed = v.remove_armed;
+    if (remove_confirmed) { v.remove_armed = false; v.message = nullptr; }
     if (v.view == View::Menu && event == BTN_EVT_CLICK && !request) {
         on_menu_key(v, button);
     } else if (v.view == View::Shelf && !request) {
         if (event == BTN_EVT_LONG) {
-            if (button == BSP_BTN_UP && v.shelf.count) {
+            if (button == BSP_BTN_UP && v.shelf.count && !remove_confirmed) {
+                v.remove_armed = true;
+                v.message = "再长按上键确认移出";
+            } else if (button == BSP_BTN_UP && v.shelf.count) {
                 shelf_remove(v, v.shelf_index);
                 if (v.shelf_index && v.shelf_index >= v.shelf.count) --v.shelf_index;
                 v.message = v.shelf.count ? "已移出书架" : nullptr;
@@ -1509,6 +1519,8 @@ void on_key(uint8_t button, app_btn_event_t event, uint16_t) {
             if (button == BSP_BTN_DOWN && has_more_pages(v)) fetch(v, true, v.page + 1);
         } else if (button == BSP_BTN_UP && v.selected) { --v.selected; v.message = nullptr; }
         else if (button == BSP_BTN_DOWN && v.selected + 1 < v.page_data.count) { ++v.selected; v.message = nullptr; }
+        else if (button == BSP_BTN_UP && v.page > 1) { v.select_last = fetch(v, true, v.page - 1); }
+        else if (button == BSP_BTN_DOWN && v.page_data.count && has_more_pages(v)) fetch(v, true, v.page + 1);
         else if (button == BSP_BTN_OK) {
             if (!v.page_data.count) fetch(v, true, v.page);
             else if (v.page_data.episodes[v.selected].paid) v.message = "此章节需要付费";

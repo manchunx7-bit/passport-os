@@ -55,7 +55,7 @@ uint32_t s_text_hash[16]{};
 // touch fonts/LVGL while holding the audio task's state lock.
 struct Snapshot {
     Page page;
-    bool qq{}, ended{};
+    bool qq{}, ended{}, resume{};  // resume: a song can be reopened with long UP
     char subtitle[96]{};
     char content[176]{};
     char status[48]{};
@@ -220,7 +220,9 @@ void snapshot(Model &m, Snapshot &v, uint32_t now) {
     }
     if (m.page_id == Page::Message) {
         std::snprintf(v.content, sizeof(v.content), "%s", m.message);
-        std::snprintf(v.foot, sizeof(v.foot), "%s", m.qq && m.qq_menu.confirm_logout ? "确定退出" : m.can_retry ? "确定重试" : m.list_count ? "确定返回歌单" : "");
+        std::snprintf(v.foot, sizeof(v.foot), "%s", m.qq && m.qq_menu.confirm_logout ? "确定退出"
+                      : m.can_retry ? (m.qq && qq_catalog::needs_login(m.message) ? "确定扫码登录" : "确定重试")
+                      : m.list_count ? "确定返回歌单" : "");
         return;
     }
     if (m.page_id == Page::QqMenu) {
@@ -248,6 +250,9 @@ void snapshot(Model &m, Snapshot &v, uint32_t now) {
             } else if (!menu.page) {
                 std::snprintf(v.rows[r], sizeof(v.rows[r]), "%s", index == kQqCategoryCount
                               ? (m.logged_in ? "退出登录" : "扫码登录") : kQqCategories[index].label);
+                // Personal lists say up front that they need the WeChat login.
+                if (index < kQqCategoryCount && !m.logged_in && qq_personal(kQqCategories[index].kind))
+                    std::strncat(v.rows[r], " · 登录", sizeof(v.rows[r]) - std::strlen(v.rows[r]) - 1);
             } else if (index < menu.rows.count) {
                 const auto &item = menu.rows.items[index];
                 if (!qq_catalog::lists_playlists(menu.kind()) && (m.session || m.paused) &&
@@ -259,6 +264,7 @@ void snapshot(Model &m, Snapshot &v, uint32_t now) {
             }
         }
         std::snprintf(v.foot, sizeof(v.foot), "%s", menu.page || menu.choosing_filter ? "长按确定返回" : "长按确定退出音乐");
+        v.resume = (m.session || m.paused) && menu.current_track_id[0];
         return;
     }
     const bool home = m.page_id == Page::Lists;
@@ -267,6 +273,7 @@ void snapshot(Model &m, Snapshot &v, uint32_t now) {
     const size_t first = total <= kVisibleRows ? 0 : std::min(selected > 2 ? selected - 2 : size_t(0), total - kVisibleRows);
     v.row_count = static_cast<uint8_t>(std::min(kVisibleRows, total));
     v.selected = static_cast<uint8_t>(selected - first);
+    v.resume = m.now_index >= 0;
     if (home) std::snprintf(v.subtitle, sizeof(v.subtitle), "音乐首页 · %s", m.logged_in ? m.nickname : "未登录");
     else std::snprintf(v.subtitle, sizeof(v.subtitle), "%s %u/%u", m.open_list >= 0 ? m.lists[m.open_list].name : "", unsigned(m.track_selected), unsigned(m.track_count));
     for (size_t r = 0; r < v.row_count; ++r) {
@@ -360,7 +367,9 @@ void render_login(const Snapshot &v) {
             lv_qrcode_set_dark_color(s_qr, lv_color_hex(0x000000));
             lv_qrcode_set_light_color(s_qr, lv_color_hex(0xFFFFFF));
             lv_qrcode_set_quiet_zone(s_qr, true);
-            lv_obj_set_pos(s_qr, (240 - 136) / 2, v.qq ? 31 : 36 - 27);
+            // Screen y (QR bottom 167/172 above the 182 hint), minus the 27 px
+            // group offset that text()/box() also subtract.
+            lv_obj_set_pos(s_qr, (240 - 136) / 2, (v.qq ? 31 : 36) - 27);
         }
         if (lv_qrcode_update(s_qr, v.content, std::strlen(v.content)) == LV_RESULT_OK) s_qr_hash = hash;
     }
@@ -407,13 +416,13 @@ void render() {
     case Page::QqMenu:
         shown_text(s_sub, v.subtitle, 7);
         render_rows(v);
-        footer(v.selected < 0 ? "" : "上下选择 · 确定打开", v.foot);
+        footer(v.selected < 0 ? "" : v.resume ? "确定打开 · 长按上回播放" : "上下选择 · 确定打开", v.foot);
         break;
     case Page::Lists:
     case Page::Tracks:
         shown_text(s_sub, v.subtitle, 7);
         render_rows(v);
-        if (v.page == Page::Lists) footer("上下选择 · 确定打开", "长按确定退出音乐");
+        if (v.page == Page::Lists) footer(v.resume ? "确定打开 · 长按上回播放" : "上下选择 · 确定打开", "长按确定退出音乐");
         else footer("确定播放 · 长按下键翻页", "长按确定返回音乐首页");
         break;
     case Page::Player: render_player(v); break;

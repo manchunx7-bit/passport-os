@@ -8,11 +8,12 @@ namespace lists {size_t tool_count(){return 0;}const char *tool_schema(size_t){r
 namespace device_control {size_t tool_count(){return 0;} const char *tool_schema(size_t){return nullptr;} std::string call(const char*,const cJSON*,uint64_t){return {};} }
 static passport_app_id_t foreground=APP_ID_HOME;
 static uint32_t shown=0;
+static std::string shown_hint;
 extern "C" passport_app_id_t app_registry_get_active(){return foreground;}
 extern "C" void app_registry_switch_to(passport_app_id_t id){foreground=id;}
 extern "C" void app_registry_keep_awake(){}
 extern "C" int time_sync_tz_offset_sec(){return 28800;}
-namespace reminders {void show_alert(const Record*r,const char*){shown=r?r->id:0;}}
+namespace reminders {void show_alert(const Record*r,const char*hint){shown=r?r->id:0;shown_hint=hint?hint:"";}}
 int main(){
     using namespace reminders;
     int64_t due=0;char formatted[32];
@@ -59,6 +60,17 @@ int main(){
     assert(get(id,&all[0])&&all[0].status==Status::Missed);
     for(unsigned i=1;i<kCapacity;++i){auto title="item"+std::to_string(i);assert(create(title.c_str(),time(nullptr)+600+i,&id,&error));}
     assert(!create("full",time(nullptr)+800,&id,&error));
+    // A full store recycles the oldest completed entry; missed sorts before done.
+    {Record listed[kCapacity];const size_t n=list(listed,kCapacity);uint32_t oldest=0,newer=0;
+     for(size_t i=0;i<n;++i)if(listed[i].status==Status::Pending){if(!oldest)oldest=listed[i].id;else if(!newer)newer=listed[i].id;}
+     assert(oldest&&newer&&change(newer,false,0,&error)&&change(oldest,false,0,&error));
+     {Guard g;for(auto &r:records)if(r.id==oldest){r.due-=10;assert(save(static_cast<unsigned>(&r-records),r,next_id));}}
+     assert(create("full",time(nullptr)+800,&id,&error));
+     assert(!get(oldest,&all[0])&&get(newer,&all[0])&&all[0].status==Status::Done);
+     const size_t m=list(listed,kCapacity);bool seen_done=false;
+     for(size_t i=0;i<m;++i){if(listed[i].status==Status::Done)seen_done=true;else assert(!seen_done);}
+     for(size_t i=0;i+1<m;++i)assert(!(listed[i].status==Status::Done&&listed[i+1].status==Status::Missed));
+     assert(change(id,true,0,&error));}
     // Exact weekly/daily arithmetic, leap days, and fixed offset scheduling.
     Record recurring{};recurring.id=1;recurring.status=Status::Pending;strcpy(recurring.title,"repeat");
     assert(parse_local("2028-02-28 09:15",28800,&recurring.due));
@@ -114,10 +126,22 @@ int main(){
         assert(!intercept_key(BSP_BTN_OK,BTN_EVT_CLICK));
         const auto old_rings=rings;monotonic_us+=10000000;poll();
         assert(foreground==APP_ID_XIAOZHI&&!shown&&rings==old_rings);
-        fail_write=true;monotonic_us+=21000000;poll();
+        fail_write=true;monotonic_us+=51000000;poll();
         assert(!alarm_active()&&!shown&&foreground==APP_ID_XIAOZHI);
         fail_write=false;monotonic_us+=1100000;poll();assert(get(42,&r));
         assert(repeats?(r.status==Status::Pending&&r.due>time(nullptr)):r.status==Status::Missed);
+    }
+    // A one-shot rings for a minute before it counts as missed; muting says
+    // the user saw it, so the screen says so and the timeout records it done.
+    for(bool muted:{false,true}) {
+        finish_alert();memset(records,0,sizeof(records));foreground=APP_ID_HOME;
+        Record r{};r.id=43;r.status=Status::Pending;r.due=time(nullptr)-1;strcpy(r.title,"喝水");
+        assert(save(0,r,next_id));monotonic_us+=1000000;poll();assert(alarm_active()&&shown_hint.empty());
+        if(muted){assert(intercept_key(BSP_BTN_UP,BTN_EVT_CLICK));poll();
+            assert(alarm_active()&&!sound_pending()&&shown_hint.find("已静音")==0);}
+        monotonic_us+=30000000;poll();assert(alarm_active()&&get(43,&r)&&r.status==Status::Pending);
+        monotonic_us+=30000000;poll();assert(!alarm_active()&&get(43,&r));
+        assert(r.status==(muted?Status::Done:Status::Missed));
     }
     puts("Reminders: strict date/UTF-8, persistence, failure, tools, due/snooze/backlog/capacity, shortcut dismissal PASS");
 }

@@ -6,6 +6,9 @@
 
 #define TAG "SsidManager"
 #define NVS_NAMESPACE "wifi"
+
+// Reflash survival (main/nvs_mirror.cc). Weak, so other builds need no stub.
+extern "C" void nvs_mirror_note_change(void) __attribute__((weak));
 #define MAX_WIFI_SSID_COUNT 10
 
 SsidManager::SsidManager() {
@@ -81,6 +84,7 @@ void SsidManager::SaveToNvs() {
     }
     nvs_commit(nvs_handle);
     nvs_close(nvs_handle);
+    if (nvs_mirror_note_change) nvs_mirror_note_change();
 }
 
 void SsidManager::AddSsid(const std::string& ssid, const std::string& password) {

@@ -31,6 +31,11 @@ std::atomic<int> action{0};
 int64_t began=0, next_sound=0, next_poll=0, next_timeout_attempt=0;
 int64_t active_due=0;
 std::atomic<bool> quiet{false};
+// Set only by the user's mute key: they saw the alert, so a one-shot that
+// times out afterwards is done rather than missed.
+std::atomic<bool> acknowledged{false};
+constexpr int64_t kAlertTimeoutUs = 60000000;  // about 12 rings
+constexpr const char *kMutedHint = "已静音 · 确定完成\n下键延后5分";
 std::atomic<bool> dismissed{false};
 // App interrupted by the alarm; restored after done/snooze/timeout.
 passport_app_id_t return_app=APP_ID_COUNT;
@@ -56,7 +61,7 @@ void finish_alert() {
     // or navigation during the alarm keeps the user's choice.
     const auto back=return_app;return_app=APP_ID_COUNT;
     if(back!=APP_ID_COUNT && !dismissed.load() && app_registry_get_active()==APP_ID_REMINDERS) app_registry_switch_to(back);
-    active=0;active_due=0;sound=false;action=0;quiet=false;dismissed=false;alert_error=nullptr;
+    active=0;active_due=0;sound=false;action=0;quiet=false;acknowledged=false;dismissed=false;alert_error=nullptr;
     ui_sfx_cancel_alarm();show_alert(nullptr);
 }
 }
@@ -81,8 +86,10 @@ size_t list(Record *out,size_t cap) {
     if(!mutex || !out || !cap) return 0;
     Guard g;size_t n=0;
     for(const auto &r:records) if(r.id && n<cap) out[n++]=r;
-    std::sort(out,out+n,[](const Record &a,const Record &b){
-        if(a.status!=b.status) return static_cast<unsigned>(a.status)<static_cast<unsigned>(b.status);
+    // Pending first, then missed (needs attention), then the done archive.
+    const auto rank=[](Status s){return s==Status::Pending?0u:s==Status::Missed?1u:2u;};
+    std::sort(out,out+n,[&](const Record &a,const Record &b){
+        if(a.status!=b.status) return rank(a.status)<rank(b.status);
         return a.due==b.due?a.id<b.id:a.due<b.due;
     });return n;
 }
@@ -111,6 +118,12 @@ bool create_repeating(const char *title,int64_t due,const RepeatRule &rule,uint3
         if(!r.id && slot==kCapacity) slot=i;
         if(r.id && r.status==Status::Pending && r.due>=due-2 && r.due<=due+2 && !std::strcmp(r.title,title) &&
             !std::memcmp(&r.repeat,&rule,sizeof(rule))) {*id=r.id;return true;}
+    }
+    // Full: recycle the oldest completed reminder rather than refusing a new
+    // one; completed entries are only history. Pending and missed stay.
+    if(slot==kCapacity){
+        for(unsigned i=0;i<kCapacity;++i)
+            if(records[i].status==Status::Done && (slot==kCapacity || records[i].due<records[slot].due)) slot=i;
     }
     if(slot==kCapacity){*error="已保存二十条，请先删除不需要的提醒";return false;}
     if(!next_id||next_id==UINT32_MAX){*error="提醒编号已用尽";return false;}
@@ -202,13 +215,13 @@ void poll() {
             const char *err=nullptr;
             if(change(current.id,false,command==2?time(nullptr)+300:0,&err)){finish_alert();return;}
             alert_error=err;
-        }else if(command==3){quiet=true;sound=false;ui_sfx_cancel_alarm();}
-        if(mono-began>=30000000 && mono>=next_timeout_attempt) {
+        }else if(command==3){quiet=true;acknowledged=true;sound=false;ui_sfx_cancel_alarm();}
+        if(mono-began>=kAlertTimeoutUs && mono>=next_timeout_attempt) {
             next_timeout_attempt=mono+1000000;
             bool saved=false;
             {Guard g;for(unsigned i=0;i<kCapacity;++i)if(records[i].id==current.id){Record r=records[i];
                 const auto next=next_occurrence(r,std::max<int64_t>(time(nullptr),r.due));
-                if(next){r.due=next;r.status=Status::Pending;}else r.status=Status::Missed;
+                if(next){r.due=next;r.status=Status::Pending;}else r.status=acknowledged?Status::Done:Status::Missed;
                 saved=save(i,r,next_id);break;}}
             if(saved){finish_alert();return;}quiet=true;sound=false;alert_error="保存失败，请按确定重试";
         }
@@ -223,7 +236,7 @@ void poll() {
             app_registry_switch_to(APP_ID_REMINDERS);
         }
         if(app_registry_get_active()==APP_ID_REMINDERS && sound && ui_sfx_alarm_tick(settings_get_alert_volume(true)))sound=false;
-        app_registry_keep_awake();show_alert(&current,alert_error);
+        app_registry_keep_awake();show_alert(&current,alert_error?alert_error:acknowledged?kMutedHint:nullptr);
         return;
     }
     if(mono<next_poll || !clock_ready())return;
@@ -241,7 +254,7 @@ void poll() {
         }
     }
     if(current.id) {
-        active=current.id;active_due=current.due;began=mono;next_timeout_attempt=0;return_app=APP_ID_COUNT;next_sound=mono+5000000;sound=true;quiet=false;dismissed=false;alert_error=nullptr;
+        active=current.id;active_due=current.due;began=mono;next_timeout_attempt=0;return_app=APP_ID_COUNT;next_sound=mono+5000000;sound=true;quiet=false;acknowledged=false;dismissed=false;alert_error=nullptr;
         ESP_LOGI("reminders","Due id=%lu",(unsigned long)current.id);
         show_alert(&current);
     }

@@ -15,8 +15,11 @@ constexpr std::size_t kAuxBytes = 26 * 1024;
 constexpr std::size_t kBytes = kRealtimeBytes + kAuxBytes;
 alignas(16) inline std::uint8_t storage[kBytes];
 inline std::uint8_t *aux() { return storage + kRealtimeBytes; }
-// A live Muse connection reserves a full TLS RX record. The foreground
-// radio worker may borrow that RAM for its FIFO until its HTTP reader exits.
+// The foreground radio worker borrows this for its FIFO until its HTTP reader
+// exits. Muse used it for its TLS RX record while the content limit was 8 KiB;
+// at 16 KiB (since rc.71) that record does not fit and comes from the heap,
+// which the launcher's Muse heap gate accounts for. Radio is heap-tight, so
+// the slot stays.
 namespace network_buffer {
 enum class Use { None, MuseTls, RadioFifo };
 alignas(16) inline std::uint8_t storage[9 * 1024];

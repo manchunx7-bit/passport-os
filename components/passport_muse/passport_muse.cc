@@ -53,7 +53,17 @@ char s_sdk_token[64], s_node[64], s_mac[18], s_device_id[64], s_ble_name[32];
 void view(passport_muse_stage_t stage, const char *detail) {
     portENTER_CRITICAL(&s_lock);
     s_view.stage = stage;
+    s_view.turn_error = false;
     strlcpy(s_view.detail, detail, sizeof(s_view.detail));
+    portEXIT_CRITICAL(&s_lock);
+}
+// A failed turn is not a broken connection unless the link is down or the
+// reason itself asks for a reconnect.
+void turn_error_view(const char *detail) {
+    view(PASSPORT_MUSE_ERROR, detail);
+    if (!noise_ctrl_is_connected() || strstr(detail, "重连")) return;
+    portENTER_CRITICAL(&s_lock);
+    s_view.turn_error = true;
     portEXIT_CRITICAL(&s_lock);
 }
 const char *voice_error_detail(const char *reason) {
@@ -78,6 +88,7 @@ void pairing_view(passport_muse_stage_t stage, const char *detail, uint32_t gene
     portENTER_CRITICAL(&s_lock);
     s_pairing_prompt_generation = generation;
     s_view.stage = stage;
+    s_view.turn_error = false;
     strlcpy(s_view.detail, detail, sizeof(s_view.detail));
     portEXIT_CRITICAL(&s_lock);
 }
@@ -417,6 +428,10 @@ void worker(void *) {
                     view(PASSPORT_MUSE_ERROR, "确认未送达，请在手机重试");
                 }
             }
+            else if (s_paired && !recording && current.stage == PASSPORT_MUSE_ERROR && current.turn_error &&
+                     noise_ctrl_is_connected()) {
+                view(PASSPORT_MUSE_READY, "按住上键说话");
+            }
             else if (s_paired && !recording && current.stage == PASSPORT_MUSE_ERROR) {
                 reconnect();
                 retry_delay = 10000000; retry_at = esp_timer_get_time() + retry_delay;
@@ -477,7 +492,7 @@ void worker(void *) {
             pressed = false; s_pressed = false;
             muse_hatch_turn_cancel();
             if (recording) { recording = false; bsp_audio_deinit(); }
-            view(noise_ctrl_is_connected() ? PASSPORT_MUSE_READY : PASSPORT_MUSE_CONNECTING, "已停止等待，已发送任务请在手机查看");
+            view(noise_ctrl_is_connected() ? PASSPORT_MUSE_READY : PASSPORT_MUSE_CONNECTING, "已停止，回复请到手机查看");
         }
         if (pressed && !previous_press) {
             if (muse_hatch_ready()) {
@@ -495,7 +510,15 @@ void worker(void *) {
                              (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA),
                              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA));
                 } else bsp_audio_deinit();
-            } else { bsp_audio_deinit(); view(PASSPORT_MUSE_ERROR, "连接或麦克风未就绪"); }
+            } else {
+                bsp_audio_deinit();
+                // Holding UP during the handshake is natural; it is not an error
+                // and must not invite a reconnect that restarts the handshake.
+                passport_muse_snapshot_t now_state; passport_muse_snapshot(&now_state);
+                if (!muse_hatch_ready() && now_state.stage == PASSPORT_MUSE_CONNECTING)
+                    view(PASSPORT_MUSE_CONNECTING, "还在连接，请稍候");
+                else turn_error_view("连接或麦克风未就绪");
+            }
         }
         if (recording && (!pressed || esp_timer_get_time() - began >= 30000000)) {
             recording = false; s_pressed = false; pressed = false;
@@ -510,7 +533,7 @@ void worker(void *) {
             int16_t pcm[256];
             if (bsp_audio_read(pcm, sizeof(pcm)) != ESP_OK) {
                 muse_hatch_turn_cancel(); bsp_audio_deinit(); recording = false;
-                view(PASSPORT_MUSE_ERROR, "录音失败，请重试");
+                turn_error_view("录音失败，请重试");
             } else {
                 unsigned peak = 0;
                 for (int16_t sample : pcm) { unsigned n = sample < 0 ? -int(sample) : sample; if (n > peak) peak = n; }
@@ -524,7 +547,7 @@ void worker(void *) {
             bsp_memory_dump();
             if (recording) bsp_audio_deinit();
             recording = false; s_pressed = false; previous_press = false;
-            view(PASSPORT_MUSE_ERROR, voice_error_detail(text));
+            turn_error_view(voice_error_detail(text));
         } else if (ev == MUSE_HATCH_EV_HEARD) {
             answer(text);
         } else if (ev == MUSE_HATCH_EV_REPLY) {

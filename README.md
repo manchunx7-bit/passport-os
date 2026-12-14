@@ -13,7 +13,7 @@
 **把 FoloToy AI Passport 打造成顺手好用的随身智能终端与桌面伴侣**
 
 <p>
-  <a href="docs/release-rc73.md"><img src="https://img.shields.io/badge/Version-v0.2.0--rc.73-16a34a?style=flat-square" alt="Version v0.2.0-rc.73" /></a>
+  <a href="docs/release-rc74.md"><img src="https://img.shields.io/badge/Version-v0.2.0--rc.74-16a34a?style=flat-square" alt="Version v0.2.0-rc.74" /></a>
   <img src="https://img.shields.io/badge/Hardware-ESP32--C3%20%7C%208%20MB%20Flash-2563eb?style=flat-square" alt="ESP32-C3 8 MB Flash" />
   <img src="https://img.shields.io/badge/Companion-Windows%2010%2F11-0891b2?style=flat-square" alt="Windows 10/11 Companion" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-6b7280?style=flat-square" alt="License MIT" /></a>
@@ -43,7 +43,7 @@ Passport OS 是专为 **FoloToy AI Passport**（ESP32-C3、8 MB Flash、无 PSRA
 
 </div>
 
-> 当前版本：**`v0.2.0-rc.73`**（修复小智对话中「无法连接服务器」，音乐/播客/Wi-Fi 断网后自动恢复，修复 AI 资讯并新增 AI 周报，Studio 新增固件备份与安全升级）· [更新说明](docs/release-rc73.md) · [获取预编译固件](https://ai-passport.folotoy.cn/plays/438/?v=5579-4)
+> 当前版本：**`v0.2.0-rc.74`**（完整镜像/官网刷机升级后自动找回名字、签名、头像、名片、Wi-Fi 与 Muse 配对，修复 Muse 内存不足连不上，小智、音乐、提醒与设置的一批体验修正）· [更新说明](docs/release-rc74.md) · [获取预编译固件](https://ai-passport.folotoy.cn/plays/438/?v=5579-4)
 
 ## 功能一览
 

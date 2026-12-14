@@ -12,6 +12,7 @@
 #include "bsp_display.h"
 #include "bsp_pins.h"
 #include "driver/gpio.h"
+#include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_sleep.h"
 #include "esp_wifi.h"
@@ -106,10 +107,43 @@ void power_off(const char *message) {
     sleep_now();
 }
 
+// Which warnings were already shown this discharge. Kept in RTC memory so a
+// soft restart (clean heap launch, crash) or power-off/on does not repeat
+// them; only charging back to BATTERY_REARM_SOC re-arms them.
+namespace {
+struct SavedBatteryWarnings {
+    uint32_t magic;
+    uint8_t warned, critical_warned, check;
+};
+constexpr uint32_t kBatteryWarnMagic = 0x42415457;  // "BATW"
+RTC_NOINIT_ATTR SavedBatteryWarnings s_saved_warnings;
+
+uint8_t warnings_check(const SavedBatteryWarnings &s) {
+    return static_cast<uint8_t>(0xA5 ^ s.warned ^ (s.critical_warned << 1));
+}
+}  // namespace
+
 bool power_battery_tick(void) {
     static battery_guard_t guard;
+    static bool restored;
+    if (!restored) {
+        restored = true;
+        const SavedBatteryWarnings &s = s_saved_warnings;
+        if (s.magic == kBatteryWarnMagic && s.warned <= 1 && s.critical_warned <= 1 && s.check == warnings_check(s)) {
+            guard.warned = s.warned;
+            guard.critical_warned = s.critical_warned;
+        }
+    }
     const int soc = bsp_battery_soc();
-    switch (battery_guard_step(&guard, soc, bsp_battery_mv())) {
+    const battery_action_t action = battery_guard_step(&guard, soc, bsp_battery_mv());
+    if (s_saved_warnings.magic != kBatteryWarnMagic || s_saved_warnings.warned != guard.warned ||
+        s_saved_warnings.critical_warned != guard.critical_warned) {
+        s_saved_warnings.magic = kBatteryWarnMagic;
+        s_saved_warnings.warned = guard.warned;
+        s_saved_warnings.critical_warned = guard.critical_warned;
+        s_saved_warnings.check = warnings_check(s_saved_warnings);
+    }
+    switch (action) {
         case BATTERY_WARN:
         case BATTERY_CRITICAL: {
             const bool critical = soc <= BATTERY_CRITICAL_SOC;
@@ -117,8 +151,9 @@ bool power_battery_tick(void) {
             // Session-only dimming; the saved brightness returns after a charge and reboot.
             bsp_display_set_master_brightness(battery_brightness(soc, bsp_display_get_master_brightness()));
             // Silent by user request (2026-11-21): on-screen notice and dimming only, no beep.
-            show_notice(critical ? "电量低于 5%\n即将自动关机，请立即充电"
-                                 : "电量低于 10%\n已调暗屏幕，请尽快充电", 4000);
+            // The notice card fits 10 glyphs per line (172 px of 16 px glyphs).
+            show_notice(critical ? "电量低于 5%\n即将关机，请立即充电"
+                                 : "电量低于 10%\n已调暗屏幕，请充电", 4000);
             return false;
         }
         case BATTERY_SHUTDOWN:

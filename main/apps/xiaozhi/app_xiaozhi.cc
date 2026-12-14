@@ -7,6 +7,7 @@
 #include "wifi_manager.h"
 #include "bsp_audio.h"
 #include "launcher/settings.h"
+#include "launcher/app_registry.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_heap_caps.h"
@@ -123,6 +124,10 @@ bool s_conversation_active = false;
 // A user's OK while disconnected resumes listening only after the new hello
 // and audio reservation succeed. Background reconnects never open the mic.
 std::atomic<xiaozhi_listen_mode_t> s_listen_after_connect{XZ_LISTEN_NONE};
+// The request expires: a press made while offline must not open the mic
+// minutes later when a backoff retry finally succeeds (the user has left).
+constexpr int64_t kListenRequestMaxAgeMs = 30000;  // OTA + 12 s hello, with margin
+std::atomic<int64_t> s_listen_requested_ms{0};
 
 // 连接参数缓存：OTA 请求要跑一次 HTTPS（几百毫秒 + 约 30KB 堆），
 // 不能每次断线重连都来一遍。首次 / 过期 / 连续失败时才重新拉。
@@ -691,7 +696,8 @@ void handle_proto_event(const Event &ev) {
         s_retry_reason.clear();
         xiaozhi::ui_set_status_text("准备就绪");
         const auto mode = s_listen_after_connect.exchange(XZ_LISTEN_NONE);
-        if (mode != XZ_LISTEN_NONE && !s_conversation_end_requested) do_start_listen(mode);
+        if (mode != XZ_LISTEN_NONE && !s_conversation_end_requested &&
+            now_ms() - s_listen_requested_ms <= kListenRequestMaxAgeMs) do_start_listen(mode);
         break;
 
     }
@@ -745,10 +751,14 @@ void handle_proto_event(const Event &ev) {
     }
 
     case EvType::UserText:
+        app_registry_keep_awake();
         xiaozhi::ui_set_user_text(ev.text);
         break;
 
     case EvType::AiSentence:
+        // Each new caption restarts the screen timeout, so a conversation
+        // stays readable; a long story or song may still dim between lines.
+        app_registry_keep_awake();
         xiaozhi::ui_set_ai_text(ev.text);
         break;
 
@@ -785,12 +795,16 @@ void handle_cmd(Cmd c) {
         // concurrently stop/destroy. Resolve the button against live state here.
         if (proto().NeedsRestart() || !proto().IsConnected() ||
             !proto().HandshakeDone() || !s_session_ready) {
+            s_listen_requested_ms = now_ms();
             s_listen_after_connect = XZ_LISTEN_CONTINUOUS;
             do_connect();
         }
-        else if (proto().GetState() == State::Speaking) do_abort();
+        // Thinking and Speaking both stop the turn: a wrong question should not
+        // have to wait for the reply (or the 50 s thinking timeout).
+        else if (proto().GetState() == State::Speaking ||
+                 proto().GetState() == State::Thinking) do_abort();
         else if (proto().GetState() == State::Listening) do_stop_listen();
-        else if (proto().GetState() != State::Thinking) do_start_listen();
+        else do_start_listen();
         break;
     case Cmd::Stop:        do_stop_app();     break;
     }
@@ -816,6 +830,7 @@ void process_conversation_request() {
     if (mode == XZ_LISTEN_NONE || s_stop_requested || !s_app_active) return;
     if (proto().NeedsRestart() || !proto().IsConnected() ||
         !proto().HandshakeDone() || !s_session_ready) {
+        s_listen_requested_ms = now_ms();
         s_listen_after_connect = mode;
         do_connect();
         return;
@@ -826,6 +841,14 @@ void process_conversation_request() {
 
 void tick() {
     const int64_t t = now_ms();
+
+    // The user is talking or waiting for an answer: keep the screen on.
+    if (s_cur_state == State::Listening || s_cur_state == State::Thinking) app_registry_keep_awake();
+
+    if (s_listen_after_connect != XZ_LISTEN_NONE && t - s_listen_requested_ms > kListenRequestMaxAgeMs) {
+        ESP_LOGW(TAG, "Talk request expired before the connection came up");
+        s_listen_after_connect = XZ_LISTEN_NONE;
+    }
 
     // 1. 连上 Wi-Fi / 到达重连时间 → 发起连接
     if (!proto().IsConnected() && s_reconnect_at_ms != 0 && t >= s_reconnect_at_ms) {

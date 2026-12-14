@@ -285,16 +285,42 @@ class FirmwareFlasherFlowTests(unittest.TestCase):
             flasher = FirmwareFlasher(command_resolver=lambda: ["esptool"])
             with mock.patch("firmware_flasher.subprocess.run", return_value=mock.Mock(stdout="esptool v5.4.0\n", stderr="")), \
                     mock.patch("firmware_flasher.subprocess.Popen", return_value=_SlowPopen(["(10 %)\n"])):
-                first = flasher.start_app_upgrade("COM3", app_path, skip_backup=True)
+                first = flasher.start_backup("COM3")
                 self.assertTrue(first["ok"])
                 self.assertTrue(started.wait(2.0))
-                second = flasher.start_backup("COM3")
+                second = flasher.start_app_upgrade("COM3", app_path, skip_backup=True)
                 self.assertFalse(second["ok"])
                 self.assertEqual(second["error"], "busy")
                 cancel_res = flasher.cancel()
                 self.assertTrue(cancel_res["ok"])
                 snap = self._wait_done(flasher)
             self.assertEqual(snap["state"], "cancelled")
+
+    def test_cancel_is_refused_while_writing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            app_path = Path(tmp) / "passport-os.bin"
+            app_path.write_bytes(_make_app_image("0.2.0-rc.71"))
+            started = threading.Event()
+            release = threading.Event()
+
+            class _SlowPopen(_FakePopen):
+                def read(self, n: int = 1) -> str:
+                    started.set()
+                    release.wait(2.0)
+                    return super().read(n)
+
+            flasher = FirmwareFlasher(command_resolver=lambda: ["esptool"])
+            with mock.patch("firmware_flasher.subprocess.run", return_value=mock.Mock(stdout="esptool v5.4.0\n", stderr="")), \
+                    mock.patch("firmware_flasher.subprocess.Popen", return_value=_SlowPopen(["(10 %)\n"])):
+                self.assertTrue(flasher.start_app_upgrade("COM3", app_path, skip_backup=True)["ok"])
+                self.assertTrue(started.wait(2.0))
+                self.assertEqual(flasher.snapshot()["phase"], "write")
+                refused = flasher.cancel()
+                self.assertFalse(refused["ok"])
+                self.assertEqual(refused["error"], "writing")
+                release.set()
+                snap = self._wait_done(flasher)
+            self.assertNotEqual(snap["state"], "cancelled")
 
 
 class StudioFirmwareHttpTests(unittest.TestCase):

@@ -11,7 +11,8 @@ int store_get_int(const char *,const char *,int v) {return v;}
 bool store_set_string(const char *,const char *,const std::string &) {return true;}
 bool store_set_int(const char *,const char *,int) {return true;}
 bool store_erase(const char *,const char *) {return true;}
-static int aborts=0,listen_starts=0,record_starts=0;
+static int aborts=0,listen_starts=0,record_starts=0,keep_awakes=0;
+extern "C" void app_registry_keep_awake(void){++keep_awakes;}
 static bool abort_send_ok=true;
 static int connection_reads=0;
 static bool socket_alive=true;
@@ -86,6 +87,11 @@ int main() {
     connected(true);proto().SetState(State::Speaking);s_thinking_since_ms=mock_time-30000;
     s_speaking_since_ms=mock_time;tick();assert(aborts==2);
 
+    // OK while thinking stops the turn at once; the screen stays on meanwhile.
+    connected(true);proto().SetState(State::Thinking);on_state_changed(State::Thinking);
+    {const int before=aborts,awake=keep_awakes;tick();assert(keep_awakes==awake+1);
+     handle_cmd(Cmd::ToggleListen);assert(aborts==before+1 && proto().GetState()==State::Idle);}
+
     connected(false);do_start_listen();assert(record_starts==0 && listen_starts==0);
     connected(true);proto().hello_ok_=false;do_start_listen();assert(record_starts==0);
     connected(true);proto().SetState(State::Idle);do_start_listen();assert(record_starts==1);
@@ -149,6 +155,19 @@ int main() {
     session_allocation_ok=false;proto().hello_ok_=true;proto().SetState(State::Idle);
     handle_proto_event(hello);assert(record_starts==recordings_before+1);
     session_allocation_ok=true;
+    // A press made while the server is unreachable expires: a much later
+    // successful backoff retry must not open the microphone on its own.
+    connected(true);proto().needs_restart_=true;proto().hello_ok_=false;
+    proto().SetState(State::Disconnected);socket_alive=false;
+    {
+        const int recs=record_starts;
+        handle_proto_event(Event{EvType::Disconnected,State::Disconnected,{}});
+        handle_cmd(Cmd::ToggleListen);assert(s_listen_after_connect);
+        mock_time+=29000;tick();assert(s_listen_after_connect);  // still a live request
+        mock_time+=1001;tick();assert(!s_listen_after_connect);
+        socket_alive=true;proto().hello_ok_=true;proto().SetState(State::Idle);
+        handle_proto_event(hello);assert(record_starts==recs);
+    }
     do_stop_app();assert(!s_listen_after_connect);
 
     // The official server closes an idle session after ~70 s. That waits for

@@ -2,6 +2,10 @@
 #include "nvs.h"
 #include <string.h>
 static const char *NS = "passport_muse";
+// Reflash survival (main/nvs_mirror.cc). Weak, so host tests need no stub.
+void nvs_mirror_note_change(void) __attribute__((weak));
+static void mirror_note_change(void) { if (nvs_mirror_note_change) nvs_mirror_note_change(); }
+
 void config_store_init(void) {} /* main owns NVS; never erase or reinitialize it. */
 bool config_get_str(const char *key, char *out, size_t cap) {
     if (cap) out[0] = 0;
@@ -11,12 +15,14 @@ bool config_get_str(const char *key, char *out, size_t cap) {
 bool config_set_str(const char *key,const char *value) {
     nvs_handle_t h; if (nvs_open(NS,NVS_READWRITE,&h)!=ESP_OK) return false;
     esp_err_t e=nvs_set_str(h,key,value); if(e==ESP_OK)e=nvs_commit(h);
+    if(e==ESP_OK)mirror_note_change();
     nvs_close(h); return e==ESP_OK;
 }
 bool config_erase_key(const char *key) {
     nvs_handle_t h; if(nvs_open(NS,NVS_READWRITE,&h)!=ESP_OK)return false;
     esp_err_t e=nvs_erase_key(h,key); if(e==ESP_ERR_NVS_NOT_FOUND)e=ESP_OK;
     if(e==ESP_OK)e=nvs_commit(h);
+    if(e==ESP_OK)mirror_note_change();
     nvs_close(h); return e==ESP_OK;
 }
 config_key_lookup_t config_key_lookup(const char *key) {

@@ -1299,7 +1299,25 @@
 
             <div class="card" style="padding:14px 16px;">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-                <h2 class="section-title" style="margin:0;">保留数据升级（0x10000 · 推荐）</h2>
+                <h2 class="section-title" style="margin:0;">在线升级（GitHub 最新版 · 推荐）</h2>
+                <span class="pill pill-green">保留全部资料</span>
+              </div>
+              <p class="row-desc" style="margin:6px 0 10px;">从项目 GitHub Releases 下载最新的应用固件，核对 SHA256 后只写 <code>0x10000</code>，Wi-Fi、名片、提醒与配对全部保留。需要 USB 连接；是否先整片备份沿用下方开关。</p>
+              <div class="fw-meta" style="margin-top:0;">
+                <div><span class="fw-meta-label">设备当前版本</span><span id="fwOnlineDevice" class="fw-meta-val">—</span></div>
+                <div><span class="fw-meta-label">GitHub 最新版本</span><span id="fwOnlineLatest" class="fw-meta-val">尚未查询</span></div>
+              </div>
+              <p id="fwOnlineStatus" class="row-desc" style="margin:8px 0 0;"></p>
+              <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;flex-wrap:wrap;">
+                <a id="fwOnlineNotes" class="btn btn-secondary" href="#" target="_blank" rel="noopener" hidden>更新说明</a>
+                <button id="fwCheckLatestBtn" class="btn btn-secondary" type="button">检查更新</button>
+                <button id="fwOnlineUpgradeBtn" class="btn btn-primary" type="button" disabled>下载并升级</button>
+              </div>
+            </div>
+
+            <div class="card" style="padding:14px 16px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                <h2 class="section-title" style="margin:0;">本地固件升级（0x10000）</h2>
                 <span class="pill pill-green">自动读回校验</span>
               </div>
               <p class="row-desc" style="margin:6px 0 10px;">仅接受应用升级镜像（如 <code>passport-os.bin</code> 或 <code>*-app.bin</code>），拒绝误将应用写入 <code>0x0</code>。</p>
@@ -1532,7 +1550,10 @@ import { CHARACTER_META, CHARACTER_ORDER } from '/assets/pet/pet_characters.js';
     if (tab === 'card') drawHomeCardCanvas($('cardCanvas'));
     if (tab === 'voice') { drawWave(); updateCaptureDevices(); }
     if (tab === 'tasks') refreshDefaultReminderTime();
-    if (tab === 'firmware') { refreshFirmwarePorts(); refreshFirmwareStatus(); }
+    if (tab === 'firmware') {
+      refreshFirmwarePorts(); refreshFirmwareStatus();
+      if (!fwLatestChecked) checkFwLatest(); else renderFwOnline();
+    }
   }
   document.querySelectorAll('.nav-item').forEach((b) => b.addEventListener('click', () => switchTab(b.dataset.tab)));
   $('topCapsuleBtn').addEventListener('click', () => switchTab('overview'));
@@ -3702,6 +3723,53 @@ import { CHARACTER_META, CHARACTER_ORDER } from '/assets/pet/pet_characters.js';
 
   // Firmware Backup & Safe Upgrade
   let fwAutoBackup = true;
+  let fwPhase = '';
+  let fwLatest = null;
+  let fwLatestChecked = false;
+
+  // Same ordering as firmware_update.version_key: 0.2.0-rc.74 < 0.2.0 < 0.2.1.
+  function fwVersionKey(v) {
+    const m = /^v?(\d+)\.(\d+)\.(\d+)(?:-rc\.(\d+))?$/.exec(String(v || '').trim());
+    return m ? [+m[1], +m[2], +m[3], m[4] === undefined ? 1 : 0, +(m[4] || 0)] : null;
+  }
+  function fwCompare(a, b) {
+    for (let i = 0; i < 5; i++) if (a[i] !== b[i]) return a[i] - b[i];
+    return 0;
+  }
+
+  function renderFwOnline(message) {
+    const current = lastState?.device?.status?.fw || '';
+    $('fwOnlineDevice').textContent = current || '未知（设备未通过 Wi-Fi 连接 Studio）';
+    $('fwOnlineLatest').textContent = fwLatest ? fwLatest.version : (fwLatestChecked ? '无' : '尚未查询');
+    const notes = $('fwOnlineNotes');
+    notes.hidden = !fwLatest?.url;
+    if (fwLatest?.url) notes.href = fwLatest.url;
+    let text = message || '';
+    if (!text && fwLatest) {
+      const a = fwVersionKey(fwLatest.version), b = fwVersionKey(current);
+      if (!fwLatest.sha256) text = '该版本没有提供 SHA256 校验值，暂不支持在线升级。';
+      else if (!a || !b) text = `可升级到 ${fwLatest.version}。`;
+      else if (fwCompare(a, b) > 0) text = `有新版本 ${fwLatest.version}，可以升级。`;
+      else text = '设备已是最新版本；如需重装可再次升级。';
+    }
+    $('fwOnlineStatus').textContent = text;
+    updateFwButtons(Boolean(lastState?.firmware?.running));
+  }
+
+  async function checkFwLatest() {
+    $('fwCheckLatestBtn').disabled = true;
+    renderFwOnline('正在查询 GitHub 最新版本…');
+    try {
+      const res = await apiGet('/api/firmware/latest');
+      fwLatestChecked = true;
+      fwLatest = res.ok ? res.release : null;
+      renderFwOnline(res.ok ? (res.release ? '' : res.message) : res.message);
+    } catch (_) {
+      renderFwOnline('查询失败，请检查电脑网络后重试。');
+    } finally {
+      $('fwCheckLatestBtn').disabled = false;
+    }
+  }
   let fwAppInfo = null;
   let fwFullInfo = null;
   let fwPollTimer = null;
@@ -3726,7 +3794,10 @@ import { CHARACTER_META, CHARACTER_ORDER } from '/assets/pet/pet_characters.js';
     $('fwBackupNowBtn').disabled = running || !port;
     $('fwStartUpgradeBtn').disabled = running || !port || !fwAppInfo || fwAppInfo.kind !== 'app';
     $('fwStartFullBtn').disabled = running || !port || !fwFullInfo || fwFullInfo.kind !== 'full' || $('fwFullConfirmInput').value.trim() !== 'FULL';
-    $('fwCancelBtn').disabled = !running;
+    // Interrupting the write phase leaves the device unable to boot.
+    $('fwOnlineUpgradeBtn').disabled = running || !port || !fwLatest || !fwLatest.sha256;
+    $('fwCancelBtn').disabled = !running || fwPhase === 'write';
+    $('fwCancelBtn').title = running && fwPhase === 'write' ? '正在写入，不能中断' : '';
   }
 
   async function refreshFirmwarePorts() {
@@ -3785,6 +3856,7 @@ import { CHARACTER_META, CHARACTER_ORDER } from '/assets/pet/pet_characters.js';
 
   function renderFwStatus(st) {
     if (!st) return;
+    fwPhase = st.phase || '';
     if (st.default_backup_dir && !$('fwBackupDirInput').placeholder.includes(st.default_backup_dir)) {
       $('fwBackupDirDesc').textContent = `默认目录：${st.default_backup_dir}`;
     }
@@ -3831,6 +3903,20 @@ import { CHARACTER_META, CHARACTER_ORDER } from '/assets/pet/pet_characters.js';
   $('fwAppPathInput').addEventListener('change', () => inspectFwFile($('fwAppPathInput').value, 'app'));
   $('fwFullPathInput').addEventListener('change', () => inspectFwFile($('fwFullPathInput').value, 'full'));
 
+  $('fwCheckLatestBtn').addEventListener('click', checkFwLatest);
+  $('fwOnlineUpgradeBtn').addEventListener('click', async () => {
+    if (!fwLatest) return;
+    const backup = fwAutoBackup ? '升级前会先整片备份 8 MB。' : '注意：自动整片备份已关闭，这次不会备份。';
+    if (!window.confirm(`下载 ${fwLatest.version} 并升级？只写应用分区，资料全部保留。${backup}\n升级过程中请勿拔线。`)) return;
+    const res = await apiPost('/api/firmware/online-upgrade', {
+      port: $('fwPortSelect').value,
+      backup_dir: $('fwBackupDirInput').value.trim(),
+      skip_backup: !fwAutoBackup,
+    });
+    if (!res.ok) showToast(res.message || '无法开始在线升级');
+    else renderFwStatus(res.status);
+  });
+
   $('fwPickAppBtn').addEventListener('click', async () => {
     const pick = window.pywebview?.api?.pick_firmware_file;
     if (!pick) { showToast('浏览器模式请直接粘贴 .bin 文件路径'); return; }
@@ -3866,7 +3952,11 @@ import { CHARACTER_META, CHARACTER_ORDER } from '/assets/pet/pet_characters.js';
     else renderFwStatus(res.status);
   });
   $('fwStartFullBtn').addEventListener('click', async () => {
-    if (!window.confirm('确认向 0x0 烧录完整镜像？这会覆盖现有 Wi-Fi 与本地设置（默认会先整片备份）。')) return;
+    // The backup switch lives on the upgrade card; say what will really happen.
+    const fullMsg = fwAutoBackup
+      ? '确认向 0x0 烧录完整镜像？这会覆盖现有 Wi-Fi、身份与本地设置；写入前会先整片备份。'
+      : '确认向 0x0 烧录完整镜像？\n\n注意：“升级前自动整片备份”已关闭，这次不会备份。Wi-Fi、身份与名片将被覆盖且无法恢复。';
+    if (!window.confirm(fullMsg)) return;
     const res = await apiPost('/api/firmware/full-flash', {
       port: $('fwPortSelect').value,
       path: $('fwFullPathInput').value.trim(),

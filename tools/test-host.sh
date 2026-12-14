@@ -16,6 +16,11 @@ trap 'rm -rf -- "$test_dir"' EXIT
     -fsanitize=address,undefined -g -Itests/registry_mocks -Imain \
     tests/test_app_registry.cc -o "$test_dir/registry"
 "$test_dir/registry"
+mkdir -p "$test_dir/mirror-storage"
+"${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -g \
+    -Itests/nvs_mirror_mocks -Imain "-DNVS_MIRROR_DIR=\"$test_dir/mirror-storage\"" \
+    tests/test_nvs_mirror.cc -o "$test_dir/nvs-mirror"
+"$test_dir/nvs-mirror"
 python3 tools/generate_ui_sfx.py --check
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
     -Itests/game_audio_mocks -Imain tests/test_ui_sfx.c -lm -o "$test_dir/ui-sfx"

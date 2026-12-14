@@ -1046,7 +1046,7 @@ void build_wifi_list(const WifiNetworkView *networks, std::size_t count,
     set_centered(s_wifi_list_hint);
     char portal[96];
     if (setup_ap_ssid && setup_ap_ssid[0]) std::snprintf(portal, sizeof(portal), "手机连 %s", setup_ap_ssid);
-    else std::snprintf(portal, sizeof(portal), "长按下返回");
+    else std::snprintf(portal, sizeof(portal), "长按下重新搜索");  // long OK returns
     lv_obj_t *hint = make_label(s_screen, portal, 12, 300, 216, UI_MUTED,
                                 &buddy_font_16);
     set_centered(hint);

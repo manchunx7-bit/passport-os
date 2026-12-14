@@ -18,6 +18,10 @@
 static const char *TAG = "home_profile";
 
 #define NVS_NAMESPACE "home_profile"
+
+// Reflash survival (main/nvs_mirror.cc). Weak, so host tests need no stub.
+void nvs_mirror_note_change(void) __attribute__((weak));
+static void mirror_note_change(void) { if (nvs_mirror_note_change) nvs_mirror_note_change(); }
 #ifndef SPIFFS_BASE
 #define SPIFFS_BASE "/storage"
 #endif
@@ -158,6 +162,7 @@ esp_err_t home_profile_set_text(const home_profile_t *in) {
         if ((err = nvs_set_str(handle, "radio_city", in->radio_city)) != ESP_OK) break;
         if ((err = nvs_set_str(handle, "country_code", in->country_code)) != ESP_OK) break;
         err = nvs_commit(handle);
+        if (err == ESP_OK) mirror_note_change();
     } while (false);
     nvs_close(handle);
     if (err != ESP_OK) {
@@ -204,7 +209,7 @@ static const char *storage_contents(const esp_partition_t *partition) {
 static void storage_forget_files(void) {
     nvs_handle_t h;
     if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &h) == ESP_OK) {
-        if (nvs_set_str(h, "cards_v1", "") == ESP_OK) nvs_commit(h);
+        if (nvs_set_str(h, "cards_v1", "") == ESP_OK && nvs_commit(h) == ESP_OK) mirror_note_change();
         nvs_close(h);
     }
     portENTER_CRITICAL(&s_mux);
@@ -493,6 +498,7 @@ esp_err_t home_profile_write_avatar_chunk(const uint8_t *data, size_t len,
         stage = "index_write";
         err = nvs_set_str(h, "portrait_v2", bank);
         if (err == ESP_OK) { stage = "index_commit"; err = nvs_commit(h); }
+        if (err == ESP_OK) mirror_note_change();
         nvs_close(h);
     }
     if (err != ESP_OK) {
@@ -569,6 +575,7 @@ static esp_err_t cards_commit(const Card *cards, uint8_t count) {
     if (err != ESP_OK) return err;
     err = nvs_set_str(h, "cards_v1", order);
     if (err == ESP_OK) err = nvs_commit(h);
+    if (err == ESP_OK) mirror_note_change();
     nvs_close(h);
     if (err != ESP_OK) return err;
     portENTER_CRITICAL(&s_mux);

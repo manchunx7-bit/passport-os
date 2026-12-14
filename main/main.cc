@@ -12,6 +12,8 @@
 #include "wifi_manager.h"
 #include "ssid_manager.h"
 #include "bsp_battery.h"
+#include "launcher/battery_guard.h"
+#include "nvs_mirror.h"
 #include "esp_pm.h"
 #include "bsp_button.h"
 #include "bsp_display.h"
@@ -272,6 +274,7 @@ static void system_monitor_task(void *arg) {
 
         app_registry_tick();
         pomodoro_service_tick();
+        nvs_mirror_tick();
         if (app_registry_get_active() == APP_ID_LAUNCHER && app_registry_screen_is_on()) {
             bsp_lvgl_lock(-1);
             if (app_registry_screen_is_on()) launcher_ui_update_status();
@@ -432,6 +435,9 @@ extern "C" void app_main(void) {
         ret = nvs_flash_init();
     }
     ESP_ERROR_CHECK(ret);
+    // A full-image reflash blanks NVS but not storage: bring back profile,
+    // Wi-Fi and Muse pairing before anything reads them (nvs_mirror.h).
+    nvs_mirror_boot();
     reminders::initialize();
     lists::initialize();
 
@@ -459,9 +465,12 @@ extern "C" void app_main(void) {
 
     // 3. 初始化 Launcher 与应用注册表 (仅载入启动器，不预加载子 App)
     app_registry_init();
+    // 为整理堆而软重启时(见 app_registry 的 clean launch)直接进入目标应用。
+    // 在动画前读取(一次性):这类重启只显示首帧,不播完整开机动画。
+    const passport_app_id_t clean_target = app_registry_take_clean_launch();
     // 磷光开机动画(~0.9s,与开机音同步);不再提前初始化/加载 Launcher ——
     // 旧路径会先闪一两帧应用页再跳首页。抽屉首次进入时才会自建界面。
-    boot_splash_run();
+    boot_splash_run(clean_target != APP_ID_COUNT);
 
 
     // 4. 初始化全局 Wi-Fi 管理器；若已存有配置则在后台自动拉起 Station 连接
@@ -473,9 +482,8 @@ extern "C" void app_main(void) {
     // 进 radio/voice/xiaozhi 时由 app_registry 切回 BALANCED,上传模式由首页恢复。
     WifiManager::GetInstance().SetPowerSaveLevel(WifiPowerSaveLevel::LOW_POWER);
 
-    // 为整理堆而软重启时(见 app_registry 的 clean launch),直接进入目标应用,
-    // 不先构建首页,也不播开机音:否则又会在新堆上留下首页与音频的碎片。
-    const passport_app_id_t clean_target = app_registry_take_clean_launch();
+    // clean_target(上方已读取)非空时直接进入目标应用,不先构建首页,也不播开机音:
+    // 否则又会在新堆上留下首页与音频的碎片。
     timers_restore_after_restart();
     bool chime = true;
     if (!SsidManager::GetInstance().GetSsidList().empty()) {
@@ -492,6 +500,16 @@ extern "C" void app_main(void) {
         app_registry_switch_to(APP_ID_WIFI);
     }
 
+    // The chime's speaker burst can sag a weak battery into a brownout reset,
+    // which plays the chime again: a beeping reboot loop. Boot silently then.
+    if (chime) {
+        const int soc = bsp_battery_soc(), mv = bsp_battery_mv();
+        const bool brownout = esp_reset_reason() == ESP_RST_BROWNOUT;
+        if (brownout || (soc >= 0 && soc <= BATTERY_WARN_SOC) || (mv > 0 && mv < BATTERY_CHARGING_MV)) {
+            ESP_LOGW(TAG, "Boot chime skipped: soc=%d mv=%d brownout=%d", soc, mv, brownout);
+            chime = false;
+        }
+    }
     boot_splash_end();
     // Reserve the codec before accepting keys; a fast first app cannot have
     // its I2S handles torn down by the chime's late cleanup.

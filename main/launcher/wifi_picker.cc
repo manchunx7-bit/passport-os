@@ -140,6 +140,20 @@ void wifi_picker_close() {
     wifi.StopConfigAp(); wifi.StartStation();
 }
 
+// Long-press OK goes one level up; the list (or the success page) closes the
+// picker. Nothing happens while a connection attempt owns the credentials.
+void wifi_picker_back() {
+    if (!s_picker || wifi_picker_busy()) return;
+    auto &p = *s_picker;
+    if (p.page == Page::List || p.page == Page::Success) { wifi_picker_close(); return; }
+    bsp_lvgl_lock(-1);
+    std::fill(p.password.begin(), p.password.end(), '\0'); p.password.clear();
+    p.error = nullptr; p.selected = 0;
+    if (p.page == Page::Delete) { p.page = Page::Saved; draw(); }
+    else { p.page = Page::List; refresh_scan(); }
+    bsp_lvgl_unlock();
+}
+
 void wifi_picker_key(uint8_t btn, app_btn_event_t event) {
     if (!s_picker || wifi_picker_busy()) return;
     bsp_lvgl_lock(-1);

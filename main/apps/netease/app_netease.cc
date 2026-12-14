@@ -1174,6 +1174,7 @@ void qq_catalog_command(uint16_t generation) {
         if (error) {
             std::snprintf(m.message, sizeof(m.message), "%s", error);
             m.can_retry = true;
+            if (qq_catalog::needs_login(error)) m.logged_in = false;
             return;
         }
         if (!resolve) {
@@ -1568,6 +1569,15 @@ bool qq_back(Model &m) {
 }
 
 void qq_choose(Model &m) {
+    // Choosing the song that is already playing opens it instead of restarting it.
+    const QqMenu &menu = m.qq_menu;
+    if (menu.page && !menu.choosing_filter && menu.selected < menu.rows.count &&
+        !qq_catalog::lists_playlists(menu.kind()) && (m.session || m.paused) && menu.current_track_id[0] &&
+        !std::strcmp(menu.rows.items[menu.selected].id, menu.current_track_id)) {
+        m.page_id = Page::Player;
+        m.volume_notice = false;
+        return;
+    }
     const QqAction action = m.qq_menu.choose();
     if (action == QqAction::Login && m.logged_in) {
         m.qq_menu.confirm_logout = true;
@@ -1636,7 +1646,7 @@ void app_on_key(uint8_t btn, app_btn_event_t event, uint16_t) {
                     std::snprintf(m.message, sizeof(m.message), "退出失败，确定重试");
                 }
             } else if (click && btn == BSP_BTN_OK && m.can_retry) {
-                if (s_retry == Cmd::Login) qq_request_login(m);
+                if (s_retry == Cmd::Login || qq_catalog::needs_login(m.message)) qq_request_login(m);
                 else qq_request(m, m.qq_menu.resolving);
             }
             break;
@@ -1656,7 +1666,11 @@ void app_on_key(uint8_t btn, app_btn_event_t event, uint16_t) {
         }
         break;
     case Page::QqMenu:
-        if (click && btn == BSP_BTN_OK) qq_choose(m);
+        // Same shortcut as NetEase: long UP returns to the song still playing.
+        if (!click && btn == BSP_BTN_UP && (m.session || m.paused) && m.qq_menu.current_track_id[0]) {
+            m.page_id = Page::Player;
+            m.volume_notice = false;
+        } else if (click && btn == BSP_BTN_OK) qq_choose(m);
         else if (click) {
             uint16_t selected = m.qq_menu.selected;
             move(selected, m.qq_menu.row_count(), delta);

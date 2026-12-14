@@ -8,6 +8,7 @@ idf_component_register(
     EMBED_FILES "apps/home/cities.json.gz"
     SRCS
         "main.cc"
+        "nvs_mirror.cc"
         "companion_api.cc"
         "companion_auth.cc"
         "companion_auth_port.cc"

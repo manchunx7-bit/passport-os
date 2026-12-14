@@ -13,6 +13,8 @@ void launcher_ui_init(void);
 
 // 显示 Launcher 主界面（隐藏子应用界面）
 void launcher_ui_show(void);
+// Select the card of the app the user is coming back from (no-op if absent).
+void launcher_ui_select(passport_app_id_t id);
 void launcher_ui_refresh_apps(void);
 
 // 隐藏 Launcher 主界面（进入子应用前调用）

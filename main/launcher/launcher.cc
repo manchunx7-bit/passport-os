@@ -592,6 +592,14 @@ void launcher_ui_init(void) {
     ESP_LOGI(TAG, "Launcher UI initialized (travel instrument), %u apps", (unsigned)app_registry_get_count());
 }
 
+void launcher_ui_select(passport_app_id_t id) {
+    const size_t count = app_registry_get_count();
+    for (size_t i = 0; i < count; ++i) {
+        const passport_app_t *app = app_registry_get_by_index(i);
+        if (app && app->id == id) { s_selected_index = i; return; }
+    }
+}
+
 void launcher_ui_show(void) {
     if (!s_screen) {
         launcher_ui_init();

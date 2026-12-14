@@ -596,6 +596,31 @@ void settings_set_volume(uint8_t percent) {
     if (s_volume != percent) settings_save_volume(percent);
 }
 
+// Long-press OK leaves one layer at a time; only the plain list exits Settings,
+// so a Wi-Fi password being typed is not thrown away with the whole app.
+bool settings_on_back() {
+    if (wifi_picker_active()) {
+        wifi_picker_back();
+        if (!wifi_picker_active()) settings_start();
+        return true;
+    }
+    if (network_diagnostics_active()) {
+        network_diagnostics_close();
+        settings_start();
+        return true;
+    }
+    if (!s_volume_editing && !s_reset_pending) return false;
+    if (s_volume_editing) {
+        s_volume_editing = false;
+        if (s_selected == 0) save_all();
+    }
+    s_reset_pending = false;
+    bsp_lvgl_lock(-1);
+    refresh_ui();
+    bsp_lvgl_unlock();
+    return true;
+}
+
 const passport_app_t g_settings_app = {
     .id = APP_ID_SETTINGS,
     .name = "设置",
@@ -608,4 +633,5 @@ const passport_app_t g_settings_app = {
     .stop = settings_stop,
     .on_key = settings_on_key,
     .prepare_stop = []() { return !wifi_picker_busy(); },
+    .on_back = settings_on_back,
 };

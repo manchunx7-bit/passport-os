@@ -393,7 +393,7 @@ void ui_set_state(State state) {
     if (s_companion) lv_obj_invalidate(s_companion);  // palette may change (error eyes)
     s_default_hint = state == State::Listening ? "确定结束 · 上下音量" :
                      state == State::Speaking || state == State::Thinking ?
-                     "确定打断 · 上下音量" : "确定说话 · 上下音量";
+                     "确定停止 · 上下音量" : "确定说话 · 上下音量";
     ui_pixel_label_set_text(s_hint_label, s_default_hint);
     ui_pixel_text_color(s_status_label,
         state == State::Error || state == State::Disconnected ? UI_DANGER :

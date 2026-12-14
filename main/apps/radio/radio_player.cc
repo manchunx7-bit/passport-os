@@ -826,7 +826,17 @@ bool radio_player_init(bool finite_stream) {
     } else {
         std::memcpy(s_stations, kRadioPresets, sizeof(kRadioPresets));
         s_station_count.store(sizeof(kRadioPresets) / sizeof(kRadioPresets[0]));
-        s_station_index.store(load_setting("station", 0) % radio_player_station_count());
+        // "station" indexes the last installed city catalog, not the presets:
+        // match the remembered name instead, else start from the first preset.
+        // The catalog reinstalls and resumes the remembered station by name.
+        char remembered[sizeof(RadioStation::name)] = {};
+        std::size_t preset = 0;
+        if (load_station_name(remembered, sizeof(remembered))) {
+            for (std::size_t i = 0; i < radio_player_station_count(); ++i) {
+                if (!std::strcmp(kRadioPresets[i].name, remembered)) { preset = i; break; }
+            }
+        }
+        s_station_index.store(preset);
     }
 
     if (bsp_audio_init_playback() != ESP_OK) return cleanup_failed_init();

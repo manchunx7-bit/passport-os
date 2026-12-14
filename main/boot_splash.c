@@ -39,7 +39,7 @@ static lv_obj_t *blk(lv_obj_t *parent, int x, int y, int w, int h, uint32_t colo
     return o;
 }
 
-void boot_splash_run(void) {
+void boot_splash_run(bool brief) {
     bsp_lvgl_lock(-1);
 
     // 确保此前任何在飞的 SPI DMA 事务完全落地
@@ -112,6 +112,19 @@ void boot_splash_run(void) {
     for (int b = 0; b <= 100; b += 10) {
         bsp_display_backlight(b);
         vTaskDelay(pdMS_TO_TICKS(14));
+    }
+
+    // A memory-tidy restart is not a fresh boot: no typing rhythm, which made
+    // it look like a crash and delayed the target app by about a second.
+    if (brief) {
+        if (bsp_lvgl_lock(200)) {
+            for (int i = 0; i < BAR_N; ++i) lv_obj_clear_flag(cells[i], LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(mask, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(cursor, LV_OBJ_FLAG_HIDDEN);
+            bsp_lvgl_unlock();
+        }
+        ESP_LOGI(TAG, "splash brief");
+        return;
     }
 
     // 节拍:光标在标题宽度(约 150px)内随进度右移,格点同步点亮

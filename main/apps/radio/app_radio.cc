@@ -79,6 +79,8 @@ void catalog_worker(void *arg) {
     constexpr std::size_t kDiscoveryCapacity = 8;
     // Release the live decoder/TLS working set before directory HTTP/cJSON.
     radio_player_set_playing(false);
+    // Not "paused": playback resumes by itself once the catalog is installed.
+    radio_ui_set_playback(RadioPlaybackState::Connecting, "正在查找本地电台");
     if (!radio_player_wait_idle(2000) || catalog_cancelled()) {
         // A timed-out decoder/TLS worker still owns its memory. Do not overlap
         // it with another HTTP connection, and leave normal playback retryable.
@@ -349,6 +351,10 @@ void radio_app_stop(void) {
 void radio_app_on_key(uint8_t btn, app_btn_event_t event, uint16_t mv) {
     (void)mv;
     if (!s_player_ready.load()) return;
+    // While the city catalog loads the shown preset is a placeholder: changing
+    // or starting it would overwrite the remembered station (and overlap a
+    // stream with the directory requests). Volume stays available.
+    if (event == BTN_EVT_CLICK && s_catalog_running.load()) return;
 
     if (event == BTN_EVT_CLICK) {
         if (btn == BSP_BTN_UP) {

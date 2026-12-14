@@ -12,7 +12,7 @@ import sys
 import tempfile
 import threading
 import time
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse
 import webbrowser
 
@@ -842,6 +842,21 @@ def _save_window_screenshot(device: DeviceClient, window: Any) -> dict[str, Any]
     return {"ok": True, "path": str(path)}
 
 
+def firmware_latest_payload(finder: Callable[[], dict[str, Any] | None] | None = None) -> dict[str, Any]:
+    """Newest firmware on the project's GitHub releases, for the upgrade page."""
+    from firmware_update import DEFAULT_REPO, latest_release
+
+    try:
+        info = (finder or latest_release)()
+    except Exception as exc:  # network, proxy, rate limit, malformed reply
+        return {"ok": False, "error": "unreachable", "repo": DEFAULT_REPO,
+                "message": f"无法连接 GitHub 查询版本：{exc}"}
+    if not info:
+        return {"ok": True, "repo": DEFAULT_REPO, "release": None,
+                "message": "GitHub 上还没有可用于保留数据升级的应用固件（*-app.bin）。"}
+    return {"ok": True, "repo": DEFAULT_REPO, "release": info}
+
+
 def create_http_server(
     backend: StudioBackend,
     port: int = 0,
@@ -1075,6 +1090,10 @@ def create_http_server(
                 self._send_json(200, {"ok": True, **backend.flasher.snapshot()})
                 return
 
+            if parsed.path == "/api/firmware/latest":
+                self._send_json(200, firmware_latest_payload())
+                return
+
             self._send_json(404, {"ok": False, "error": "not_found"})
 
         def do_POST(self) -> None:  # noqa: N802
@@ -1290,6 +1309,14 @@ def create_http_server(
                 self._send_json(200, backend.flasher.start_app_upgrade(
                     str(body.get("port") or ""),
                     str(body.get("path") or ""),
+                    str(body.get("backup_dir") or "").strip() or None,
+                    skip_backup=bool(body.get("skip_backup", False)),
+                ))
+                return
+
+            if parsed.path == "/api/firmware/online-upgrade":
+                self._send_json(200, backend.flasher.start_online_upgrade(
+                    str(body.get("port") or ""),
                     str(body.get("backup_dir") or "").strip() or None,
                     skip_backup=bool(body.get("skip_backup", False)),
                 ))

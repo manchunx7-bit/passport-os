@@ -22,6 +22,7 @@
 #include "freertos/semphr.h"
 #include "esp_pm.h"
 #include "esp_heap_caps.h"
+#include "sdkconfig.h"
 #include "boot_chime.h"
 #include "ui_sfx.h"
 #include "apps/reminders/reminder_service.h"
@@ -151,7 +152,14 @@ struct HeapNeed {
 };
 // rc.51 实测(堆追踪诊断版):收音机 MP3 解码器一次申请约 22.9 KiB,会话约占 34 KiB;
 // 小智最大单块 12 KiB(任务栈);2026-11-07 实测(设备工具、提醒、清单后)会话峰值约 58 KiB,
-// 会话内音乐搜索另有自身预检(24 KiB);Muse 工作任务栈 12 KiB 加 TLS 8 KiB。
+// 会话内音乐搜索另有自身预检(24 KiB);Muse 工作任务栈 12 KiB 加一条 TLS 接收记录。
+// Muse 会话全程持有一条完整 TLS 接收记录(IDF 5.5.3 为 IN_CONTENT_LEN + 674 B)。
+// rc.71 起上限 16 KiB,17,058 B 放不进 9 KiB 静态槽而改占堆,故门槛随配置推导,
+// 以后再改 TLS 配置不会让这里按旧值悄悄失效。
+#ifndef CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN
+#error "Muse heap need is derived from CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN"
+#endif
+constexpr size_t kTlsRxRecordBytes = CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN + 1024;
 HeapNeed heap_need(passport_app_id_t id) {
     switch (id) {
         case APP_ID_PODCAST:
@@ -161,7 +169,7 @@ HeapNeed heap_need(passport_app_id_t id) {
         case APP_ID_QQ_MUSIC:
         case APP_ID_NETEASE: return {24 * 1024, 48 * 1024};
         case APP_ID_XIAOZHI: return {16 * 1024, 64 * 1024};
-        case APP_ID_MUSE: return {20 * 1024, 44 * 1024};
+        case APP_ID_MUSE: return {12 * 1024 + kTlsRxRecordBytes, 44 * 1024 + kTlsRxRecordBytes};
         default: return {0, 0};
     }
 }
@@ -542,12 +550,15 @@ void app_registry_switch_to(passport_app_id_t id) {
     bsp_memory_phase(next ? next->name : "launcher");
     if (id == APP_ID_WIFI && s_active_id != APP_ID_WIFI)
         s_setup_back_target = s_active_id == APP_ID_SETTINGS ? APP_ID_SETTINGS : APP_ID_HOME;
+    const passport_app_id_t previous = s_active_id;
     s_active_id = id;
     // manager 未初始化时只记忆档位,StartStation 后自动生效(见 wifi_manager)
     WifiManager::GetInstance().SetPowerSaveLevel(power_save_level_for(id));
 
     // 3. 启动新目标
     if (id == APP_ID_LAUNCHER) {
+        // Back from an app lands on that app's card, wherever it was opened from.
+        launcher_ui_select(previous);
         launcher_ui_show();
     } else if (next) {
         ESP_LOGI(TAG, "Starting app: %s", next->name);

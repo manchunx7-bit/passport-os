@@ -122,13 +122,17 @@ void refresh() {
             status = "正在连接"; action = "正在连接你的 Muse"; guidance = false;
             // Reconnect reasons ("内存不足，正在重连" ...) explain a long wait.
             detail = std::strcmp(state.detail, action) == 0 ? "" : state.detail; break;
-        case PASSPORT_MUSE_READY: status = "我准备好了"; detail = ""; action = "按住上键说话 · 松开发送"; guidance = false; break;
+        case PASSPORT_MUSE_READY:
+            status = "我准备好了"; action = "按住上键说话 · 松开发送"; guidance = false;
+            // Keep notes such as "回复请到手机查看"; the default line repeats the action.
+            detail = std::strcmp(state.detail, "按住上键说话") == 0 ? "" : state.detail; break;
         case PASSPORT_MUSE_LISTENING: status = "我在听"; action = "松开上键发送"; detail = ""; guidance = false; break;
         case PASSPORT_MUSE_WORKING: status = "正在思考"; action = "下键停止等待"; detail = ""; guidance = false; break;
         case PASSPORT_MUSE_REPLY: status = "收到回复"; action = "按住上键继续说话"; detail = ""; guidance = false; break;
         case PASSPORT_MUSE_ERROR:
-            status = "连接遇到问题"; detail = state.detail;
-            action = (int32_t)(s_repair_armed_until - now) > 0 ? "再次长按下键清除配对" : error_action(state.detail);
+            status = state.turn_error ? "这次没成功" : "连接遇到问题"; detail = state.detail;
+            action = (int32_t)(s_repair_armed_until - now) > 0 ? "再次长按下键清除配对"
+                   : state.turn_error ? "按住上键重试" : error_action(state.detail);
             break;
     }
     bool showing_reply = state.reply_is_answer && state.reply[0];

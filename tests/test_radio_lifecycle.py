@@ -44,7 +44,7 @@ static void report_playback(RadioPlaybackState state, const char *) { s_episode_
 static RadioStation *s_stations;
 static constexpr unsigned kMaxStations=10,kStreamStackBytes=7168;
 static int s_stream_tcb,token;
-static const RadioStation kRadioPresets[1]={{"test","test","https://example.invalid",0}};
+static const RadioStation kRadioPresets[2]={{"test","test","https://example.invalid",0},{"second","second","https://example.invalid/2",0}};
 static unsigned step,fail_at,sync_live,decoder_live,audio_live;
 static bool stopped=true;
 static bool failing(){return ++step==fail_at;}
@@ -63,7 +63,8 @@ static int esp_audio_dec_register_default(){if(failing())return -1;decoder_live+
 static int esp_audio_simple_dec_register_default(){return esp_audio_dec_register_default();}
 static void esp_audio_dec_unregister_default(){assert(decoder_live);decoder_live--;}
 static void esp_audio_simple_dec_unregister_default(){esp_audio_dec_unregister_default();}
-static unsigned load_setting(const char*,unsigned){return 0;}
+static const char *remembered_name;
+static bool load_station_name(char *name,std::size_t cap){if(!remembered_name)return false;snprintf(name,cap,"%s",remembered_name);return true;}
 std::size_t radio_player_station_count(){return s_station_count;}
 RadioStation radio_player_station(std::size_t i){return s_stations[i];}
 uint8_t radio_player_volume(){return 80;}
@@ -123,6 +124,10 @@ int main(){
  assert(*radio::stations() == 0 && radio::stations()[4180] == 0x5a);
  assert(!radio_player_init());assert(radio_player_deinit(0));
  assert(radio_player_init());assert(!s_finite_stream);assert(radio_player_deinit(0));
+ // The saved index belongs to the city catalog; presets resume by name only.
+ remembered_name="second";assert(radio_player_init()&&s_station_index==1);assert(radio_player_deinit(0));
+ remembered_name="城市台";assert(radio_player_init()&&s_station_index==0);assert(radio_player_deinit(0));
+ remembered_name=nullptr;
  s_radio_active=s_ui_alive=s_catalog_running=true;idle=false;
  catalog_worker(nullptr);assert(!queries && !allocations && playing && !s_catalog_running);
  s_catalog_running=true;idle=true;cancel_during_wait=true;

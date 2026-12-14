@@ -13,7 +13,7 @@
 **Turn FoloToy AI Passport into a practical pocket smart terminal and desktop companion**
 
 <p>
-  <a href="release-rc73.md"><img src="https://img.shields.io/badge/Version-v0.2.0--rc.73-16a34a?style=flat-square" alt="Version v0.2.0-rc.73" /></a>
+  <a href="release-rc74.md"><img src="https://img.shields.io/badge/Version-v0.2.0--rc.74-16a34a?style=flat-square" alt="Version v0.2.0-rc.74" /></a>
   <img src="https://img.shields.io/badge/Hardware-ESP32--C3%20%7C%208%20MB%20Flash-2563eb?style=flat-square" alt="ESP32-C3 8 MB Flash" />
   <img src="https://img.shields.io/badge/Companion-Windows%2010%2F11-0891b2?style=flat-square" alt="Windows 10/11 Companion" />
   <a href="../LICENSE"><img src="https://img.shields.io/badge/License-MIT-6b7280?style=flat-square" alt="License MIT" /></a>
@@ -43,7 +43,7 @@ Passport OS is open-source firmware for **FoloToy AI Passport** (ESP32-C3, 8 MB 
 
 </div>
 
-> Current release: **`v0.2.0-rc.73`** (fixes Xiaozhi dropping with "cannot connect to server" mid-conversation, music/podcast/Wi-Fi recover automatically after network drops, fixes Xiaozhi AI news and adds the weekly report, Studio firmware backup and safe upgrade) · [Release notes (ZH)](release-rc73.md) · [Get prebuilt firmware](https://ai-passport.folotoy.cn/plays/438/?v=5579-4)
+> Current release: **`v0.2.0-rc.74`** (name, signature, avatar, cards, Wi-Fi and Muse pairing come back automatically after a full-image or website upgrade, fixes Muse failing to connect for lack of memory, plus a round of Xiaozhi, music, reminder and settings fixes) · [Release notes (ZH)](release-rc74.md) · [Get prebuilt firmware](https://ai-passport.folotoy.cn/plays/438/?v=5579-4)
 
 ## At a Glance
 
