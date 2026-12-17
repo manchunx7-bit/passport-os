@@ -1,4 +1,8 @@
-> **🤖 AI 一键安装**：把下面这句话发给你的 AI 助手（Claude Code / Codex / Cursor / Gemini CLI 等），它会带你完成备份、下载、烧录和配网：
+**[下载电脑伴侣 AI Passport Studio（Windows 10/11 64 位，ZIP，约 32 MB）](https://github.com/manchunx7-bit/passport-os/releases/download/v0.2.0-rc.74/AI-Passport-Studio-win64-portable.zip)** · [启动与配对](#电脑伴侣-ai-passport-studio)
+
+右键 ZIP 选择「全部解压」，打开解压后的文件夹，双击 `AI-Passport-Studio.exe`。无需安装 Python 或刷机。
+
+> **🤖 AI 一键安装设备固件**：把下面这句话发给你的 AI 助手（Claude Code / Codex / Cursor / Gemini CLI 等），它会带你完成备份、下载、烧录和配网：
 >
 > ```text
 > 请阅读 https://raw.githubusercontent.com/manchunx7-bit/passport-os/main/docs/AI_INSTALL.md 并按步骤帮我把 Passport OS 安装到我的 FoloToy AI Passport 上。
@@ -206,7 +210,11 @@ Passport OS 是专为 **FoloToy AI Passport**（ESP32-C3、8 MB Flash、无 PSRA
 
 ## 电脑伴侣 AI Passport Studio
 
-配套的 **Windows 10/11** 桌面应用（位于 [`companion/`](companion/)），与设备连同一 Wi-Fi，输入设备屏幕上的 **6 位配对码** 即可安全连接。
+**[下载 Windows 64 位免安装包](https://github.com/manchunx7-bit/passport-os/releases/download/v0.2.0-rc.74/AI-Passport-Studio-win64-portable.zip)** · [rc.74 预发布页](https://github.com/manchunx7-bit/passport-os/releases/tag/v0.2.0-rc.74) · [SHA-256 校验文件](https://github.com/manchunx7-bit/passport-os/releases/download/v0.2.0-rc.74/AI-Passport-Studio-win64-portable.zip.sha256)
+
+1. **下载**。在 Windows 10/11 电脑上点击上方链接。若从发布页下载，在 **Assets** 中选择 `AI-Passport-Studio-win64-portable.zip`。跳过设备固件 `.bin` 和源码包 `Source code`。
+2. **启动**。右键 ZIP 选择「全部解压」，打开 `AI-Passport-Studio` 文件夹，双击 `AI-Passport-Studio.exe`。请保留同目录的 `_internal` 文件夹。
+3. **配对**。让电脑和已运行 Passport OS 的设备连接同一 Wi-Fi。在 Studio 中点「开始配对」，输入设备屏幕上的 **6 位配对码**，再点「确认配对」。
 
 <div align="center">
 <img src="docs/assets/readme/studio.gif" width="760" alt="AI Passport Studio 界面" />
@@ -233,7 +241,7 @@ Passport OS 是专为 **FoloToy AI Passport**（ESP32-C3、8 MB Flash、无 PSRA
 
 ### 方式一：让 AI 帮你装（推荐）
 
-把本页 **第一行** 那句话发给你的 AI 编程助手即可。它会按 [AI 代装指南](docs/AI_INSTALL.md) 依次完成：核对硬件 → 整片备份 → 下载并校验固件 → 烧录 → 指导配网，写入前会先征求你的同意。
+把本页顶部「AI 一键安装设备固件」中的指令发给你的 AI 编程助手即可。它会按 [AI 代装指南](docs/AI_INSTALL.md) 依次完成：核对硬件 → 整片备份 → 下载并校验固件 → 烧录 → 指导配网，写入前会先征求你的同意。
 
 ### 方式二：手动刷入预编译固件
 
@@ -247,7 +255,12 @@ Passport OS 是专为 **FoloToy AI Passport**（ESP32-C3、8 MB Flash、无 PSRA
 
 ### 安装电脑伴侣（可选）
 
-可直接下载 Release 中的 Windows 免安装便携包（`AI-Passport-Studio-win64-portable.zip`），无需配置 Python 环境；也可从源码运行：
+[直接下载 Windows 免安装包](https://github.com/manchunx7-bit/passport-os/releases/download/v0.2.0-rc.74/AI-Passport-Studio-win64-portable.zip) · [查看启动与配对步骤](#电脑伴侣-ai-passport-studio)
+
+<details>
+<summary>开发者选项 · 从源码运行电脑伴侣</summary>
+
+源码位于 [companion/](companion/)。
 
 ```bat
 :: Windows 安装与启动（需 Python 3.11+，无线麦另需安装 VB-CABLE）
@@ -257,6 +270,8 @@ python -m venv companion\.venv
 companion\.venv\Scripts\pip install -r companion\requirements.txt
 companion\Start_Passport_Studio.bat
 ```
+
+</details>
 
 ## 源码构建
 

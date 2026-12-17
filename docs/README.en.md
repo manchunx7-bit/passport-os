@@ -1,4 +1,8 @@
-> **🤖 One-line AI install**: send this sentence to your AI coding agent (Claude Code / Codex / Cursor / Gemini CLI …). It will walk you through backup, download, flashing and Wi-Fi setup:
+**[Download AI Passport Studio for Windows 10/11 (64-bit ZIP, about 32 MB)](https://github.com/manchunx7-bit/passport-os/releases/download/v0.2.0-rc.74/AI-Passport-Studio-win64-portable.zip)** · [Launch and pair](#windows-companion-ai-passport-studio)
+
+Right-click the ZIP, choose **Extract All**, then open the extracted folder and double-click `AI-Passport-Studio.exe`. Launching Studio requires no Python installation or firmware flashing.
+
+> **🤖 Install device firmware with AI**: send this sentence to your AI coding agent (Claude Code / Codex / Cursor / Gemini CLI …). It will walk you through backup, download, flashing and Wi-Fi setup:
 >
 > ```text
 > Read https://raw.githubusercontent.com/manchunx7-bit/passport-os/main/docs/AI_INSTALL.md and follow it step by step to install Passport OS on my FoloToy AI Passport.
@@ -206,7 +210,11 @@ Passport OS is open-source firmware for **FoloToy AI Passport** (ESP32-C3, 8 MB 
 
 ## Windows Companion: AI Passport Studio
 
-A **Windows 10/11** desktop app in [`companion/`](../companion/). Join the same Wi-Fi as the device and enter the **6-digit code** shown on its screen to pair securely.
+**[Download the portable Windows x64 ZIP](https://github.com/manchunx7-bit/passport-os/releases/download/v0.2.0-rc.74/AI-Passport-Studio-win64-portable.zip)** · [rc.74 pre-release](https://github.com/manchunx7-bit/passport-os/releases/tag/v0.2.0-rc.74) · [SHA-256 checksum](https://github.com/manchunx7-bit/passport-os/releases/download/v0.2.0-rc.74/AI-Passport-Studio-win64-portable.zip.sha256)
+
+1. **Download** the ZIP above on Windows 10/11. On the release page, choose `AI-Passport-Studio-win64-portable.zip` under **Assets**. Skip the `.bin` firmware files and source archives.
+2. **Launch**. Right-click the ZIP and choose **Extract All**. Open the extracted `AI-Passport-Studio` folder and double-click `AI-Passport-Studio.exe`. Keep the `_internal` folder next to the executable.
+3. **Pair**. Connect the PC and the device running Passport OS to the same Wi-Fi network. In Studio, click **开始配对** (Start pairing), enter the **6-digit code** shown on the device, then click **确认配对** (Confirm).
 
 <div align="center">
 <img src="assets/readme/studio.gif" width="760" alt="AI Passport Studio" />
@@ -233,7 +241,7 @@ An always-on-top transparent companion. Five characters, four looks each: **Rong
 
 ### Option 1: Let your AI do it (recommended)
 
-Send the sentence at the **very top of this page** to your AI coding agent. Following the [AI install guide](AI_INSTALL.md), it checks the hardware → backs up the whole flash → downloads and verifies firmware → flashes → guides Wi-Fi setup, asking for your OK before any write.
+Send the prompt under **Install device firmware with AI** near the top of this page to your AI coding agent. Following the [AI install guide](AI_INSTALL.md), it checks the hardware → backs up the whole flash → downloads and verifies firmware → flashes → guides Wi-Fi setup, asking for your OK before any write.
 
 ### Option 2: Flash prebuilt firmware manually
 
@@ -247,7 +255,12 @@ See the [**Safe Flashing Guide**](safe-flashing.en.md) for full `esptool` comman
 
 ### Install the companion (optional)
 
-Download the zero-setup portable bundle (`AI-Passport-Studio-win64-portable.zip`) from Releases, or run from source:
+[Download the portable Windows ZIP](https://github.com/manchunx7-bit/passport-os/releases/download/v0.2.0-rc.74/AI-Passport-Studio-win64-portable.zip) · [Launch and pair](#windows-companion-ai-passport-studio)
+
+<details>
+<summary>For developers · Run Studio from source</summary>
+
+The source is in [companion/](../companion/).
 
 ```bat
 :: Windows (Python 3.11+; VB-CABLE for the wireless mic)
@@ -257,6 +270,8 @@ python -m venv companion\.venv
 companion\.venv\Scripts\pip install -r companion\requirements.txt
 companion\Start_Passport_Studio.bat
 ```
+
+</details>
 
 ## Build from Source
 

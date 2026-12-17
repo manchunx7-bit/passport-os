@@ -1,6 +1,6 @@
 # Passport OS · 中文说明
 
-**中文现已作为项目首页的默认语言。**
+**[下载电脑伴侣 AI Passport Studio（Windows 10/11 64 位，ZIP）](https://github.com/manchunx7-bit/passport-os/releases/download/v0.2.0-rc.74/AI-Passport-Studio-win64-portable.zip)** · [启动与配对](README.md#电脑伴侣-ai-passport-studio)
 
 [阅读完整中文说明](README.md) · [English](docs/README.en.md)
 
