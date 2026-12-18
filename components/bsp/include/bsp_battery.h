@@ -1,6 +1,6 @@
 // components/bsp/include/bsp_battery.h
 // CellWise CW2017 电量计:I2C 0x63,与 ES8311 共用总线。
-// BSP 写入本机优特利 520mAh 电芯的厂家 profile，芯片直接给出 SOC%。
+// 原厂万锂 500 mAh 电芯，使用官方 profile2，SOC 直接来自 CW2017。
 #pragma once
 
 #include "esp_err.h"

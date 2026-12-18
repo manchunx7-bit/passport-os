@@ -25,18 +25,18 @@ static const char *TAG = "bsp_batt";
 #define CW_UPDATE_FLAG    0x80
 #define CW_PROFILE_SIZE   80
 
-// 由厂家为本机优特利 520mAh 电芯生成。更换电芯时必须同步替换 profile。
-static const uint8_t s_battery_profile[CW_PROFILE_SIZE] = {
-    0x64, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0xAD, 0xC7, 0xC8, 0xCA, 0xBD, 0xB1, 0xC1, 0x94,
-    0x88, 0xD1, 0xBD, 0x97, 0x88, 0x66, 0x56, 0x4A,
-    0x3F, 0x33, 0x26, 0x5C, 0x37, 0xD1, 0x27, 0xD8,
-    0xCC, 0xB7, 0xCF, 0xB3, 0xB2, 0xAE, 0xA6, 0x9E,
-    0x99, 0x97, 0x9B, 0x86, 0x47, 0x1E, 0x17, 0x26,
-    0x49, 0x96, 0xD9, 0xE1, 0xDD, 0xDC, 0xD4, 0x59,
-    0x00, 0x00, 0x90, 0x02, 0x00, 0x00, 0x00, 0x00,
+// FoloToy/ai-passport 86341c5, Wanli 500 mAh profile2 XIL40X (2026-10-20).
+static const uint8_t s_battery_profile[] = {
+    0x5A, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0xAF, 0xCA, 0xCA, 0xC0, 0xB4, 0xA8, 0xCB, 0xAA,
+    0x9F, 0xCF, 0xB5, 0x8A, 0x70, 0x56, 0x4B, 0x40,
+    0x34, 0x2B, 0x22, 0x55, 0x41, 0xD2, 0x30, 0xD7,
+    0xC9, 0xBE, 0xAE, 0xC8, 0xAE, 0x97, 0x9D, 0x98,
+    0x94, 0x9F, 0xB6, 0x89, 0x73, 0x65, 0x57, 0x49,
+    0x3D, 0x50, 0x74, 0x87, 0xA3, 0x9B, 0x5E, 0x38,
+    0x00, 0x00, 0xAB, 0x02, 0x00, 0x00, 0x00, 0x00,
     0x00, 0x00, 0x64, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x5C,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xB7,
 };
 
 _Static_assert(sizeof(s_battery_profile) == CW_PROFILE_SIZE,
@@ -111,6 +111,11 @@ static int cw_profile_matches(bool *matches) {
 static int cw_update_profile(void) {
     uint8_t val = 0;
     if (cw_enter_sleep() != 0) return -1;
+    if (cw_read(CW_REG_CONFIG, &val, 1) != 0 || (val & 0xF0) != CW_CONFIG_SLEEP) return -1;
+    // An interrupted migration must not present a partially written profile as valid.
+    if (cw_read(CW_REG_SOC_ALERT, &val, 1) != 0) return -1;
+    const uint8_t alert = val & ~CW_UPDATE_FLAG;
+    if ((val & CW_UPDATE_FLAG) && cw_write(CW_REG_SOC_ALERT, alert) != 0) return -1;
 
     for (size_t i = 0; i < CW_PROFILE_SIZE; i++) {
         if (cw_write((uint8_t)(CW_REG_PROFILE + i), s_battery_profile[i]) != 0) {
@@ -128,8 +133,8 @@ static int cw_update_profile(void) {
         }
     }
 
-    if (cw_read(CW_REG_SOC_ALERT, &val, 1) != 0) return -1;
-    if (cw_write(CW_REG_SOC_ALERT, val | CW_UPDATE_FLAG) != 0) return -1;
+    if (cw_write(CW_REG_SOC_ALERT, alert | CW_UPDATE_FLAG) != 0) return -1;
+    if (cw_read(CW_REG_SOC_ALERT, &val, 1) != 0 || val != (alert | CW_UPDATE_FLAG)) return -1;
     return cw_enter_active();
 }
 
@@ -141,11 +146,11 @@ static int cw_wait_soc_ready(void) {
         uint8_t voltage[2] = { 0 };
         vTaskDelay(pdMS_TO_TICKS(100));
         if (cw_read(CW_REG_SOC_H, &soc, 1) != 0 || soc > 100) continue;
-        if (soc != 0) return 0;
         if (cw_read(CW_REG_VCELL_H, voltage, 2) != 0) continue;
         const uint32_t raw = (((uint32_t)voltage[0] << 8) | voltage[1]) & 0x3FFF;
         const int millivolts = (int)((raw * 3125) / 10000);
-        if (millivolts <= 3400) return 0;
+        if (millivolts < 2500 || millivolts > 4500) continue;
+        if (soc != 0 || millivolts <= 3400) return 0;
     }
     return -1;
 }
@@ -188,12 +193,13 @@ esp_err_t bsp_battery_init(void) {
     }
 
     if (!profile_matches) {
-        ESP_LOGI(TAG, "写入优特利 520mAh 厂家 profile");
-        if (cw_update_profile() != 0) {
+        ESP_LOGI(TAG, "Installing Wanli 500mAh profile2 XIL40X");
+        if (cw_update_profile() != 0 && cw_update_profile() != 0) {
             ESP_LOGE(TAG, "电池 profile 写入失败");
             e = ESP_FAIL;
             goto fail;
         }
+        ESP_LOGI(TAG, "CW2017 profile2 verified (80 bytes)");
     } else {
         uint8_t config = 0;
         if (cw_read(CW_REG_CONFIG, &config, 1) != 0) {
@@ -204,7 +210,7 @@ esp_err_t bsp_battery_init(void) {
             e = ESP_FAIL;
             goto fail;
         }
-        ESP_LOGI(TAG, "优特利 520mAh profile 已匹配");
+        ESP_LOGI(TAG, "Wanli 500mAh profile2 XIL40X matched");
     }
 
     if (cw_wait_soc_ready() != 0) {
