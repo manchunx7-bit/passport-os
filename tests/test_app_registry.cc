@@ -114,6 +114,20 @@ int main(){
  }
  s_active_id.store(APP_ID_LAUNCHER);s_screen_on.store(true);
  app_registry_init();
+ app_registry_set_screen_timeout(60);
+ const auto started=s_last_activity_us.load();
+ assert(idle_level(started+39000000)==100);
+ assert(idle_level(started+40000000)==65);
+ assert(idle_level(started+50000000)==35);
+ mock_reminder_active=true;
+ assert(idle_level(started+55000000)==100);
+ mock_reminder_active=false;
+ s_active_id=APP_ID_RADIO;
+ assert(idle_level(started+55000000)==100);
+ s_active_id=APP_ID_LAUNCHER;
+ app_registry_set_screen_timeout(0);
+ assert(idle_level(started+600000000)==100);
+ app_registry_set_screen_timeout(60);
  // Every launcher app except Settings can be toggled, all default on, and the
  // choice persists through NVS. System screens and Settings stay permanent.
  assert(app_registry_enabled(APP_ID_VOICE)&&app_registry_enabled(APP_ID_MUSE));

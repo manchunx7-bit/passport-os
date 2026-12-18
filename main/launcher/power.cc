@@ -15,6 +15,7 @@
 #include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_sleep.h"
+#include "esp_system.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -39,6 +40,23 @@ void wake_pin_input() {
     gpio_config(&pin);
 }
 
+static constexpr gpio_num_t panel_pins[] = {
+    gpio_num_t(BSP_LCD_CS), gpio_num_t(BSP_LCD_SCLK),
+    gpio_num_t(BSP_LCD_MOSI), gpio_num_t(BSP_LCD_DC),
+};
+
+void park_panel(bool hold) {
+    for (auto pin : panel_pins) {
+        gpio_config_t cfg{};
+        cfg.pin_bit_mask = 1ULL << pin;
+        cfg.mode = GPIO_MODE_OUTPUT;
+        gpio_config(&cfg);
+        gpio_set_level(pin, pin == BSP_LCD_CS);
+        if (hold) gpio_hold_en(pin);
+        else gpio_hold_dis(pin);
+    }
+}
+
 [[noreturn]] void sleep_now() {
     // LEDC stops in deep sleep and the pin would float; a floating backlight
     // pin lights the LED. Hold it low; app_main releases the hold at boot.
@@ -52,6 +70,7 @@ void wake_pin_input() {
     gpio_config(&bl);
     gpio_set_level((gpio_num_t)BSP_LCD_BL, 0);
     gpio_hold_en((gpio_num_t)BSP_LCD_BL);
+    park_panel(true);
     gpio_deep_sleep_hold_en();
     wake_pin_input();
     esp_deep_sleep_enable_gpio_wakeup(1ULL << kWakePin, ESP_GPIO_WAKEUP_GPIO_LOW);
@@ -69,6 +88,8 @@ void show_notice(const char *text, uint32_t ms) {
 }  // namespace
 
 void power_boot_check(void) {
+    gpio_deep_sleep_hold_dis();
+    park_panel(false);
     if (esp_sleep_get_wakeup_cause() != ESP_SLEEP_WAKEUP_GPIO) return;
     wake_pin_input();
     // Boot already took ~0.3 s of the hold; ask for another 0.8 s.
@@ -94,16 +115,25 @@ void power_off(const char *message) {
         vTaskDelay(pdMS_TO_TICKS(1800));
     }
     esp_wifi_stop();
-    // Keep the LVGL lock: nothing may flush to the panel after SLPIN.
-    bsp_lvgl_lock(1000);
-    bsp_display_backlight(0);
-    bsp_display_power(false);
     // Wait for the shared button node to return high before arming wakeup.
     for (int released = 0, waited = 0; released < 5 && waited < 500; ++waited) {
         released = bsp_button_read_mv() < kButtonRanges[BSP_BTN_COUNT - 1][1] ? 0 : released + 1;
         vTaskDelay(pdMS_TO_TICKS(20));
     }
+    // Terminal handoff: no other task may wake the gauge, restart the codec
+    // or flush a frame after its bus is parked.
+    if (bsp_battery_prepare_sleep() != ESP_OK) ESP_LOGW(kTag, "Gauge suspend unconfirmed");
     bsp_audio_prepare_sleep();
+    gpio_config_t idle{};
+    idle.mode = GPIO_MODE_INPUT;
+    idle.pin_bit_mask = (1ULL << BSP_I2S_MCLK) | (1ULL << BSP_I2S_BCLK) |
+                        (1ULL << BSP_I2S_WS) | (1ULL << BSP_I2S_DOUT) |
+                        (1ULL << BSP_I2S_DIN) | (1ULL << BSP_I2C_SDA) | (1ULL << BSP_I2C_SCL);
+    gpio_config(&idle);
+    if (!bsp_lvgl_lock(1500)) esp_restart();
+    bsp_display_backlight(0);
+    bsp_display_power(false);
+    vTaskDelay(pdMS_TO_TICKS(120));
     sleep_now();
 }
 

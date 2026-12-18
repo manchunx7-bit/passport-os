@@ -218,10 +218,11 @@ static void button_task(void *arg) {
 
         ok_gesture.poll(esp_timer_get_time(), app_registry_get_active(), emit);
 
-        // Confirm a new edge sooner while interacting. Stable keys, idle
-        // sampling and wake-up presses keep the regular 20 ms cadence.
-        const bool confirming_edge = candidate != stable && app_registry_screen_is_on();
-        vTaskDelay(pdMS_TO_TICKS(confirming_edge ? 10 : 20));
+        // Blank, untouched screen: 25 scans/s. Two quick confirmation samples
+        // keep the nominal worst-case press latency at 40 + 10 + 10 ms.
+        const bool idle = stable < 0 && candidate < 0 && !ok_gesture.pending() &&
+                          !app_registry_screen_is_on();
+        vTaskDelay(pdMS_TO_TICKS(candidate != stable ? 10 : idle ? 40 : 20));
     }
 }
 

@@ -211,6 +211,22 @@ void request_xiaozhi_conversation_locked(xiaozhi_listen_mode_t mode) {
 esp_pm_lock_handle_t s_display_awake_lock = nullptr;
 std::atomic<int64_t> s_last_activity_us{0};
 std::atomic<uint16_t> s_screen_timeout_seconds{60};
+// Relative to the user's brightness. Only change the PWM under the LVGL lock.
+std::atomic<uint8_t> s_idle_level{100};
+
+void set_idle_level(uint8_t level) {
+    if (s_idle_level.exchange(level) != level) bsp_display_backlight(level);
+}
+
+uint8_t idle_level(int64_t now) {
+    const auto id = s_active_id.load();
+    const int64_t timeout = s_screen_timeout_seconds.load();
+    if ((id != APP_ID_HOME && id != APP_ID_LAUNCHER) || timeout < 15 ||
+        bg_mic_active() || reminders::alarm_active()) return 100;
+    const int64_t remaining = timeout * 1000000 - (now - s_last_activity_us.load());
+    const int64_t window = (timeout < 60 ? timeout : 60) * 1000000 / 3;
+    return remaining <= window / 2 ? 35 : remaining <= window ? 65 : 100;
+}
 
 // 长按 OK 强制返回标志
 bool s_ok_long_triggered = false;
@@ -745,6 +761,10 @@ void app_registry_dispatch_key(uint8_t btn, app_btn_event_t event, uint16_t mv) 
 
     s_last_activity_us.store(now, std::memory_order_release);
 
+    if (s_idle_level.load() != 100 && bsp_lvgl_lock(50)) {
+        if (s_screen_on.load()) set_idle_level(100);
+        bsp_lvgl_unlock();
+    }
     if (xiaozhi_shortcut) {
         s_ok_long_triggered = false;
         reminders::dismiss_for_navigation();
@@ -844,6 +864,7 @@ void app_registry_tick(void) {
         }
         if (s_wake_requested.exchange(false) && !app_registry_wake_for_notice())
             s_wake_requested.store(true);
+        if (s_screen_on.load()) set_idle_level(idle_level(esp_timer_get_time()));
         bsp_lvgl_unlock();
     }
 
@@ -863,6 +884,7 @@ void app_registry_tick(void) {
                 return;
             }
             bsp_display_backlight(0);
+            s_idle_level.store(100);
             bsp_display_power(false); // DISPOFF+SLPIN 面板真睡眠,只关背光会有内容残影
             lv_timer_t *refr = lv_display_get_refr_timer(lv_display_get_default());
             if (refr) lv_timer_pause(refr);
@@ -908,6 +930,7 @@ bool app_registry_wake_for_notice(void) {
         lv_obj_invalidate(lv_screen_active());
         ESP_LOGI(TAG, "Screen woken for visual notice; foreground unchanged");
     }
+    set_idle_level(100);
     s_last_activity_us.store(esp_timer_get_time(), std::memory_order_release);
     return true;
 }

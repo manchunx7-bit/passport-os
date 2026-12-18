@@ -59,8 +59,20 @@ static int steps,fail_at,live,channels,mode,device_type,curve,gain,volume,reads,
 static int fail_step(void){return ++steps==fail_at;}
 static int bsp_i2c_init(void){return fail_step()?ESP_FAIL:ESP_OK;}
 static void *bsp_i2c_bus(void){return NULL;}
-typedef struct audio_codec_ctrl_if_t {int (*write_reg)(const struct audio_codec_ctrl_if_t*,int,int,const void*,int);} audio_codec_ctrl_if_t;
-static int reset_reg(const audio_codec_ctrl_if_t *a,int b,int c,const void*d,int e){(void)a;(void)b;(void)c;(void)d;(void)e;return 0;}
+typedef struct audio_codec_ctrl_if_t {
+ int (*write_reg)(const struct audio_codec_ctrl_if_t*,int,int,const void*,int);
+ int (*read_reg)(const struct audio_codec_ctrl_if_t*,int,int,void*,int);
+} audio_codec_ctrl_if_t;
+static uint8_t regs[256];
+static int read_failures, sequences;
+static int reset_reg(const audio_codec_ctrl_if_t *a,int b,int c,const void*d,int e){
+ (void)a;assert(c==1&&e==1);regs[b]=*(const uint8_t*)d;if(b==0x32)++sequences;return 0;
+}
+static int read_reg(const audio_codec_ctrl_if_t *a,int b,int c,void*d,int e){
+ (void)a;assert(c==1&&e==1);
+ if(read_failures){--read_failures;return -1;}
+ *(uint8_t*)d=regs[b]&(b==0x0e?0x7f:0xff);return 0;
+}
 typedef int audio_codec_data_if_t,audio_codec_if_t,audio_codec_gpio_if_t;
 typedef struct {int port,addr;void *bus_handle;} audio_codec_i2c_cfg_t;
 typedef struct {int port;i2s_chan_handle_t tx_handle,rx_handle;} audio_codec_i2s_cfg_t;
@@ -73,7 +85,7 @@ typedef struct {
  struct {int data_bit_width,slot_bit_width,slot_mode,slot_mask,ws_width;bool ws_pol,bit_shift,left_align,big_endian,bit_order_lsb;}slot_cfg;
  struct {int mclk,bclk,ws,dout,din;struct {bool mclk_inv,bclk_inv,ws_inv;}invert_flags;}gpio_cfg;
 }i2s_std_config_t;
-static audio_codec_ctrl_if_t ctrl={reset_reg};static int data,gpio,codec,dev;
+static audio_codec_ctrl_if_t ctrl={reset_reg,read_reg};static int data,gpio,codec,dev;
 static const audio_codec_ctrl_if_t *audio_codec_new_i2c_ctrl(const audio_codec_i2c_cfg_t*c){(void)c;if(fail_step())return NULL;live++;return &ctrl;}
 static int i2s_new_channel(const i2s_chan_config_t*c,i2s_chan_handle_t *tx,i2s_chan_handle_t *rx){
  assert(c->dma_desc_num==4 || c->dma_desc_num==6);if(fail_step())return ESP_FAIL;
@@ -118,7 +130,9 @@ int main(void){
   assert((bsp_audio_write(NULL,0)==ESP_OK)==!!(channels&1));
   assert(bsp_audio_set_format(24000,16,1)==ESP_OK);
   const int live_before_sleep=live;
+  sequences=0;read_failures=1;
   bsp_audio_prepare_sleep();assert(!s_opened&&live==live_before_sleep);
+  assert(sequences==2&&regs[0x45]==1&&regs[0x0d]==0xfc);
   control_unlock(); /* host fixture resumes only to exercise cleanup */
   bsp_audio_deinit();bsp_audio_deinit();assert(!live && !channels);
   for(int failure=1;failure<=init_steps;failure++){

@@ -17,6 +17,9 @@ esp_err_t bsp_battery_init(void);
 // contradictory readings return -1; voltage is never converted into a fake SOC.
 int bsp_battery_soc(void);
 void bsp_battery_poll(void);
+
+// Terminal shutdown only. Prevent further polls until reset.
+esp_err_t bsp_battery_prepare_sleep(void);
 void bsp_battery_log_status(void);
 
 // 电池电压 mV;读失败返回 -1。

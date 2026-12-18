@@ -221,6 +221,21 @@ fail:
     return e;
 }
 
+esp_err_t bsp_battery_prepare_sleep(void) {
+    if (!s_poll_lock || xSemaphoreTake(s_poll_lock, pdMS_TO_TICKS(600)) != pdTRUE)
+        return ESP_ERR_INVALID_STATE;
+    // Retain the lock until deep sleep: a concurrent poll would wake the gauge.
+    uint8_t config;
+    for (int i = 0; i < 2; ++i) {
+        if (cw_read(CW_REG_CONFIG, &config, 1) != 0 ||
+            cw_write(CW_REG_CONFIG, (config & 0x0F) | CW_CONFIG_SLEEP) != 0) continue;
+        vTaskDelay(pdMS_TO_TICKS(5) + 1);
+        if (cw_read(CW_REG_CONFIG, &config, 1) == 0 && (config & 0xF0) == CW_CONFIG_SLEEP)
+            return ESP_OK;
+    }
+    return ESP_FAIL;
+}
+
 void bsp_battery_poll(void) {
     if (!s_poll_lock || xSemaphoreTake(s_poll_lock, pdMS_TO_TICKS(200)) != pdTRUE) return;
     uint8_t soc[2] = {0}, voltage[2] = {0};

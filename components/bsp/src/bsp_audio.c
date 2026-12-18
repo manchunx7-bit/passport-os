@@ -264,6 +264,31 @@ void bsp_audio_deinit(void) {
     control_unlock();
 }
 
+// ES8311 terminal suspend sequence from FoloToy ai-passport BSP (b2c65ce).
+// The feedback worker may already have deleted the normal codec handles.
+static bool suspend_codec(const audio_codec_ctrl_if_t *ctrl) {
+    static const uint8_t seq[][2] = {
+        {0x32,0}, {0x17,0}, {0x0E,0xFF}, {0x12,2}, {0x14,0},
+        {0x0D,0xFA}, {0x15,0}, {0x02,0x10}, {0,0}, {0,0x1F},
+        {1,0x30}, {1,0}, {0x45,1}, {0x0D,0xFC}, {2,0}
+    };
+    static const uint8_t check[][2] = {
+        {0,0x1F}, {1,0}, {0x0D,0xFC}, {0x0E,0x7F}, {0x12,2}, {0x45,1}
+    };
+    for (size_t i = 0; i < sizeof(seq)/sizeof(seq[0]); ++i) {
+        uint8_t value = seq[i][1];
+        if (ctrl->write_reg(ctrl, seq[i][0], 1, &value, 1) != 0) return false;
+    }
+    for (size_t i = 0; i < sizeof(check)/sizeof(check[0]); ++i) {
+        const uint8_t reg = check[i][0];
+        uint8_t actual = 0;
+        if (ctrl->read_reg(ctrl, reg, 1, &actual, 1) != 0) return false;
+        if (reg == 0x0E) actual &= 0x7F; // Undefined high bit varies across boards.
+        if (actual != check[i][1]) return false;
+    }
+    return true;
+}
+
 void bsp_audio_prepare_sleep(void) {
     // Do not free objects that an audio worker may still reference. Closing
     // powers down ES8311; keeping the lock prevents a late worker reopening it.
@@ -271,6 +296,20 @@ void bsp_audio_prepare_sleep(void) {
     control_lock();
     if (s_dev) esp_codec_dev_close(s_dev);
     s_opened = false;
+    if (s_tx) i2s_channel_disable(s_tx);
+    if (s_rx) i2s_channel_disable(s_rx);
+    const audio_codec_ctrl_if_t *ctrl = s_ctrl;
+    if (!ctrl && bsp_i2c_init() == ESP_OK) {
+        ctrl = audio_codec_new_i2c_ctrl(&(audio_codec_i2c_cfg_t){
+            .port = BSP_I2C_PORT, .addr = BSP_I2C_ES8311_ADDR << 1,
+            .bus_handle = bsp_i2c_bus(),
+        });
+    }
+    if (!ctrl || !suspend_codec(ctrl)) {
+        vTaskDelay(pdMS_TO_TICKS(5) + 1);
+        if (!ctrl || !suspend_codec(ctrl)) ESP_LOGW(TAG, "ES8311 suspend unconfirmed");
+    }
+    if (ctrl && !s_ctrl) audio_codec_delete_ctrl_if(ctrl);
 }
 
 static esp_err_t set_format(uint32_t hz, uint8_t bits, uint8_t ch) {
