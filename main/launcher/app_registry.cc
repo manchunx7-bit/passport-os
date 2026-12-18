@@ -57,10 +57,7 @@ extern const passport_app_t g_lists_app;
 
 namespace {
 
-// 应用板块(Launcher 轮播)里展示的应用。
-// 首页(APP_ID_HOME)**不在这里** —— 它是底座而非一张卡,改由
-// app_registry_get_by_id() 单独寻址,这样 switch_to(APP_ID_HOME) 才不会找不到而黑屏。
-// AI设备(AI设备/Codex 陪伴精灵)已于 2026-09-12 移除,见 docs/app-review-2026-09-12.md。
+// 应用的显示、开关、语音入口和资源需求由描述符定义。
 const passport_app_t *s_apps[] = {
     &g_xiaozhi_app,
     &g_radio_app,
@@ -78,6 +75,8 @@ const passport_app_t *s_apps[] = {
     &g_game_app,
     &g_sound_jump_app,
     &g_settings_app,   // 设置放最后(应用惯用收尾位置)
+    &g_home_app,
+    &g_wifi_app,
 };
 
 constexpr size_t kAppCount = sizeof(s_apps) / sizeof(s_apps[0]);
@@ -88,8 +87,9 @@ bool disabled(passport_app_id_t id) {
 }
 
 bool feedback_allowed(passport_app_id_t id) {
-    return id == APP_ID_HOME || id == APP_ID_LAUNCHER || id == APP_ID_SETTINGS ||
-           id == APP_ID_WIFI || id == APP_ID_STOPWATCH || id == APP_ID_POMODORO || id == APP_ID_TETRIS || id == APP_ID_REMINDERS || id == APP_ID_LISTS;
+    if (id == APP_ID_LAUNCHER) return true;
+    const passport_app_t *app = app_registry_get_by_id(id);
+    return app && app->allow_toast;
 }
 std::atomic<passport_app_id_t> s_active_id{APP_ID_LAUNCHER};
 std::atomic<passport_app_id_t> s_setup_back_target{APP_ID_HOME};
@@ -120,19 +120,9 @@ struct SwitchGuard {
 // 桌面/首页/设置等待机前台放宽到 MAX modem sleep(下行延迟可到 ~1s,对
 // 天气/SNTP/上传服务无感),是待机电流的最大单项优化。
 WifiPowerSaveLevel power_save_level_for(passport_app_id_t id) {
-    switch (id) {
-        case APP_ID_RADIO:
-        case APP_ID_PODCAST:
-        case APP_ID_AUDIOBOOK:
-        case APP_ID_QQ_MUSIC:
-        case APP_ID_NETEASE:
-        case APP_ID_VOICE:
-        case APP_ID_XIAOZHI:
-        case APP_ID_MUSE:
-            return WifiPowerSaveLevel::BALANCED;
-        default:
-            return WifiPowerSaveLevel::LOW_POWER;
-    }
+    const passport_app_t *app = app_registry_get_by_id(id);
+    return app && app->streaming ? WifiPowerSaveLevel::BALANCED
+                                 : WifiPowerSaveLevel::LOW_POWER;
 }
 
 // 收音机/小智/Muse 的 TLS、解码与音频缓冲需要大块连续内存。C3 无 PSRAM,
@@ -161,17 +151,10 @@ struct HeapNeed {
 #endif
 constexpr size_t kTlsRxRecordBytes = CONFIG_MBEDTLS_SSL_IN_CONTENT_LEN + 1024;
 HeapNeed heap_need(passport_app_id_t id) {
-    switch (id) {
-        case APP_ID_PODCAST:
-        case APP_ID_AUDIOBOOK:
-        case APP_ID_RADIO: return {24 * 1024, 48 * 1024};
-        // Same MP3 decoder as Radio; logged-in requests add TLS only while it is closed.
-        case APP_ID_QQ_MUSIC:
-        case APP_ID_NETEASE: return {24 * 1024, 48 * 1024};
-        case APP_ID_XIAOZHI: return {16 * 1024, 64 * 1024};
-        case APP_ID_MUSE: return {12 * 1024 + kTlsRxRecordBytes, 44 * 1024 + kTlsRxRecordBytes};
-        default: return {0, 0};
-    }
+    const auto *app = app_registry_get_by_id(id);
+    if (!app) return {0, 0};
+    const size_t tls = id == APP_ID_MUSE ? kTlsRxRecordBytes : 0;
+    return {app->heap_largest_kb * 1024u + tls, app->heap_free_kb * 1024u + tls};
 }
 
 // 进入重型应用时记下分配失败计数;离开时若计数增加,说明该会话已在缺内存
@@ -182,8 +165,8 @@ bool s_heap_strained = false;
 bool s_fresh_heap = false;
 
 bool heavy_app(passport_app_id_t id) {
-    return id == APP_ID_RADIO || id == APP_ID_PODCAST || id == APP_ID_AUDIOBOOK ||
-           id == APP_ID_NETEASE || id == APP_ID_QQ_MUSIC || id == APP_ID_XIAOZHI || id == APP_ID_MUSE;
+    const HeapNeed need = heap_need(id);
+    return need.largest > 0 || need.free > 0;
 }
 
 // 在旧应用 stop() 之后调用:此时测到的才是新应用可用的堆。
@@ -384,21 +367,21 @@ void app_registry_init(void) {
 }
 
 size_t app_registry_get_count(void) {
-    return kAppCount - __builtin_popcount(s_disabled.load());
+    size_t count = 0;
+    const auto mask = s_disabled.load();
+    for (const auto *app : s_apps)
+        if (app->in_launcher && !(mask & (1u << app->id))) ++count;
+    return count;
 }
 
 const passport_app_t *app_registry_get_by_index(size_t index) {
     for (const auto *app : s_apps) {
-        if (!disabled(app->id) && index-- == 0) return app;
+        if (app->in_launcher && !disabled(app->id) && index-- == 0) return app;
     }
     return nullptr;
 }
 
 const passport_app_t *app_registry_get_by_id(passport_app_id_t id) {
-    // 首页不在 s_apps 轮播列表里,但仍必须能被 switch_to() 直接寻址。
-    // 少了这个特判,切回首页会因为找不到 app 实例而停在过渡屏(黑屏)。
-    if (id == APP_ID_HOME) return &g_home_app;
-    if (id == APP_ID_WIFI) return &g_wifi_app; // hidden system setup, never a launcher card
     for (size_t i = 0; i < kAppCount; ++i) {
         if (s_apps[i] && s_apps[i]->id == id) {
             return s_apps[i];
@@ -410,12 +393,79 @@ const passport_app_t *app_registry_get_by_id(passport_app_id_t id) {
 uint32_t app_registry_manageable_mask(void) {
     uint32_t mask = 0;
     for (const auto *app : s_apps) {
-        if (app->id != APP_ID_SETTINGS) mask |= 1u << app->id;
+        if (app->toggleable) mask |= 1u << app->id;
     }
     return mask;
 }
 
 uint32_t app_registry_disabled_mask(void) { return s_disabled.load(); }
+
+bool app_registry_enabled(passport_app_id_t id) {
+    return static_cast<unsigned>(id) < APP_ID_COUNT && !disabled(id);
+}
+
+size_t app_registry_toggle_count(void) {
+    size_t count = 0;
+    for (const passport_app_t *app : s_apps) {
+        if (app && app->toggleable && app->key && app->key[0]) ++count;
+    }
+    return count;
+}
+
+const passport_app_t *app_registry_get_toggleable(size_t index) {
+    for (const passport_app_t *app : s_apps) {
+        if (!app || !app->toggleable || !app->key || !app->key[0]) continue;
+        if (index == 0) return app;
+        --index;
+    }
+    return nullptr;
+}
+
+size_t app_registry_openable_count(void) {
+    size_t count = 0;
+    for (const passport_app_t *app : s_apps) {
+        if (app && app->openable && app_registry_enabled(app->id)) ++count;
+    }
+    return count;
+}
+
+const passport_app_t *app_registry_get_openable(size_t index) {
+    for (const passport_app_t *app : s_apps) {
+        if (!app || !app->openable || !app_registry_enabled(app->id)) continue;
+        if (index == 0) return app;
+        --index;
+    }
+    return nullptr;
+}
+
+const char *app_registry_key(passport_app_id_t id) {
+    if (id == APP_ID_LAUNCHER) return "launcher";
+    const passport_app_t *app = app_registry_get_by_id(id);
+    return app && app->key && app->key[0] ? app->key : "unknown";
+}
+
+static bool save_disabled(uint32_t mask) {
+    nvs_handle_t prefs;
+    if (nvs_open("system_prefs", NVS_READWRITE, &prefs) != ESP_OK) return false;
+    auto err = nvs_set_u32(prefs, "disabled_apps", mask);
+    if (err == ESP_OK) err = nvs_commit(prefs);
+    nvs_close(prefs);
+    if (err != ESP_OK) return false;
+    s_disabled = mask;
+    return true;
+}
+
+bool app_registry_reset_toggles(void) {
+    SwitchGuard guard;
+    if (!guard.try_take(0) || app_registry_switch_pending() || reminders::alarm_active()) return false;
+    uint32_t mask = 0;
+    for (const auto *app : s_apps)
+        if (app->toggleable && !app->default_enabled) mask |= 1u << app->id;
+    if (mask == s_disabled.load()) return true;
+    if (!save_disabled(mask)) return false;
+    if (s_active_id == APP_ID_LAUNCHER) launcher_ui_refresh_apps();
+    return true;
+}
 
 const char *app_registry_set_enabled(passport_app_id_t id, bool enabled) {
     if (static_cast<unsigned>(id) >= APP_ID_COUNT || !(app_registry_manageable_mask() & (1u << id)))
@@ -426,13 +476,7 @@ const char *app_registry_set_enabled(passport_app_id_t id, bool enabled) {
     if (app_registry_switch_pending() || reminders::alarm_active()) return "busy";
     const uint32_t bit = 1u << id;
     const uint32_t mask = enabled ? s_disabled.load() & ~bit : s_disabled.load() | bit;
-    nvs_handle_t prefs;
-    if (nvs_open("system_prefs", NVS_READWRITE, &prefs) != ESP_OK) return "save_failed";
-    auto err = nvs_set_u32(prefs, "disabled_apps", mask);
-    if (err == ESP_OK) err = nvs_commit(prefs);
-    nvs_close(prefs);
-    if (err != ESP_OK) return "save_failed";
-    s_disabled = mask;
+    if (!save_disabled(mask)) return "save_failed";
     if (!enabled && s_active_id == id) s_pending_target = APP_ID_HOME;
     if (s_active_id == APP_ID_LAUNCHER) launcher_ui_refresh_apps();
     return nullptr;

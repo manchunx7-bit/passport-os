@@ -3,6 +3,8 @@
 uint8_t settings_get_alert_volume(bool reminder){assert(reminder);return 30;}
 #include "../main/apps/reminders/reminder_core.cc"
 #include "../main/apps/reminders/reminder_mcp.cc"
+static bool reminders_enabled=true;
+extern "C" bool app_registry_enabled(passport_app_id_t id){return id!=APP_ID_REMINDERS||reminders_enabled;}
 namespace aihot {size_t tool_count(){return 0;}const char *tool_schema(size_t){return nullptr;}std::string call(const char*,const cJSON*){return {};}}
 namespace lists {size_t tool_count(){return 0;}const char *tool_schema(size_t){return nullptr;}std::string call(const char*,const cJSON*){return {};}}
 namespace device_control {size_t tool_count(){return 0;} const char *tool_schema(size_t){return nullptr;} std::string call(const char*,const cJSON*,uint64_t){return {};} }

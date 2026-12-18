@@ -1,5 +1,6 @@
 """Exercise real bounded allocator wrappers with the same link interception as IDF."""
 from pathlib import Path
+import platform
 import subprocess,tempfile
 import re
 root=Path(__file__).resolve().parents[1]

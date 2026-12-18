@@ -2,6 +2,8 @@
 #include "../main/apps/reminders/reminder_core.cc"
 #include "../main/apps/lists/list_service.cc"
 #include "../main/apps/lists/list_mcp.cc"
+static bool lists_enabled=true;
+extern "C" bool app_registry_enabled(passport_app_id_t id){return id!=APP_ID_LISTS||lists_enabled;}
 static std::string invoke(const char *name,const char *args){auto *j=cJSON_Parse(args);auto r=lists::call(name,j);cJSON_Delete(j);return r;}
 int main(){
     using namespace lists;initialize();const char *error=nullptr;uint32_t id=0;
@@ -44,6 +46,13 @@ int main(){
     assert(invoke("self.list.update",R"({"list_id":1,"revision":1,"action":"set","item_id":1,"done":"yes"})").find("\"isError\":true")!=std::string::npos);
     assert(modify(first,r.revision,Action::Delete,0,nullptr,-1,nullptr,0,&error));assert(!read(first,&r,&error));
     assert(create("replacement",nullptr,0,&id,&error)&&id>first);
+    // Disabled in Settings: the tools disappear and calls are refused.
+    assert(lists::tool_count()==3);
+    lists_enabled=false;
+    assert(lists::tool_count()==0&&lists::tool_schema(0)==nullptr);
+    assert(invoke("self.list.read","{}").find("设置中关闭")!=std::string::npos);
+    lists_enabled=true;
+    assert(lists::tool_count()==3);
     // Corrupt storage is reported instead of treated as a free slot.
     disk["list0"][0]^=1;assert(!catalog(summaries,&count,&error));
     puts("Lists: transactional batch validation, failure, reboot, revisions, stable IDs, done/edit/delete, pagination, capacity and corruption PASS");

@@ -1806,6 +1806,8 @@ const passport_app_t g_netease_app = {
     .on_key = netease::app_on_key,
     .prepare_stop = netease::app_prepare_stop,
     .on_back = netease::app_on_back,
+    .key = "netease", .in_launcher = true, .openable = true, .toggleable = true,
+    .streaming = true, .heap_largest_kb = 24, .heap_free_kb = 48,
 };
 
 // Both cards use one task, decoder and audio workspace, with serialized teardown.
@@ -1823,4 +1825,6 @@ const passport_app_t g_qq_music_app = {
     .on_key = netease::app_on_key,
     .prepare_stop = netease::app_prepare_stop,
     .on_back = netease::app_on_back,
+    .key = "qq_music", .in_launcher = true, .openable = true, .toggleable = true,
+    .streaming = true, .heap_largest_kb = 24, .heap_free_kb = 48,
 };

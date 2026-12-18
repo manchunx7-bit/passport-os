@@ -4,6 +4,7 @@
 #include "apps/home/home_weather.h"
 #include "apps/netease/netease_voice_search.h"
 #include "apps/radio/radio_catalog.h"
+#include "launcher/app_registry.h"
 #include "ui/ui_palette.h"
 #include <apps/xiaozhi/xiaozhi_ui.h>
 #include <cJSON.h>
@@ -29,7 +30,7 @@ R"({"name":"self.audio.set_volume","description":"Persist speaker volume. target
 R"({"name":"self.screen.set_brightness","description":"Change AND persist this device's screen brightness. Use exactly one of percent (absolute 10..100) or delta (signed percentage points -100..100). For brighter/dimmer without an amount use delta +10/-10. Values clamp to 10..100 to keep the display readable. Only claim saved on saved=true; report brightness_percent. Survives reboot and screen sleep/wake.","inputSchema":{"type":"object","properties":{"percent":{"type":"integer","minimum":10,"maximum":100},"delta":{"type":"integer","minimum":-100,"maximum":100}}}})",
 R"({"name":"self.settings.update","description":"Change AND persist device UI settings. theme: classic=经典绿, travel=旅行仪器, playful=像素白, neon=霓虹黑, studio=曜石工坊. screen_timeout_seconds: 0 (常亮), 15, 30, 60, 120 or 300. key_sound: enable/disable touch key clicks. Specify at least one field; only report saved on saved=true.","inputSchema":{"type":"object","properties":{"theme":{"type":"string","enum":["classic","travel","playful","neon","studio"]},"screen_timeout_seconds":{"type":"integer","enum":[0,15,30,60,120,300]},"key_sound":{"type":"boolean"}},"additionalProperties":false}})",
 R"({"name":"self.profile.update","description":"Edit AND persist the owner name and/or signature displayed on this device's Home screen (首页名片名字与个性签名). name: <=31 UTF-8 bytes (~9 Chinese chars). signature: <=95 UTF-8 bytes (~31 Chinese chars). Empty string clears the field. Keeps city, weather coordinates, portrait and share cards unchanged. Specify at least one field; clarify if ambiguous and only report saved on saved=true.","inputSchema":{"type":"object","properties":{"name":{"type":"string"},"signature":{"type":"string"}},"additionalProperties":false}})",
-R"({"name":"self.application.open","description":"Open a built-in device app on explicit request. music=音乐 (the default music app: the one used most recently, 网易云音乐 or QQ音乐; use it for 打开音乐); netease=网易云音乐; qq_music=QQ音乐; radio=城市收音机; podcast=播客; audiobook=听书; reminders=备忘提醒; lists=文字清单; pomodoro=番茄时钟; settings=设置; home=首页; launcher=应用列表; stopwatch=秒表; tetris=俄罗斯方块; sound_jump=声音跳一跳; game=你在狗叫什么; muse=Muse; voice=随身AI语音; xiaozhi=小智. Ask which app if ambiguous. Opens its screen only. Switching exits this Xiaozhi conversation after the tool reply; do not promise continued background voice control.","inputSchema":{"type":"object","properties":{"app":{"type":"string","enum":["music","netease","qq_music","radio","podcast","audiobook","reminders","lists","pomodoro","settings","home","launcher","stopwatch","tetris","sound_jump","game","muse","voice","xiaozhi"]}},"required":["app"]}})",
+nullptr, // Generated from enabled, openable apps.
 R"({"name":"self.application.set_enabled","description":"设置设备应用菜单开关，保存到设备并同步 Studio。仅当用户明确要求禁用、从菜单隐藏、重新启用或恢复到菜单时调用。打开应用或返回首页用 self.application.open。如果只说关闭而不清楚是退出还是禁用，先询问。启用后留在小智，游戏成绩保留。sound_jump=声音跳一跳/声控跳跃，game=像素游戏，tetris=俄罗斯方块，voice=随身语音，music 或 netease=网易云音乐，qq_music=QQ音乐，radio=收音机。仅 saved=true 时报告成功。","inputSchema":{"type":"object","properties":{"app":{"type":"string","enum":["music","netease","qq_music","radio","podcast","audiobook","reminders","lists","pomodoro","stopwatch","tetris","sound_jump","game","muse","voice"]},"enabled":{"type":"boolean"}},"required":["app","enabled"],"additionalProperties":false}})",
 kMusicSearch,
 kMusicPlay,kQqMusicPlay,
@@ -38,18 +39,34 @@ R"({"name":"self.podcast.play","description":"Play a podcast on this device. Use
 R"({"name":"self.audiobook.play","description":"Play an audiobook (听书/有声书/有声小说/评书) in this device's 听书 app. Use for audiobook or storytelling requests instead of podcast, music or radio tools. source=search and query=the book title for 听书三体 or 播放有声书盗墓笔记; resume for 继续听书; hot for 听一本热门有声书 or 推荐有声书. stop_after_minutes stops playback and powers off later, e.g. 半小时后停 = 30. The device searches or resumes after exiting Xiaozhi; do not promise a particular book or chapter before the app resolves it.","inputSchema":{"type":"object","properties":{"source":{"type":"string","enum":["search","resume","hot"]},"query":{"type":"string","maxLength":20},"stop_after_minutes":{"type":"integer","minimum":1,"maximum":180}},"required":["source"],"additionalProperties":false}})",
 R"({"name":"self.audiobook.shelf","description":"List up to 5 books saved on this device's audiobook shelf (听书书架) with current chapter and track count while staying in this conversation. Call before answering what is on the shelf or picking a book to resume via self.audiobook.play (source=search, query=title).","inputSchema":{"type":"object","properties":{},"additionalProperties":false}})"
 };
-struct App {const char *key; passport_app_id_t id;};
-constexpr App apps[] = {
-    {"music",APP_ID_NETEASE},{"netease",APP_ID_NETEASE},{"qq_music",APP_ID_QQ_MUSIC},{"radio",APP_ID_RADIO},{"podcast",APP_ID_PODCAST},{"audiobook",APP_ID_AUDIOBOOK},{"reminders",APP_ID_REMINDERS},
-    {"lists",APP_ID_LISTS},{"pomodoro",APP_ID_POMODORO},{"settings",APP_ID_SETTINGS},{"home",APP_ID_HOME},
-    {"launcher",APP_ID_LAUNCHER},{"stopwatch",APP_ID_STOPWATCH},{"tetris",APP_ID_TETRIS},
-    {"sound_jump",APP_ID_SOUND_JUMP},{"game",APP_ID_GAME},{"muse",APP_ID_MUSE},
-    {"voice",APP_ID_VOICE},{"xiaozhi",APP_ID_XIAOZHI}
+constexpr size_t kToolCount = sizeof(schemas) / sizeof(schemas[0]);
+constexpr const char *tool_names[] = {
+    "self.pomodoro.control",
+    "self.device.get_status",
+    "self.audio.set_volume",
+    "self.screen.set_brightness",
+    "self.settings.update",
+    "self.profile.update",
+    "self.application.open",
+    "self.application.set_enabled",
+    "self.music.search",
+    "self.music.play",
+    "self.qq_music.play",
+    "self.radio.play",
+    "self.podcast.play",
+    "self.audiobook.play",
+    "self.audiobook.shelf",
 };
-const char *app_key(passport_app_id_t id) {
-    for (const auto &app : apps) if (app.id == id) return app.key;
-    return "unknown";
-}
+constexpr passport_app_id_t tool_owners[] = {
+    APP_ID_POMODORO,
+    APP_ID_COUNT, APP_ID_COUNT, APP_ID_COUNT, APP_ID_COUNT, APP_ID_COUNT,
+    APP_ID_COUNT,
+    APP_ID_COUNT, APP_ID_NETEASE, APP_ID_NETEASE, APP_ID_QQ_MUSIC, APP_ID_RADIO,
+    APP_ID_PODCAST, APP_ID_AUDIOBOOK, APP_ID_AUDIOBOOK,
+};
+static_assert(sizeof(tool_names) / sizeof(tool_names[0]) == kToolCount, "tool name table out of sync");
+static_assert(sizeof(tool_owners) / sizeof(tool_owners[0]) == kToolCount, "tool owner table out of sync");
+constexpr size_t kApplicationOpenIndex = 6;
 using Json = std::unique_ptr<cJSON, decltype(&cJSON_Delete)>;
 std::string print(cJSON *value) {
     char *raw=cJSON_PrintUnformatted(value);
@@ -170,16 +187,71 @@ std::string shelf_query(const cJSON *args) {
     return reply(value.get(), false);
 }
 }
-size_t tool_count(){return sizeof(schemas)/sizeof(schemas[0]);}
-const char *tool_schema(size_t index){
-    if (index>=tool_count()) return nullptr;
-    const char *schema=schemas[index];
-    if (default_music_app()!=APP_ID_QQ_MUSIC) return schema;
-    return schema==kMusicSearch?kMusicSearchQqDefault:schema==kMusicPlay?kMusicPlayQqDefault:
-           schema==kQqMusicPlay?kQqMusicPlayDefault:schema;
+static passport_app_id_t available_music_app() {
+    const auto preferred = default_music_app();
+    if (app_registry_enabled(preferred)) return preferred;
+    const auto other = preferred == APP_ID_QQ_MUSIC ? APP_ID_NETEASE : APP_ID_QQ_MUSIC;
+    return app_registry_enabled(other) ? other : APP_ID_COUNT;
+}
+bool tool_enabled(size_t index) {
+    return tool_owners[index] == APP_ID_COUNT || app_registry_enabled(tool_owners[index]);
+}
+std::string application_schema() {
+    std::string enum_values = "\"launcher\"";
+    std::string labels = "launcher=应用列表";
+    if (available_music_app() != APP_ID_COUNT) {
+        enum_values += ",\"music\"";
+        labels += "; music=默认音乐";
+    }
+    for (size_t i = 0; i < app_registry_openable_count(); ++i) {
+        const passport_app_t *app = app_registry_get_openable(i);
+        if (!app || !app->key) continue;
+        enum_values += ",\"";
+        enum_values += app->key;
+        enum_values += '"';
+        labels += "; ";
+        labels += app->key;
+        labels += '=';
+        labels += app->name ? app->name : app->key;
+    }
+    return R"({"name":"self.application.open","description":"Open an enabled built-in device app on explicit request. Available: )" +
+        labels +
+        R"(. Ask which app if ambiguous. Opens its screen only. Switching exits this Xiaozhi conversation after the tool reply; do not promise continued background voice control.","inputSchema":{"type":"object","properties":{"app":{"type":"string","enum":[)" +
+        enum_values + R"(]}},"required":["app"]}})";
+}
+std::string s_application_schema;
+size_t tool_count() {
+    size_t count = 0;
+    for (size_t i = 0; i < kToolCount; ++i) if (tool_enabled(i)) ++count;
+    return count;
+}
+const char *tool_schema(size_t index) {
+    for (size_t i = 0; i < kToolCount; ++i) {
+        if (!tool_enabled(i)) continue;
+        if (index == 0) {
+            if (i == kApplicationOpenIndex) {
+                s_application_schema = application_schema();
+                return s_application_schema.c_str();
+            }
+            const char *schema = schemas[i];
+            if (available_music_app() != APP_ID_QQ_MUSIC) return schema;
+            return schema == kMusicSearch ? kMusicSearchQqDefault : schema == kMusicPlay ? kMusicPlayQqDefault :
+                   schema == kQqMusicPlay ? kQqMusicPlayDefault : schema;
+        }
+        --index;
+    }
+    return nullptr;
+}
+passport_app_id_t tool_owner(const char *name) {
+    for (size_t i = 0; i < kToolCount; ++i)
+        if (!std::strcmp(name, tool_names[i])) return tool_owners[i];
+    return APP_ID_COUNT;
 }
 std::string call(const char *name,const cJSON *args,uint64_t token) {
     Request request;
+    const passport_app_id_t owner = tool_owner(name);
+    if (owner != APP_ID_COUNT && !app_registry_enabled(owner))
+        return fail("该应用已在设置中关闭，请先在设置里开启");
     if (!std::strcmp(name,"self.device.get_status")) request.action=Action::Status;
     else if (!std::strcmp(name,"self.audio.set_volume")) request.action=Action::Volume;
     else if (!std::strcmp(name,"self.screen.set_brightness")) request.action=Action::Brightness;
@@ -283,10 +355,24 @@ std::string call(const char *name,const cJSON *args,uint64_t token) {
     } else if (request.action==Action::Open || request.action==Action::AppEnabled) {
         const auto *app=cJSON_GetObjectItemCaseSensitive(args,"app");
         if (!cJSON_IsString(app)) return fail("请明确应用名称");
-        for (const auto &candidate:apps) if (!std::strcmp(app->valuestring,candidate.key)) request.app=candidate.id;
-        if (request.app==APP_ID_COUNT) return fail("设备没有这个应用，请选择内置应用");
-        // Opening plain "music" follows the most recently used music app.
-        if (request.action==Action::Open && !std::strcmp(app->valuestring,"music")) request.app=default_music_app();
+        if (!std::strcmp(app->valuestring, "launcher")) request.app = APP_ID_LAUNCHER;
+        if (!std::strcmp(app->valuestring, "music"))
+            request.app = request.action == Action::Open ? available_music_app() : APP_ID_NETEASE;
+        const bool opening = request.action == Action::Open;
+        const size_t count = opening ? app_registry_openable_count() : app_registry_toggle_count();
+        for (size_t i = 0; i < count && request.app == APP_ID_COUNT; ++i) {
+            const auto *candidate = opening ? app_registry_get_openable(i) : app_registry_get_toggleable(i);
+            if (candidate && candidate->key && !std::strcmp(app->valuestring, candidate->key))
+                request.app = candidate->id;
+        }
+        if (opening && request.app == APP_ID_COUNT) {
+            for (size_t i = 0; i < app_registry_toggle_count(); ++i) {
+                const auto *item = app_registry_get_toggleable(i);
+                if (item && !std::strcmp(app->valuestring, item->key) && !app_registry_enabled(item->id))
+                    return fail("该应用已禁用，请先在设置中开启");
+            }
+        }
+        if (request.app == APP_ID_COUNT) return fail("设备没有这个应用");
         if (request.action==Action::AppEnabled) {
             const auto *enabled=cJSON_GetObjectItemCaseSensitive(args,"enabled");
             if (!cJSON_IsBool(enabled)) return fail("请明确要启用还是禁用");
@@ -404,7 +490,7 @@ std::string call(const char *name,const cJSON *args,uint64_t token) {
     }
     Json value(cJSON_CreateObject(),cJSON_Delete);
     if (request.action==Action::AppEnabled) {
-        cJSON_AddStringToObject(value.get(),"app",app_key(request.app));
+        cJSON_AddStringToObject(value.get(),"app",app_registry_key(request.app));
         cJSON_AddBoolToObject(value.get(),"enabled",request.enabled);
         cJSON_AddBoolToObject(value.get(),"saved",true);
         return reply(value.get(),false);
@@ -429,12 +515,12 @@ std::string call(const char *name,const cJSON *args,uint64_t token) {
         cJSON_AddNumberToObject(value.get(),"applied_brightness_percent",result.applied_brightness);
         cJSON_AddBoolToObject(value.get(),"limited_by_low_battery",true);
     }
-    cJSON_AddStringToObject(value.get(),"current_app",app_key(result.app));
-    cJSON_AddStringToObject(value.get(),"default_music",default_music_app()==APP_ID_QQ_MUSIC?"qq_music":"netease");
+    cJSON_AddStringToObject(value.get(),"current_app",app_registry_key(result.app));
+    cJSON_AddStringToObject(value.get(),"default_music",app_registry_key(available_music_app()));
     if (request.action==Action::Open || request.action==Action::Handover) {
         const bool handover=request.action==Action::Handover;
         cJSON_AddBoolToObject(value.get(),"accepted",true);
-        cJSON_AddStringToObject(value.get(),"target_app",app_key(handover?request.handover.app:request.app));
+        cJSON_AddStringToObject(value.get(),"target_app",app_registry_key(handover?request.handover.app:request.app));
         cJSON_AddStringToObject(value.get(),"state","switch_after_tool_response");
         if (handover) {
             // The app resolves the request after login or directory lookup; nothing plays yet.

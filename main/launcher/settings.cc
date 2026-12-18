@@ -36,9 +36,10 @@ constexpr char kNvsNamespace[] = "system_prefs";
 constexpr uint8_t kVolumeStep = 10;
 constexpr uint8_t kBrightness[] = {20, 40, 60, 80, 100};
 constexpr uint16_t kTimeouts[] = {0, 15, 30, 60, 120, 300};
-constexpr size_t kRowCount = 12;
+constexpr size_t kRowCount = 13;
+constexpr size_t kAppsRow = 11, kMaxAppRows = APP_ID_COUNT, kVisibleRows = 7;
 constexpr size_t kVoiceRow = 8;
-constexpr size_t kPomodoroRow = 9, kReminderRow = 10, kResetRow = 11;
+constexpr size_t kPomodoroRow = 9, kReminderRow = 10, kResetRow = 12;
 std::atomic<uint8_t> s_alert_volumes[2]{UI_SFX_ALARM_VOLUME, UI_SFX_ALARM_VOLUME};
 std::atomic<bool> s_voice_tap{false};
 
@@ -78,6 +79,46 @@ T next_value(const T (&values)[N], T current) {
         if (values[i] > current) return values[i];
     }
     return values[0];
+}
+
+bool s_apps_open = false;
+size_t s_apps_selected = 0;
+size_t s_app_count = 0;
+passport_app_id_t s_app_ids[kMaxAppRows] = {};
+lv_obj_t *s_apps_screen;
+lv_obj_t *s_apps_rows[kMaxAppRows];
+lv_obj_t *s_apps_names[kMaxAppRows];
+lv_obj_t *s_apps_values[kMaxAppRows];
+lv_obj_t *s_apps_hint, *s_apps_help;
+ui_pixel_battery_t s_apps_battery{};
+lv_obj_t *s_apps_wifi_bars[3] = {nullptr, nullptr, nullptr};
+size_t first_visible(size_t selected, size_t count) {
+    if (count <= kVisibleRows || selected < kVisibleRows) return 0;
+    return std::min(selected - (kVisibleRows - 1), count - kVisibleRows);
+}
+
+void wifi_status(int *bars, uint32_t *color) {
+    *bars = 0;
+    *color = UI_TEXT_DIM;
+    if (!WifiManager::GetInstance().IsConnected()) return;
+    const int rssi = WifiManager::GetInstance().GetRssi();
+    *bars = rssi >= -60 ? 3 : (rssi >= -75 ? 2 : 1);
+    *color = UI_TEXT;
+}
+
+void dispose_apps_ui() {
+    lv_obj_t *screen = s_apps_screen;
+    s_apps_screen = nullptr;
+    s_apps_open = false;
+    s_apps_hint = s_apps_help = nullptr;
+    s_apps_battery = {};
+    for (size_t i = 0; i < kMaxAppRows; ++i) {
+        s_apps_rows[i] = nullptr;
+        s_apps_names[i] = nullptr;
+        s_apps_values[i] = nullptr;
+    }
+    s_apps_wifi_bars[0] = s_apps_wifi_bars[1] = s_apps_wifi_bars[2] = nullptr;
+    if (screen) lv_obj_delete(screen);
 }
 
 void save_all() {
@@ -190,11 +231,15 @@ void refresh_ui() {
                       unsigned(settings_get_alert_volume(row == kReminderRow)));
         lv_label_set_text(s_values[row], value);
     }
+    const uint32_t manageable = app_registry_manageable_mask();
+    snprintf(value, sizeof(value), "%d/%d", __builtin_popcount(manageable & ~app_registry_disabled_mask()),
+             __builtin_popcount(manageable));
+    lv_label_set_text(s_values[kAppsRow], value);
     lv_label_set_text(s_values[kResetRow], s_reset_pending ? "再次确定" : "恢复");
     static const char *hints[kRowCount] = {
         "确定后上下调音量", "长按下键满亮两分钟",
         "确定切换熄屏时间", "确定切换主题",
-        "轻触反馈", "手机配网、资料与名片", "设备选网与已存网络", "查看网络、时间与电量", "确定切换上键录音方式", "确定后上下调音量", "确定后上下调音量", "仅恢复设备设置"
+        "轻触反馈", "手机配网、资料与名片", "设备选网与已存网络", "查看网络、时间与电量", "确定切换上键录音方式", "确定后上下调音量", "确定后上下调音量", "选择要开启的应用", "仅恢复设备设置"
     };
     lv_obj_set_flag(s_confirm, LV_OBJ_FLAG_HIDDEN, !s_reset_pending);
     lv_obj_set_flag(s_help, LV_OBJ_FLAG_HIDDEN, s_reset_pending);
@@ -212,6 +257,28 @@ void refresh_ui() {
         wifi_col = UI_TEXT;
     }
     ui_pixel_wifi_bars_set(s_wifi_bars, bars, wifi_col);
+}
+
+void refresh_apps_ui() {
+    if (!s_apps_screen || !s_app_count) return;
+    const size_t first = first_visible(s_apps_selected, s_app_count);
+    for (size_t i = 0; i < s_app_count; ++i) {
+        const bool selected = i == s_apps_selected;
+        lv_obj_set_flag(s_apps_rows[i], LV_OBJ_FLAG_HIDDEN, i < first || i >= first + kVisibleRows);
+        if (i >= first) lv_obj_set_y(s_apps_rows[i], 38 + static_cast<int>(i - first) * 29);
+        ui_pixel_bg_color(s_apps_rows[i], selected ? UI_ACCENT : UI_BG);
+        ui_pixel_text_color(s_apps_names[i], selected ? UI_ON_ACCENT : UI_TEXT);
+        ui_pixel_text_color(s_apps_values[i], selected ? UI_ON_ACCENT : UI_TEXT_DIM);
+        lv_label_set_text(s_apps_values[i],
+                          app_registry_enabled(s_app_ids[i]) ? "开" : "关");
+    }
+    ui_pixel_label_set_text(s_apps_help, "确定开启或关闭此应用");
+    ui_pixel_label_set_text(s_apps_hint, "上下选择 · 确定切换");
+
+    int bars = 0;
+    uint32_t wifi_col = UI_TEXT_DIM;
+    wifi_status(&bars, &wifi_col);
+    ui_pixel_wifi_bars_set(s_apps_wifi_bars, bars, wifi_col);
 }
 
 void draw_neon_focus(lv_event_t *event) {
@@ -252,7 +319,7 @@ void create_ui() {
     s_seen_sel = kRowCount;
 
     static const char *labels[kRowCount] = {
-        "音量", "屏幕亮度", "自动熄屏", "外观主题", "按键音效", "手机设置", "无线网络", "网络与时间", "随身语音", "番茄钟音量", "提醒音量", "恢复默认"
+        "音量", "屏幕亮度", "自动熄屏", "外观主题", "按键音效", "手机设置", "无线网络", "网络与时间", "随身语音", "番茄钟音量", "提醒音量", "应用开关", "恢复默认"
     };
     for (size_t i = 0; i < kRowCount; ++i) {
         const int y = 38 + static_cast<int>(i) * 29;
@@ -301,11 +368,78 @@ void create_ui() {
     if (studio) lv_obj_set_style_radius(s_confirm, 8, 0);
     auto *question = ui_pixel_label(s_confirm, "恢复默认设置？", &ui_font_20, UI_DANGER);
     lv_obj_set_pos(question, 14, 14); lv_obj_set_width(question, 188);
-    auto *consequence = ui_pixel_label(s_confirm, "音量、亮度设为 80%\n60 秒自动熄屏\n主题恢复经典绿\n按键音效开启\n电脑配对将清除\nWi-Fi 与个人资料保留\n上下键取消", &buddy_font_16, UI_TEXT);
+    auto *consequence = ui_pixel_label(s_confirm, "音量、亮度设为 80%\n60 秒自动熄屏\n主题恢复经典绿\n按键音效和应用全开\n电脑配对将清除\nWi-Fi 与个人资料保留\n上下键取消", &buddy_font_16, UI_TEXT);
     lv_obj_set_pos(consequence, 14, 52); lv_obj_set_width(consequence, 188);
     lv_obj_set_style_text_line_space(consequence, 5, 0);
 
     refresh_ui();
+}
+
+void create_apps_ui() {
+    s_apps_screen = lv_obj_create(nullptr);
+    lv_obj_clear_flag(s_apps_screen, LV_OBJ_FLAG_SCROLLABLE);
+    ui_pixel_background(s_apps_screen);
+
+    lv_obj_t *top = ui_pixel_top_bar(s_apps_screen);
+    ui_pixel_wifi_bars_create(top, UI_STATUS_WIFI_X, 18, s_apps_wifi_bars);
+    lv_obj_t *title = ui_pixel_label(top, "应用开关", &buddy_font_16, UI_TEXT);
+    lv_obj_align(title, LV_ALIGN_LEFT_MID, 42, 0);
+    s_apps_battery = ui_pixel_battery_create(top, UI_STATUS_BATTERY_X, 6, UI_TEXT,
+                                             &lv_font_montserrat_14);
+    ui_pixel_battery_set(&s_apps_battery, bsp_battery_soc());
+
+    for (size_t i = 0; i < s_app_count; ++i) {
+        const passport_app_t *app = app_registry_get_by_id(s_app_ids[i]);
+        s_apps_rows[i] = lv_obj_create(s_apps_screen);
+        lv_obj_set_size(s_apps_rows[i], 216, 27);
+        lv_obj_set_pos(s_apps_rows[i], 12, 38 + static_cast<int>(i) * 29);
+        lv_obj_set_style_radius(s_apps_rows[i], ui_theme_is_studio() ? 6 : 0, 0);
+        lv_obj_set_style_bg_color(s_apps_rows[i], lv_color_hex(UI_PAPER), 0);
+        lv_obj_set_style_bg_opa(s_apps_rows[i], LV_OPA_COVER, 0);
+        lv_obj_set_style_border_width(s_apps_rows[i], 0, 0);
+        lv_obj_set_style_border_color(s_apps_rows[i], lv_color_hex(UI_BORDER), 0);
+        lv_obj_set_style_pad_hor(s_apps_rows[i], 12, 0);
+        lv_obj_set_style_pad_ver(s_apps_rows[i], 0, 0);
+        lv_obj_clear_flag(s_apps_rows[i], LV_OBJ_FLAG_SCROLLABLE);
+        if (ui_theme_get() == UI_THEME_NEON)
+            lv_obj_add_event_cb(s_apps_rows[i], draw_neon_focus, LV_EVENT_DRAW_MAIN, nullptr);
+
+        s_apps_names[i] = ui_pixel_label(s_apps_rows[i],
+                                         app && app->name ? app->name : "",
+                                         &buddy_font_16, UI_TEXT);
+        lv_obj_align(s_apps_names[i], LV_ALIGN_LEFT_MID, 0, 0);
+
+        s_apps_values[i] = ui_pixel_label(s_apps_rows[i], "", &buddy_font_16, UI_SKY_DARK);
+        lv_obj_align(s_apps_values[i], LV_ALIGN_RIGHT_MID, 0, 0);
+    }
+
+    s_apps_help = ui_pixel_label(s_apps_screen, "", &buddy_font_16, UI_TEXT_DIM);
+    lv_obj_set_pos(s_apps_help, 24, 244); lv_obj_set_size(s_apps_help, 192, 22);
+    lv_label_set_long_mode(s_apps_help, LV_LABEL_LONG_DOT);
+    s_apps_hint = ui_pixel_footer(s_apps_screen, "", "长按确定返回", &buddy_font_16);
+    refresh_apps_ui();
+}
+
+void open_apps_menu() {
+    bsp_lvgl_lock(-1);
+    s_apps_selected = 0;
+    s_app_count = std::min(app_registry_toggle_count(), kMaxAppRows);
+    for (size_t i = 0; i < s_app_count; ++i) {
+        const passport_app_t *app = app_registry_get_toggleable(i);
+        s_app_ids[i] = app ? app->id : APP_ID_COUNT;
+    }
+    create_apps_ui();
+    s_apps_open = true;
+    lv_scr_load(s_apps_screen);
+    bsp_lvgl_unlock();
+}
+
+void close_apps_menu() {
+    bsp_lvgl_lock(-1);
+    if (s_screen) lv_scr_load(s_screen);
+    dispose_apps_ui();
+    if (s_screen) refresh_ui();
+    bsp_lvgl_unlock();
 }
 
 void settings_init() {
@@ -322,6 +456,10 @@ void settings_start() {
     if (!s_battery_timer) s_battery_timer = lv_timer_create([](lv_timer_t *) {
         if (s_screen && app_registry_screen_is_on()) {
             ui_pixel_battery_set(&s_battery, bsp_battery_soc());
+            if (s_apps_screen) {
+                ui_pixel_battery_set(&s_apps_battery, bsp_battery_soc());
+                refresh_apps_ui();
+            }
             ui_pixel_label_set_text(s_values[kVoiceRow], s_voice_tap ? "点按切换" : "按住说话");
         }
     }, 5000, nullptr);
@@ -337,6 +475,7 @@ void settings_stop() {
     }
     bsp_lvgl_lock(-1);
     if (s_battery_timer) {lv_timer_delete(s_battery_timer);s_battery_timer = nullptr;}
+    if (s_apps_screen) dispose_apps_ui();
     if (s_screen) {
         lv_obj_delete(s_screen);
         s_screen = nullptr;
@@ -359,6 +498,29 @@ void settings_on_key(uint8_t btn, app_btn_event_t event, uint16_t) {
     }
     if (network_diagnostics_active()) {
         if (btn == BSP_BTN_OK && event == BTN_EVT_CLICK) { network_diagnostics_close(); settings_start(); }
+        return;
+    }
+    if (s_apps_open) {
+        if (event != BTN_EVT_CLICK || !s_app_count) return;
+        if (btn == BSP_BTN_UP) {
+            s_apps_selected = (s_apps_selected + s_app_count - 1) % s_app_count;
+        } else if (btn == BSP_BTN_DOWN) {
+            s_apps_selected = (s_apps_selected + 1) % s_app_count;
+        } else if (btn == BSP_BTN_OK) {
+            const passport_app_id_t id = s_app_ids[s_apps_selected];
+            if (app_registry_set_enabled(id, !app_registry_enabled(id))) {
+                bsp_lvgl_lock(-1);
+                ui_pixel_label_set_text(s_apps_help, "保存失败，请重试");
+                bsp_lvgl_unlock();
+                return;
+            }
+        } else {
+            return;
+        }
+        bsp_lvgl_lock(-1);
+        refresh_apps_ui();
+        ui_pixel_focus_feedback(s_apps_rows[s_apps_selected]);
+        bsp_lvgl_unlock();
         return;
     }
     if (s_selected == 1 && btn == BSP_BTN_DOWN && event == BTN_EVT_LONG) {
@@ -424,6 +586,9 @@ void settings_on_key(uint8_t btn, app_btn_event_t event, uint16_t) {
                 refresh_ui();
                 bsp_lvgl_unlock();
                 return;
+            case kAppsRow:
+                open_apps_menu();
+                return;
             case kResetRow:
                 if (!s_reset_pending) {
                     s_reset_pending = true;
@@ -433,6 +598,13 @@ void settings_on_key(uint8_t btn, app_btn_event_t event, uint16_t) {
                     return;
                 }
                 s_reset_pending = false;
+                if (!app_registry_reset_toggles()) {
+                    bsp_lvgl_lock(-1);
+                    refresh_ui();
+                    ui_pixel_label_set_text(s_help, "保存失败，请重试");
+                    bsp_lvgl_unlock();
+                    return;
+                }
                 settings_save_alert_volume(false, UI_SFX_ALARM_VOLUME);
                 settings_save_alert_volume(true, UI_SFX_ALARM_VOLUME);
                 s_volume = 80;
@@ -599,6 +771,7 @@ void settings_set_volume(uint8_t percent) {
 // Long-press OK leaves one layer at a time; only the plain list exits Settings,
 // so a Wi-Fi password being typed is not thrown away with the whole app.
 bool settings_on_back() {
+    if (s_apps_open) { close_apps_menu(); return true; }
     if (wifi_picker_active()) {
         wifi_picker_back();
         if (!wifi_picker_active()) settings_start();
@@ -634,4 +807,5 @@ const passport_app_t g_settings_app = {
     .on_key = settings_on_key,
     .prepare_stop = []() { return !wifi_picker_busy(); },
     .on_back = settings_on_back,
+    .key = "settings", .in_launcher = true, .openable = true, .allow_toast = true,
 };
