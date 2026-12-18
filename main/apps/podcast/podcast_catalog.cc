@@ -14,6 +14,7 @@
 #include <cstring>
 #include <memory>
 #include <new>
+#include "app_locale.h"
 
 namespace podcast {
 namespace {
@@ -227,7 +228,7 @@ unsigned theme_index() {
 
 const char *recommended_theme_name() {
     static constexpr const char *kThemes[]{
-        "访谈", "科技", "故事", "商业", "电影", "历史", "科学", "读书"
+        PASSPORT_TR("访谈", "訪談"), "科技", "故事", PASSPORT_TR("商业", "商業"), PASSPORT_TR("电影", "電影"), PASSPORT_TR("历史", "歷史"), PASSPORT_TR("科学", "科學"), PASSPORT_TR("读书", "讀書")
     };
     return kThemes[theme_index()];
 }

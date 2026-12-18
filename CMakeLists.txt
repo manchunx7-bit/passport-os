@@ -3,6 +3,11 @@ set(PROJECT_VER "0.2.0-rc.74")
 option(PASSPORT_RADIO_HLS_TEST "Use curated HLS/global radio test stations" OFF)
 option(PASSPORT_PUBLIC_RELEASE "Build with distribution-safe defaults and no personal configuration" OFF)
 option(PASSPORT_MUSE_USE_JOLLYBOT "Build Muse with the official Jollybot artwork" ON)
+set(PASSPORT_LOCALE "zh-CN" CACHE STRING "Firmware UI locale: zh-CN (default) or zh-TW")
+set_property(CACHE PASSPORT_LOCALE PROPERTY STRINGS "zh-CN" "zh-TW")
+if(NOT PASSPORT_LOCALE STREQUAL "zh-CN" AND NOT PASSPORT_LOCALE STREQUAL "zh-TW")
+    message(FATAL_ERROR "PASSPORT_LOCALE must be zh-CN or zh-TW (got '${PASSPORT_LOCALE}')")
+endif()
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 # LVGL's default assert handler is `while(1);`, which freezes the screen with
@@ -10,6 +15,11 @@ include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 # instead so the device resets predictably and logs a backtrace. No `;` here:
 # CMake would split the definition; the empty block ends the statement.
 idf_build_set_property(COMPILE_DEFINITIONS "LV_ASSERT_HANDLER=while((__builtin_trap(),1)){}" APPEND)
+if(PASSPORT_LOCALE STREQUAL "zh-TW")
+    idf_build_set_property(COMPILE_DEFINITIONS "PASSPORT_LOCALE_ZH_TW=1" APPEND)
+else()
+    idf_build_set_property(COMPILE_DEFINITIONS "PASSPORT_LOCALE_ZH_TW=0" APPEND)
+endif()
 project(passport-os)
 include(tools/esp_tls_workaround.cmake)
 

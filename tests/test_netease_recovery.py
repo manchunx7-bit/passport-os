@@ -19,6 +19,7 @@ cpp = r'''
 #include "apps/netease/netease_player.h"
 #include "apps/netease/netease_api.h"
 #include "apps/netease/netease_url_cache.h"
+#include "app_locale.h"
 #include <atomic>
 #include <cassert>
 #include <cstdio>

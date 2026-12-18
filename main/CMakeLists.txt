@@ -4,6 +4,20 @@ if(PASSPORT_MUSE_USE_JOLLYBOT)
 else()
     set(PASSPORT_MUSE_AVATAR "apps/muse/muse_avatar_public_frames.c")
 endif()
+if(NOT DEFINED PASSPORT_LOCALE)
+    set(PASSPORT_LOCALE "zh-CN")
+endif()
+if(PASSPORT_LOCALE STREQUAL "zh-TW")
+    set(PASSPORT_BUDDY_FONT_16 "fonts/zh_tw/buddy_font_16.c")
+    set(PASSPORT_UI_FONT_20 "fonts/zh_tw/ui_font_20.c")
+    set(PASSPORT_POMODORO_FONT_20 "fonts/zh_tw/pomodoro_font_20.c")
+    set(phone_setup_html "${CMAKE_CURRENT_SOURCE_DIR}/apps/home/phone_setup.zh_TW.html")
+else()
+    set(PASSPORT_BUDDY_FONT_16 "fonts/buddy_font_16.c")
+    set(PASSPORT_UI_FONT_20 "fonts/ui_font_20.c")
+    set(PASSPORT_POMODORO_FONT_20 "apps/pomodoro/pomodoro_font_20.c")
+    set(phone_setup_html "${CMAKE_CURRENT_SOURCE_DIR}/apps/home/phone_setup.html")
+endif()
 idf_component_register(
     EMBED_FILES "apps/home/cities.json.gz"
     SRCS
@@ -39,8 +53,8 @@ idf_component_register(
         "launcher/settings.cc"
         "launcher/power.cc"
         "launcher/system_overlay.cc"
-        "fonts/buddy_font_16.c"
-        "fonts/ui_font_20.c"
+        "${PASSPORT_BUDDY_FONT_16}"
+        "${PASSPORT_UI_FONT_20}"
         "fonts/ui_digits_32.c"
         "apps/podcast/app_podcast.cc"
         "apps/podcast/podcast_catalog.cc"
@@ -102,7 +116,7 @@ idf_component_register(
         "apps/stopwatch/app_stopwatch.cc"
         "apps/pomodoro/pomodoro_core.c"
         "apps/pomodoro/app_pomodoro.cc"
-        "apps/pomodoro/pomodoro_font_20.c"
+        "${PASSPORT_POMODORO_FONT_20}"
         "apps/pomodoro/pomodoro_digits_48.c"
         "apps/muse/app_muse.cc"
         "${PASSPORT_MUSE_AVATAR}"
@@ -146,8 +160,7 @@ target_link_options(${COMPONENT_LIB} INTERFACE
 
 # Phone setup page: gzip at build time (mtime 0, reproducible); served as-is.
 idf_build_get_property(python PYTHON)
-set(phone_setup_html "${CMAKE_CURRENT_SOURCE_DIR}/apps/home/phone_setup.html")
-set(phone_setup_gz "${CMAKE_CURRENT_BINARY_DIR}/phone_setup.html.gz")
+set(phone_setup_gz "${CMAKE_CURRENT_BINARY_DIR}/phone_setup-${PASSPORT_LOCALE}.html.gz")
 add_custom_command(OUTPUT "${phone_setup_gz}"
     COMMAND "${python}" -c "import gzip,sys;open(sys.argv[2],'wb').write(gzip.compress(open(sys.argv[1],'rb').read(),9,mtime=0))"
             "${phone_setup_html}" "${phone_setup_gz}"
@@ -155,7 +168,7 @@ add_custom_command(OUTPUT "${phone_setup_gz}"
     VERBATIM)
 add_custom_target(phone_setup_gz DEPENDS "${phone_setup_gz}")
 add_dependencies(${COMPONENT_LIB} phone_setup_gz)
-target_add_binary_data(${COMPONENT_LIB} "${phone_setup_gz}" BINARY)
+target_add_binary_data(${COMPONENT_LIB} "${phone_setup_gz}" BINARY RENAME_TO phone_setup_html_gz)
 
 if(PASSPORT_RADIO_HLS_TEST)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE PASSPORT_RADIO_HLS_TEST=1)

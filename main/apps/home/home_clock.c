@@ -8,6 +8,7 @@
 #include <time.h>
 
 #include "apps/voice/time_sync.h"
+#include "app_locale.h"
 
 static const char *TAG = "home_clock";
 
@@ -65,7 +66,7 @@ void home_clock_format_date(char *buf, size_t cap) {
 }
 
 void home_clock_format_weekday(char *buf, size_t cap) {
-    static const char *kWeek[] = {"周日", "周一", "周二", "周三", "周四", "周五", "周六"};
+    static const char *kWeek[] = {PASSPORT_TR("周日", "週日"), PASSPORT_TR("周一", "週一"), PASSPORT_TR("周二", "週二"), PASSPORT_TR("周三", "週三"), PASSPORT_TR("周四", "週四"), PASSPORT_TR("周五", "週五"), PASSPORT_TR("周六", "週六")};
     if (!buf || cap < 8) return;
     if (!home_clock_valid()) {
         snprintf(buf, cap, "----");

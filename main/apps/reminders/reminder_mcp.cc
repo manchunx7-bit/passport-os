@@ -8,6 +8,7 @@
 #include <cstring>
 #include <cstdio>
 #include <memory>
+#include "app_locale.h"
 
 namespace reminders {
 namespace {
@@ -137,13 +138,13 @@ std::string mcp_result(const char *method,const char *json,bool *rpc_error,uint6
         RepeatRule rule{};if(repeat&&!rule_arg(args,due,&rule))return fail("重复规则与首次提醒日期不一致");
         const char *error=nullptr;const uint32_t number=static_cast<uint32_t>(id->valuedouble);
         if(!update(number,title?title->valuestring:nullptr,due,repeat?&rule:nullptr,&error))return fail(error);
-        Record saved{};if(!get(number,&saved))return fail("请查询确认修改结果");
+        Record saved{};if(!get(number,&saved))return fail(PASSPORT_TR("请查询确认修改结果", "請查詢確認修改結果"));
         cJSON_AddBoolToObject(value.get(),"saved",true);record_json(value.get(),saved);
     }else if(!std::strcmp(tool,"self.reminder.list")) {
         const auto *offset=cJSON_GetObjectItem(args,"offset");
         if(offset&&!integer(offset,0,kCapacity))return fail("Invalid list offset");
         // Bounded heap buffer; don't put 2240 B on the voice control stack.
-        std::unique_ptr<Record[]> rows(new(std::nothrow) Record[kCapacity]);if(!rows)return fail("内存不足，请稍后重试");
+        std::unique_ptr<Record[]> rows(new(std::nothrow) Record[kCapacity]);if(!rows)return fail(PASSPORT_TR("内存不足，请稍后重试", "記憶體不足，請稍後重試"));
         const size_t n=list(rows.get(),kCapacity),start=offset?static_cast<size_t>(offset->valuedouble):0;
         cJSON_AddNumberToObject(value.get(),"total",n);cJSON *items=cJSON_AddArrayToObject(value.get(),"reminders");
         for(size_t i=start;i<n&&i<start+5;++i) {
@@ -156,10 +157,10 @@ std::string mcp_result(const char *method,const char *json,bool *rpc_error,uint6
         const auto *id=cJSON_GetObjectItem(args,"id");if(!integer(id,1,UINT32_MAX))return fail("Invalid reminder id");
         const char *error=nullptr;
         const uint32_t number=static_cast<uint32_t>(id->valuedouble);Record before{};
-        if(!get(number,&before))return fail("这条提醒已不存在");
+        if(!get(number,&before))return fail(PASSPORT_TR("这条提醒已不存在", "這條提醒已不存在"));
         const bool erase=!std::strcmp(tool,"self.reminder.delete");
         const auto *expected=cJSON_GetObjectItemCaseSensitive(args,"expected_due");
-        if((expected&&!integer(expected,1700000000,4102444800LL))||(!erase&&before.repeat.days&&!expected))return fail("重复提醒请先查询并提供 due_unix 作为 expected_due，避免误完成下一次");
+        if((expected&&!integer(expected,1700000000,4102444800LL))||(!erase&&before.repeat.days&&!expected))return fail(PASSPORT_TR("重复提醒请先查询并提供 due_unix 作为 expected_due，避免误完成下一次", "重複提醒請先查詢並提供 due_unix 作為 expected_due，避免誤完成下一次"));
         if(!change(number,erase,0,&error,expected?static_cast<int64_t>(expected->valuedouble):0))return fail(error);
         cJSON_AddBoolToObject(value.get(),"success",true);
         if(!erase){Record after{};if(get(number,&after))record_json(value.get(),after);}

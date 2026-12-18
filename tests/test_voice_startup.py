@@ -19,6 +19,9 @@ static int udp_audio_init() {calls.push_back(1);return udp_result;}
 static int audio_streamer_init() {calls.push_back(2);return audio_result;}
 static bool audio_streamer_deinit() {calls.push_back(3);return true;}
 static int udp_audio_deinit() {calls.push_back(4);return 0;}
+#ifndef MUSE_TR
+#define MUSE_TR(sc, tc) sc
+#endif
 '''+startup+mapper+r'''
 int main() {
     udp_result=-1; assert(!start_voice_transport()); assert((calls==std::vector<int>{1,4}));

@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include "app_locale.h"
 
 namespace {
 
@@ -180,28 +181,28 @@ void refresh_ui() {
         lv_label_set_text(s_values[2], value);
     }
     lv_label_set_text(s_values[3], ui_theme_name(s_theme));
-    lv_label_set_text(s_values[4], ui_sfx_enabled() ? "开" : "关");
-    lv_label_set_text(s_values[5], "打开");
-    lv_label_set_text(s_values[6], "打开");
+    lv_label_set_text(s_values[4], ui_sfx_enabled() ? PASSPORT_TR("开", "開") : PASSPORT_TR("关", "關"));
+    lv_label_set_text(s_values[5], PASSPORT_TR("打开", "開啟"));
+    lv_label_set_text(s_values[6], PASSPORT_TR("打开", "開啟"));
     lv_label_set_text(s_values[7], "查看");
-    ui_pixel_label_set_text(s_values[kVoiceRow], s_voice_tap ? "点按切换" : "按住说话");
+    ui_pixel_label_set_text(s_values[kVoiceRow], s_voice_tap ? PASSPORT_TR("点按切换", "點按切換") : PASSPORT_TR("按住说话", "按住說話"));
     for (size_t row : {kPomodoroRow, kReminderRow}) {
         std::snprintf(value, sizeof(value), s_volume_editing && s_selected == row ? "- %u%% +" : "%u%%",
                       unsigned(settings_get_alert_volume(row == kReminderRow)));
         lv_label_set_text(s_values[row], value);
     }
-    lv_label_set_text(s_values[kResetRow], s_reset_pending ? "再次确定" : "恢复");
+    lv_label_set_text(s_values[kResetRow], s_reset_pending ? PASSPORT_TR("再次确定", "再次確定") : PASSPORT_TR("恢复", "恢復"));
     static const char *hints[kRowCount] = {
-        "确定后上下调音量", "长按下键满亮两分钟",
-        "确定切换熄屏时间", "确定切换主题",
-        "轻触反馈", "手机配网、资料与名片", "设备选网与已存网络", "查看网络、时间与电量", "确定切换上键录音方式", "确定后上下调音量", "确定后上下调音量", "仅恢复设备设置"
+        PASSPORT_TR("确定后上下调音量", "確定後上下調音量"), PASSPORT_TR("长按下键满亮两分钟", "長按下鍵全亮兩分鐘"),
+        PASSPORT_TR("确定切换熄屏时间", "確定切換休眠時間"), PASSPORT_TR("确定切换主题", "確定切換主題"),
+        PASSPORT_TR("轻触反馈", "輕觸回饋"), PASSPORT_TR("手机配网、资料与名片", "手機設定、資料與名片"), PASSPORT_TR("设备选网与已存网络", "裝置選網與已存網路"), PASSPORT_TR("查看网络、时间与电量", "查看網路、時間與電量"), PASSPORT_TR("确定切换上键录音方式", "確定切換上鍵錄音方式"), PASSPORT_TR("确定后上下调音量", "確定後上下調音量"), PASSPORT_TR("确定后上下调音量", "確定後上下調音量"), PASSPORT_TR("仅恢复设备设置", "僅恢復裝置設定")
     };
     lv_obj_set_flag(s_confirm, LV_OBJ_FLAG_HIDDEN, !s_reset_pending);
     lv_obj_set_flag(s_help, LV_OBJ_FLAG_HIDDEN, s_reset_pending);
-    ui_pixel_label_set_text(s_help, s_volume_editing ? "上键加 · 下键减" : hints[s_selected]);
-    ui_pixel_label_set_text(s_hint, s_reset_pending ? "再次确定恢复"
-                                    : s_volume_editing ? "确定完成"
-                                    : "上下选择 · 确定调整");
+    ui_pixel_label_set_text(s_help, s_volume_editing ? PASSPORT_TR("上键加 · 下键减", "上鍵加 · 下鍵減") : hints[s_selected]);
+    ui_pixel_label_set_text(s_hint, s_reset_pending ? PASSPORT_TR("再次确定恢复", "再次確定恢復")
+                                    : s_volume_editing ? PASSPORT_TR("确定完成", "確定完成")
+                                    : PASSPORT_TR("上下选择 · 确定调整", "上下選擇 · 確定調整"));
 
     const bool wifi_ok = WifiManager::GetInstance().IsConnected();
     int bars = 0;
@@ -240,7 +241,7 @@ void create_ui() {
 
     lv_obj_t *top = ui_pixel_top_bar(s_screen);
     ui_pixel_wifi_bars_create(top, UI_STATUS_WIFI_X, 18, s_wifi_bars);
-    lv_obj_t *title = ui_pixel_label(top, "设置", &buddy_font_16, UI_TEXT);
+    lv_obj_t *title = ui_pixel_label(top, PASSPORT_TR("设置", "設定"), &buddy_font_16, UI_TEXT);
     lv_obj_align(title, LV_ALIGN_LEFT_MID, 42, 0);
     s_battery = ui_pixel_battery_create(top, UI_STATUS_BATTERY_X, 6, UI_TEXT, &lv_font_montserrat_14);
     ui_pixel_battery_set(&s_battery, bsp_battery_soc());
@@ -252,7 +253,7 @@ void create_ui() {
     s_seen_sel = kRowCount;
 
     static const char *labels[kRowCount] = {
-        "音量", "屏幕亮度", "自动熄屏", "外观主题", "按键音效", "手机设置", "无线网络", "网络与时间", "随身语音", "番茄钟音量", "提醒音量", "恢复默认"
+        "音量", PASSPORT_TR("屏幕亮度", "螢幕亮度"), PASSPORT_TR("自动熄屏", "自動休眠"), PASSPORT_TR("外观主题", "外觀主題"), PASSPORT_TR("按键音效", "按鍵音效"), PASSPORT_TR("手机设置", "手機設定"), PASSPORT_TR("无线网络", "無線網路"), PASSPORT_TR("网络与时间", "網路與時間"), PASSPORT_TR("随身语音", "隨身語音"), PASSPORT_TR("番茄钟音量", "番茄鐘音量"), "提醒音量", PASSPORT_TR("恢复默认", "恢復預設")
     };
     for (size_t i = 0; i < kRowCount; ++i) {
         const int y = 38 + static_cast<int>(i) * 29;
@@ -291,7 +292,7 @@ void create_ui() {
     // Aligned with the row labels (row x 12 + 12 px inner padding).
     lv_obj_set_pos(s_help, 24, 244); lv_obj_set_size(s_help, 192, 22);
     lv_label_set_long_mode(s_help, LV_LABEL_LONG_DOT);
-    s_hint = ui_pixel_footer(s_screen, "", "长按确定返回", &buddy_font_16);
+    s_hint = ui_pixel_footer(s_screen, "", PASSPORT_TR("长按确定返回", "長按確定返回"), &buddy_font_16);
     s_confirm = lv_obj_create(s_screen); lv_obj_remove_style_all(s_confirm);
     lv_obj_remove_flag(s_confirm, LV_OBJ_FLAG_SCROLLABLE); lv_obj_set_pos(s_confirm, 12, 42); lv_obj_set_size(s_confirm, 216, 214);
     lv_obj_set_style_bg_opa(s_confirm, LV_OPA_COVER, 0);
@@ -299,9 +300,9 @@ void create_ui() {
     lv_obj_set_style_border_width(s_confirm, 1, 0);
     lv_obj_set_style_border_color(s_confirm, lv_color_hex(UI_DANGER), 0);
     if (studio) lv_obj_set_style_radius(s_confirm, 8, 0);
-    auto *question = ui_pixel_label(s_confirm, "恢复默认设置？", &ui_font_20, UI_DANGER);
+    auto *question = ui_pixel_label(s_confirm, PASSPORT_TR("恢复默认设置？", "恢復預設設定？"), &ui_font_20, UI_DANGER);
     lv_obj_set_pos(question, 14, 14); lv_obj_set_width(question, 188);
-    auto *consequence = ui_pixel_label(s_confirm, "音量、亮度设为 80%\n60 秒自动熄屏\n主题恢复经典绿\n按键音效开启\n电脑配对将清除\nWi-Fi 与个人资料保留\n上下键取消", &buddy_font_16, UI_TEXT);
+    auto *consequence = ui_pixel_label(s_confirm, PASSPORT_TR("音量、亮度设为 80%\n60 秒自动熄屏\n主题恢复经典绿\n按键音效开启\n电脑配对将清除\nWi-Fi 与个人资料保留\n上下键取消", "音量、亮度設為 80%\n60 秒自動休眠\n主題恢復經典綠\n按鍵音效開啟\n電腦配對將清除\nWi-Fi 與個人資料保留\n上下鍵取消"), &buddy_font_16, UI_TEXT);
     lv_obj_set_pos(consequence, 14, 52); lv_obj_set_width(consequence, 188);
     lv_obj_set_style_text_line_space(consequence, 5, 0);
 
@@ -322,7 +323,7 @@ void settings_start() {
     if (!s_battery_timer) s_battery_timer = lv_timer_create([](lv_timer_t *) {
         if (s_screen && app_registry_screen_is_on()) {
             ui_pixel_battery_set(&s_battery, bsp_battery_soc());
-            ui_pixel_label_set_text(s_values[kVoiceRow], s_voice_tap ? "点按切换" : "按住说话");
+            ui_pixel_label_set_text(s_values[kVoiceRow], s_voice_tap ? PASSPORT_TR("点按切换", "點按切換") : PASSPORT_TR("按住说话", "按住說話"));
         }
     }, 5000, nullptr);
     bsp_lvgl_unlock();
@@ -623,9 +624,9 @@ bool settings_on_back() {
 
 const passport_app_t g_settings_app = {
     .id = APP_ID_SETTINGS,
-    .name = "设置",
+    .name = PASSPORT_TR("设置", "設定"),
     .en_name = "SETTINGS",
-    .desc = "音量、亮度与主题\n调整设备使用习惯",
+    .desc = PASSPORT_TR("音量、亮度与主题\n调整设备使用习惯", "音量、亮度與主題\n調整裝置使用習慣"),
     .tag = "DEVICE",
     .theme_color = 0x181B1C,
     .init = settings_init,
