@@ -1,6 +1,8 @@
 # 当前状态
 
-本地集成分支 `codex/pr5-app-plugins` 保留了 [coderqing 的 PR #5](https://github.com/manchunx7-bit/passport-os/pull/5) 的三笔原始提交。基于 rc.74，设备「设置 → 应用开关」与 Studio 共用 `system_prefs/disabled_apps`，15 项可独立开关，关闭备忘提醒会暂停响铃。网易云和 QQ 音乐分别注册，语音工具随开关过滤。完整主机回归与 ESP-IDF 5.5.3 发布配置构建、布局和 SRAM 校验通过。尚未实机验收或发布。
+本地集成分支 `codex/pr5-app-plugins` 保留了 [coderqing 的 PR #5](https://github.com/manchunx7-bit/passport-os/pull/5) 的三笔原始提交。基于 rc.74，设备「设置 → 应用开关」与 Studio 共用 `system_prefs/disabled_apps`，15 项可独立开关，关闭备忘提醒会暂停响铃。网易云和 QQ 音乐分别注册，语音工具随开关过滤。完整主机回归与 ESP-IDF 5.5.3 发布配置构建、布局和 SRAM 校验通过。
+
+集成提交 `507fa9f`（版本仍为 rc.74，应用 SHA256 `37121e54…9e860`）已在 COM3 整片备份后仅写入 `0x10000`。整片读回确认应用镜像一致、所有非应用区未变。串口模拟按键关闭「声音跳一跳」后硬重启，实机显示 14/15，直达被拦截。重新开启后显示 15/15，直达成功，返回首页时 `heap_ok=1`。本次未验收实体按键、Studio 联动或云端语音，未发布。
 
 2026-12-14 续四，Studio 在线升级（不在 rc.74 包内，rc.74 包已先打好）：「固件升级」页新增「在线升级（GitHub 最新版）」卡片，进入页面自动查询 `manchunx7-bit/passport-os` 的 Releases（含 rc 预发布，可用环境变量 `PASSPORT_FIRMWARE_REPO` 改仓库），挑版本最高的 `FoloToy-AI-Passport-v<版本>-app.bin`，SHA256 取 GitHub 资产 digest 或同 Release 的 `SHA256.txt`（都没有则拒绝），与设备上报的 `fw` 比较；「下载并升级」在同一任务里下载（可取消）→ 校验大小/SHA256 → 核对镜像为 `passport-os` 且版本一致 → 沿用整片备份开关 → 只写 `0x10000` 并读回校验。代码 [firmware_update.py](../companion/firmware_update.py)、`FirmwareFlasher.start_online_upgrade`、`/api/firmware/latest`、`/api/firmware/online-upgrade`，PyInstaller spec 已加模块；原手动卡片改名「本地固件升级」。测试 [test_firmware_update.py](../companion/tests/test_firmware_update.py)，Studio 133 项通过（2 项截图测试因本机缺 `webview`），页面脚本 `node --check` 通过；对真实仓库查询正常（当前只有 v0.1.0 完整镜像，返回“暂无可用应用固件”）。未在 Studio 窗口内实测；需在 GitHub Release 上传 `-app.bin` 后才可用。
 
