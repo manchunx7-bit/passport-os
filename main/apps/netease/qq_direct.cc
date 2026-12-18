@@ -1,4 +1,5 @@
 #include "qq_direct.h"
+#include "app_locale.h"
 #include "cJSON.h"
 #include "esp_crt_bundle.h"
 #include "esp_heap_caps.h"
@@ -242,7 +243,7 @@ bool logout() {
 const char *login(Cancelled cancel, Update update) {
     std::unique_ptr<Session> x(new (std::nothrow) Session);
     if (!x)
-        return "内存不足";
+        return PASSPORT_TR("内存不足", "記憶體不足");
     strcpy(x->url,
            "https://open.weixin.qq.com/connect/"
            "qrconnect?appid=wx48db31d50e334801&redirect_uri=https%3A%2F%2Fy.qq.com%2Fportal%2Fwx_redirect.html%"
@@ -250,7 +251,7 @@ const char *login(Cancelled cancel, Update update) {
     snprintf(x->url + strlen(x->url), 32, "%08x%08x%08x", unsigned(esp_random()), unsigned(esp_random()),
              unsigned(esp_random()));
     if (!request(*x, Create, cancel))
-        return "微信取码失败";
+        return PASSPORT_TR("微信取码失败", "微信取碼失敗");
     char link[100];
     snprintf(link, sizeof link, "https://open.weixin.qq.com/connect/confirm?uuid=%s", x->id);
     update(link, false);
@@ -263,40 +264,40 @@ const char *login(Cancelled cancel, Update update) {
                  x->id, scanned ? "&last=404" : "", static_cast<long long>(time(nullptr)) * 1000);
         if (!request(*x, Poll, cancel)) {
             if (++failures >= 5)
-                return "微信连接失败";
+                return PASSPORT_TR("微信连接失败", "微信連線失敗");
             vTaskDelay(pdMS_TO_TICKS(600));
             continue;
         }
         failures = 0;
         auto p = strstr(x->buf, "window.wx_errcode=");
         if (!p)
-            return "微信返回异常";
+            return PASSPORT_TR("微信返回异常", "微信回傳異常");
         int state = atoi(p + strlen("window.wx_errcode="));
         ESP_LOGI("qq_direct", "wx_state=%d", state);
         if (state == 405) {
             auto code = strstr(p, "window.wx_code='");
             if (!code)
-                return "授权码无效";
+                return PASSPORT_TR("授权码无效", "授權碼無效");
             code += strlen("window.wx_code='");
             auto q = strchr(code, 39);
             if (!q)
-                return "授权码无效";
+                return PASSPORT_TR("授权码无效", "授權碼無效");
             *q = 0;
-            return exchange(*x, code, cancel) ? nullptr : "无法保存登录，请重试";
+            return exchange(*x, code, cancel) ? nullptr : PASSPORT_TR("无法保存登录，请重试", "無法儲存登入，請重試");
         }
         if (state == 403)
             return "微信已取消";
         if (state == 402)
-            return "二维码已过期";
+            return PASSPORT_TR("二维码已过期", "QR 碼已過期");
         if (state != 404 && state != 408)
-            return "微信未授权";
+            return PASSPORT_TR("微信未授权", "微信未授權");
         if (state == 404)
             scanned = true;
         update(link, scanned);
         for (int i = 0; i < 6 && !cancel(); i++)
             vTaskDelay(pdMS_TO_TICKS(100));
     }
-    return "二维码已过期";
+    return PASSPORT_TR("二维码已过期", "QR 碼已過期");
 }
 namespace {
 // extra appends further requests (",\"req_1\":{...}") to the same POST.
@@ -313,7 +314,7 @@ const char *call(Session &s, const char *module, const char *method, const char 
         int size = snprintf(s.cookie, sizeof s.cookie, "uin=%s; qqmusic_uin=%s; qm_keyst=%s; qqmusic_key=%s", uid,
                             uid, a.key, a.key);
         if (size < 0 || size >= int(sizeof s.cookie))
-            return "登录信息异常";
+            return PASSPORT_TR("登录信息异常", "登入資訊異常");
     } else {
         s.cookie[0] = 0;
     }
@@ -323,9 +324,9 @@ const char *call(Session &s, const char *module, const char *method, const char 
         R"({"comm":{"ct":24,"cv":4747474,"platform":"yqq.json","uin":"%s","format":"json","g_tk":%u,"g_tk_new_20200303":%u,"need_new_code":1},"req_0":{"module":"%s","method":"%s","param":%s}%s})",
         uid, hash, hash, module, method, params, extra);
     if (len < 0 || len >= int(sizeof s.post))
-        return "请求过长";
+        return PASSPORT_TR("请求过长", "請求過長");
     if (!request(s, Catalog, cancel))
-        return "连接 QQ 音乐失败，请重试";
+        return PASSPORT_TR("连接 QQ 音乐失败，请重试", "連線 QQ 音樂失敗，請重試");
     ESP_LOGI("qq_direct", "%s code=%d", method, s.response.code);
     switch (s.response.code) {
     case 0:
@@ -335,7 +336,7 @@ const char *call(Session &s, const char *module, const char *method, const char 
     case 104400:
         return qq_catalog::kLoginExpired;
     default:
-        return "QQ 音乐暂时不可用";
+        return PASSPORT_TR("QQ 音乐暂时不可用", "QQ 音樂暫時無法使用");
     }
 }
 } // namespace
@@ -343,10 +344,10 @@ const char *call(Session &s, const char *module, const char *method, const char 
 const char *fetch(Kind kind, const char *id, unsigned page, Page &out, Cancelled cancel) {
     out = {};
     if (!page || page > 9999)
-        return "目录页无效";
+        return PASSPORT_TR("目录页无效", "目錄頁無效");
     std::unique_ptr<Session> x(new (std::nothrow) Session);
     if (!x)
-        return "内存不足";
+        return PASSPORT_TR("内存不足", "記憶體不足");
     auto &r = x->response;
     r.kind = kind;
     r.page = &out;
@@ -381,7 +382,7 @@ const char *fetch(Kind kind, const char *id, unsigned page, Page &out, Cancelled
     case Kind::PublicPlaylist: {
         const bool fav = kind == Kind::Favorites;
         if (!fav && !identifier(id, 20, true))
-            return "歌单无效";
+            return PASSPORT_TR("歌单无效", "歌單無效");
         module = "music.srfDissInfo.DissInfo";
         method = "CgiGetDiss";
         snprintf(
@@ -392,7 +393,7 @@ const char *fetch(Kind kind, const char *id, unsigned page, Page &out, Cancelled
     }
     case Kind::NewSongs:
         if (!identifier(id, 1, true) || *id < '1' || *id > '6')
-            return "地区无效";
+            return PASSPORT_TR("地区无效", "地區無效");
         module = "newsong.NewSongServer";
         method = "get_new_song_info";
         snprintf(params, sizeof params, R"({"type":%s})", id);
@@ -410,14 +411,14 @@ const char *fetch(Kind kind, const char *id, unsigned page, Page &out, Cancelled
             return nullptr;
         char key[200];  // a 63-byte voice query encodes to at most 189
         if (!id[0] || !url_encode(key, sizeof key, id))
-            return "搜索词无效";
+            return PASSPORT_TR("搜索词无效", "搜尋詞無效");
         snprintf(x->url, sizeof x->url, "http://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?format=json&key=%s",
                  key);
         if (!request(*x, Search, cancel))
-            return "连接 QQ 音乐失败，请重试";
+            return PASSPORT_TR("连接 QQ 音乐失败，请重试", "連線 QQ 音樂失敗，請重試");
         ESP_LOGI("qq_direct", "search code=%d rows=%u", r.code, unsigned(out.count));
         if (r.code)
-            return "QQ 音乐暂时不可用";
+            return PASSPORT_TR("QQ 音乐暂时不可用", "QQ 音樂暫時無法使用");
         out.more = false;
         return nullptr;
     }
@@ -427,7 +428,7 @@ const char *fetch(Kind kind, const char *id, unsigned page, Page &out, Cancelled
         strcpy(params, R"({"id":99,"num":5,"from":0,"scene":0,"song_ids":[]})");
         break;
     default:
-        return "目录页无效";
+        return PASSPORT_TR("目录页无效", "目錄頁無效");
     }
     if (auto err = call(*x, module, method, params, cancel))
         return err;
@@ -444,10 +445,10 @@ const char *resolve(const char *mid, char *url, size_t size, netease::Lyrics *ly
     if (lyrics)
         lyrics->clear();
     if (!identifier(mid, 32))
-        return "歌曲无效";
+        return PASSPORT_TR("歌曲无效", "歌曲無效");
     std::unique_ptr<Session> x(new (std::nothrow) Session);
     if (!x)
-        return "内存不足";
+        return PASSPORT_TR("内存不足", "記憶體不足");
     auto &r = x->response;
     char params[320], extra[192] = "";
     snprintf(params, sizeof params, R"({"song_mid":"%s"})", mid);
@@ -472,7 +473,7 @@ const char *resolve(const char *mid, char *url, size_t size, netease::Lyrics *ly
     if (err)
         return err;
     if (!r.media[0])
-        return "没有可播放的音源";
+        return PASSPORT_TR("没有可播放的音源", "沒有可播放的音源");
     if (duration)
         *duration = r.interval;
     r.code = -1;
@@ -484,7 +485,7 @@ const char *resolve(const char *mid, char *url, size_t size, netease::Lyrics *ly
         return err;
     ESP_LOGI("qq_direct", "playback result=%d", r.result);
     if (r.result == 104003 || r.result == 104013)
-        return auth ? "该账号暂无播放权限" : qq_catalog::kLoginRequired;
-    return r.playback_url(url, size) ? nullptr : "无法获取播放地址";
+        return auth ? PASSPORT_TR("该账号暂无播放权限", "此帳號暫無播放權限") : qq_catalog::kLoginRequired;
+    return r.playback_url(url, size) ? nullptr : PASSPORT_TR("无法获取播放地址", "無法取得播放位址");
 }
 } // namespace qq_direct

@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <ctime>
 #include <cstdlib>
+#include "app_locale.h"
 
 namespace {
 
@@ -66,10 +67,10 @@ void refresh() {
     ui_status_wifi_refresh(s_wifi_bars);
 
     const auto ssid = passport::ssid_display(wifi.GetSsid(), &buddy_font_16);
-    ui_pixel_label_set_text(s_ssid, wifi.IsConnected() ? ssid.c_str() : "未连接无线网络");
+    ui_pixel_label_set_text(s_ssid, wifi.IsConnected() ? ssid.c_str() : PASSPORT_TR("未连接无线网络", "未連線無線網路"));
 
     const auto st = wifi.GetInternetStatus();
-    static const char *const kNetNames[] = {"未连接", "检查中", "已联网", "待认证", "未确认"};
+    static const char *const kNetNames[] = {PASSPORT_TR("未连接", "未連線"), PASSPORT_TR("检查中", "檢查中"), PASSPORT_TR("已联网", "已連網"), PASSPORT_TR("待认证", "待認證"), PASSPORT_TR("未确认", "未確認")};
     const int st_idx = static_cast<int>(st);
     const char *st_text = (st_idx >= 0 && st_idx < 5) ? kNetNames[st_idx] : "未知";
     uint32_t dot_col = UI_DANGER;
@@ -93,10 +94,10 @@ void refresh() {
     uint16_t port = 0;
     const int route = passport_muse_proxy_route_info(proxy, sizeof(proxy), &port);
     if (route == 1 && proxy[0]) std::snprintf(buf, sizeof(buf), "代理 %s:%u", proxy, port);
-    else std::snprintf(buf, sizeof(buf), "直连");
+    else std::snprintf(buf, sizeof(buf), PASSPORT_TR("直连", "直連"));
     ui_pixel_label_set_text(s_muse, buf);
 
-    char synced[24] = "未校时";
+    char synced[24] = PASSPORT_TR("未校时", "未校時");
     const time_t last = time_sync_last_epoch() + time_sync_tz_offset_sec();
     if (time_sync_valid()) {
         struct tm tm{};
@@ -109,7 +110,7 @@ void refresh() {
     std::snprintf(buf, sizeof(buf), "UTC%c%02d:%02d", tz < 0 ? '-' : '+', std::abs(tz) / 60, std::abs(tz) % 60);
     ui_pixel_label_set_text(s_tz, buf);
 
-    char age[32] = "暂无天气";
+    char age[32] = PASSPORT_TR("暂无天气", "暫無天氣");
     home_weather_t weather{};
     if (home_weather_get(&weather) && weather.valid) {
         home_weather_age_text(weather.updated_at, time_sync_valid() ? time(nullptr) : 0, age, sizeof(age));
@@ -135,7 +136,7 @@ void network_diagnostics_open() {
 
     auto *top = ui_pixel_top_bar(s_screen);
     ui_pixel_wifi_bars_create(top, UI_STATUS_WIFI_X, 18, s_wifi_bars);
-    auto *title = ui_pixel_label(top, "网络与时间", &buddy_font_16, UI_TEXT);
+    auto *title = ui_pixel_label(top, PASSPORT_TR("网络与时间", "網路與時間"), &buddy_font_16, UI_TEXT);
     lv_obj_align(title, LV_ALIGN_LEFT_MID, 42, 0);
     s_battery = ui_pixel_battery_create(top, UI_STATUS_BATTERY_X, 6, UI_TEXT, &lv_font_montserrat_14);
 
@@ -143,24 +144,24 @@ void network_diagnostics_open() {
     lv_obj_add_event_cb(s_net_card, draw_net_card_deco, LV_EVENT_DRAW_MAIN, nullptr);
     s_ssid = make_label(s_net_card, "", 22, 5, 122, 20, UI_ACCENT);
     s_net_state = make_label(s_net_card, "", 146, 5, 60, 20, UI_TEXT_DIM, &buddy_font_16, LV_TEXT_ALIGN_RIGHT);
-    make_label(s_net_card, "IP 地址", 10, 36, 66, 20, UI_TEXT_DIM);
+    make_label(s_net_card, PASSPORT_TR("IP 地址", "IP 位址"), 10, 36, 66, 20, UI_TEXT_DIM);
     s_ip = make_label(s_net_card, "", 78, 36, 128, 20, UI_TEXT, &lv_font_montserrat_14, LV_TEXT_ALIGN_RIGHT);
-    make_label(s_net_card, "信号强度", 10, 58, 68, 20, UI_TEXT_DIM);
+    make_label(s_net_card, PASSPORT_TR("信号强度", "訊號強度"), 10, 58, 68, 20, UI_TEXT_DIM);
     s_rssi = make_label(s_net_card, "", 80, 58, 126, 20, UI_TEXT, &lv_font_montserrat_14, LV_TEXT_ALIGN_RIGHT);
     make_label(s_net_card, "Muse", 10, 80, 54, 20, UI_TEXT_DIM);
     s_muse = make_label(s_net_card, "", 66, 80, 140, 20, UI_TEXT, &buddy_font_16, LV_TEXT_ALIGN_RIGHT);
 
     auto *info_card = make_card(s_screen, 12, 146, 216, 116);
-    make_label(info_card, "校时时间", 10, 10, 72, 20, UI_TEXT_DIM);
+    make_label(info_card, PASSPORT_TR("校时时间", "校時時間"), 10, 10, 72, 20, UI_TEXT_DIM);
     s_synced = make_label(info_card, "", 84, 11, 122, 20, UI_TEXT, &lv_font_montserrat_14, LV_TEXT_ALIGN_RIGHT);
-    make_label(info_card, "当前时区", 10, 35, 72, 20, UI_TEXT_DIM);
+    make_label(info_card, PASSPORT_TR("当前时区", "目前時區"), 10, 35, 72, 20, UI_TEXT_DIM);
     s_tz = make_label(info_card, "", 84, 36, 122, 20, UI_TEXT, &lv_font_montserrat_14, LV_TEXT_ALIGN_RIGHT);
-    make_label(info_card, "天气缓存", 10, 60, 72, 20, UI_TEXT_DIM);
+    make_label(info_card, PASSPORT_TR("天气缓存", "天氣快取"), 10, 60, 72, 20, UI_TEXT_DIM);
     s_weather = make_label(info_card, "", 84, 60, 122, 20, UI_TEXT, &buddy_font_16, LV_TEXT_ALIGN_RIGHT);
-    make_label(info_card, "电池电量", 10, 85, 72, 20, UI_TEXT_DIM);
+    make_label(info_card, PASSPORT_TR("电池电量", "電池電量"), 10, 85, 72, 20, UI_TEXT_DIM);
     s_batt_val = make_label(info_card, "", 84, 86, 122, 20, UI_TEXT, &lv_font_montserrat_14, LV_TEXT_ALIGN_RIGHT);
 
-    ui_pixel_footer(s_screen, "确定返回设置", "长按确定退出", &buddy_font_16);
+    ui_pixel_footer(s_screen, PASSPORT_TR("确定返回设置", "確定返回設定"), PASSPORT_TR("长按确定退出", "長按確定離開"), &buddy_font_16);
     refresh();
     s_timer = lv_timer_create([](lv_timer_t *) {
         if (app_registry_screen_is_on()) refresh();

@@ -12,11 +12,23 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-TITLE_FONTS = {
-    'ui_font_20': ['main/fonts/ui_font_20.c'],
-    'pomodoro_font_20': ['main/apps/pomodoro/pomodoro_font_20.c', 'main/fonts/ui_font_20.c'],
+LOCALE_FONTS = {
+    'zh-CN': {
+        'ui_font_20': ['main/fonts/ui_font_20.c'],
+        'pomodoro_font_20': ['main/apps/pomodoro/pomodoro_font_20.c', 'main/fonts/ui_font_20.c'],
+    },
+    'zh-TW': {
+        'ui_font_20': ['main/fonts/zh_tw/ui_font_20.c'],
+        'pomodoro_font_20': ['main/fonts/zh_tw/pomodoro_font_20.c', 'main/fonts/zh_tw/ui_font_20.c'],
+    },
 }
 LITERAL = re.compile(r'"((?:[^"\\]|\\.)*)"')
+TR_RE = re.compile(r'PASSPORT_TR\(\s*"((?:[^"\\]|\\.)*)"\s*,\s*"((?:[^"\\]|\\.)*)"\s*\)')
+
+
+def expand_locale(text, locale):
+    group = 2 if locale == 'zh-TW' else 1
+    return TR_RE.sub(lambda m: f'"{m.group(group)}"', text)
 
 
 def glyphs(paths):
@@ -90,29 +102,31 @@ def main():
     for path in sorted((ROOT / 'main').rglob('*')):
         if path.suffix not in ('.c', '.cc') or 'fonts' in path.parts or path.name.endswith('_font_20.c'):
             continue
-        text = path.read_text(encoding='utf8')
-        for font, sources in TITLE_FONTS.items():
-            if '&' + font not in text:
-                continue
-            available = glyphs(sources)
-            for _, statement in statements(text):
-                if '&' + font not in statement or 'set_style_text_font' in statement:
+        raw = path.read_text(encoding='utf8')
+        for locale, title_fonts in LOCALE_FONTS.items():
+            text = expand_locale(raw, locale)
+            for font, sources in title_fonts.items():
+                if '&' + font not in text:
                     continue
-                strings, dynamic = shown_strings(text, statement)
-                rel = path.relative_to(ROOT).as_posix()
-                unchecked += [f'{rel}: {d}' for d in dynamic]
-                for s in strings:
-                    checked += 1
-                    missing = sorted({c for c in s if c not in available and c != '\n'})
-                    if missing:
-                        failures.append(f'{rel}: "{s}" missing {"".join(missing)} in {font}')
+                available = glyphs(sources)
+                for _, statement in statements(text):
+                    if '&' + font not in statement or 'set_style_text_font' in statement:
+                        continue
+                    strings, dynamic = shown_strings(text, statement)
+                    rel = path.relative_to(ROOT).as_posix()
+                    unchecked += [f'{rel}: {d}' for d in dynamic]
+                    for s in strings:
+                        checked += 1
+                        missing = sorted({c for c in s if c not in available and c != '\n'})
+                        if missing:
+                            failures.append(f'{locale} {rel}: "{s}" missing {"".join(missing)} in {font}')
     for f in failures:
         print('FAIL', f)
     for u in sorted(set(unchecked)):
         print('NOTE dynamic title text, not checked:', u)
     if failures:
         sys.exit(1)
-    print(f'Title glyphs: {checked} fixed title strings have native 20px glyphs: PASS')
+    print(f'Title glyphs: {checked} fixed title strings across zh-CN/zh-TW have native 20px glyphs: PASS')
 
 
 if __name__ == '__main__':

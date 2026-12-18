@@ -20,6 +20,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include "app_locale.h"
 
 namespace {
 
@@ -471,17 +472,17 @@ std::size_t discover_for_location(RadioStation *stations, std::size_t capacity,
         return false;
     };
     const char *query = location->search_city[0] ? location->search_city : location->city;
-    query_directory(servers, *location, "name", query, "当地电台 · 网络直播", stations, capacity, count, stop);
+    query_directory(servers, *location, "name", query, PASSPORT_TR("当地电台 · 网络直播", "當地電台 · 網路直播"), stations, capacity, count, stop);
     if (!voice_ready() && province && count < capacity && !same_name(query, province->chinese)) {
         // Most Chinese stations put the province in their name, not state metadata.
-        query_directory(servers, *location, "name", province->chinese, "省内电台 · 网络直播",
+        query_directory(servers, *location, "name", province->chinese, PASSPORT_TR("省内电台 · 网络直播", "省內電台 · 網路直播"),
                         stations, capacity, count, stop);
     }
     if (!voice_ready() && province && count < capacity) {
-        query_directory(servers, *location, "state", province->english, "省内电台 · 网络直播",
+        query_directory(servers, *location, "state", province->english, PASSPORT_TR("省内电台 · 网络直播", "省內電台 · 網路直播"),
                         stations, capacity, count, stop);
     } else if (!voice_ready() && location->region[0] && count < capacity) {
-        query_directory(servers, *location, "state", location->region, "地区电台 · 网络直播",
+        query_directory(servers, *location, "state", location->region, PASSPORT_TR("地区电台 · 网络直播", "地區電台 · 網路直播"),
                         stations, capacity, count, stop);
     }
     if (cancelled(stop)) return 0;
@@ -590,7 +591,7 @@ std::size_t radio_catalog_discover(RadioStation *stations, std::size_t capacity,
     if (!locate(location, stop)) {
         if (cancelled(stop)) return 0;
         copy_text(location->country_code, sizeof(location->country_code), "CN");
-        copy_text(location->city, sizeof(location->city), "推荐电台");
+        copy_text(location->city, sizeof(location->city), PASSPORT_TR("推荐电台", "推薦電台"));
     }
     return discover_for_location(stations, capacity, location, stop);
 }
@@ -633,7 +634,7 @@ std::size_t radio_catalog_search_station(const char *query, RadioStation *statio
     if (!query || !query[0] || !stations || !capacity || !location || cancelled(stop)) return 0;
     *location = {};
     copy_text(location->country_code, sizeof(location->country_code), "CN");
-    copy_text(location->city, sizeof(location->city), "电台搜索");
+    copy_text(location->city, sizeof(location->city), PASSPORT_TR("电台搜索", "電台搜尋"));
     std::size_t count = 0;
     for (const auto &preset : kRadioPresets) {
         if (station_matches(preset.name, query) && !duplicate_url(stations, count, preset.url)) {
@@ -645,7 +646,7 @@ std::size_t radio_catalog_search_station(const char *query, RadioStation *statio
     // that may be slow or unavailable.
     if (count) return count;
     const DirectoryServers servers = directory_servers(stop);
-    query_directory(servers, *location, "name", query, "名称搜索 · 网络直播",
+    query_directory(servers, *location, "name", query, PASSPORT_TR("名称搜索 · 网络直播", "名稱搜尋 · 網路直播"),
                     stations, capacity, count, stop);
     ESP_LOGI(kTag, "Station search %s: %u stations", query, (unsigned)count);
     return cancelled(stop) ? 0 : count;

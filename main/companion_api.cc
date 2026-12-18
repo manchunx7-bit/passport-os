@@ -41,6 +41,7 @@
 #include <memory>
 #include <mutex>
 #include <new>
+#include "app_locale.h"
 
 namespace {
 
@@ -711,7 +712,7 @@ void handle_list_item_op(const char *op, const cJSON *root, const cJSON *id_item
             }
         }
         if (!list_id) {
-            ok = lists::create("桌面清单", &item_ptr, 1, &list_id, &err);
+            ok = lists::create(PASSPORT_TR("桌面清单", "桌面清單"), &item_ptr, 1, &list_id, &err);
         } else {
             std::unique_ptr<lists::List> detail(new (std::nothrow) lists::List{});
             if (!detail) err = "oom";
@@ -1057,7 +1058,7 @@ void handle_pair_begin(const cJSON *root, const cJSON *id_item,
     if (fresh) {
         const char *pc = companion_auth::pair_name();
         char text[128];
-        std::snprintf(text, sizeof(text), "电脑请求配对\n%03u %03u\n%s%s在电脑上输入此码",
+        std::snprintf(text, sizeof(text), PASSPORT_TR("电脑请求配对\n%03u %03u\n%s%s在电脑上输入此码", "電腦請求配對\n%03u %03u\n%s%s在電腦上輸入此碼"),
                       static_cast<unsigned>(code / 1000), static_cast<unsigned>(code % 1000),
                       pc, pc[0] ? "\n" : "");
         show_pair_notice(text, static_cast<uint32_t>(companion_auth::kPairTtlMs));
@@ -1085,14 +1086,14 @@ void handle_pair_finish(const cJSON *root, const cJSON *id_item,
     const char *err = companion_auth::pair_finish(cid, proof, now_ms(), confirm, &left);
     if (err) {
         if (!std::strcmp(err, "bad_code") && left == 0) {
-            show_pair_notice("配对码错误\n请稍后在电脑上重试", 2500);
+            show_pair_notice(PASSPORT_TR("配对码错误\n请稍后在电脑上重试", "配對碼錯誤\n請稍後在電腦上重試"), 2500);
         }
         cJSON *rep = make_reply_base(id_item, false, err);
         if (rep && left >= 0) cJSON_AddNumberToObject(rep, "left", left);
         send_json_reply(peer, peer_len, rep);
         return;
     }
-    show_pair_notice("已与电脑配对", 2000);
+    show_pair_notice(PASSPORT_TR("已与电脑配对", "已與電腦配對"), 2000);
     ESP_LOGI(TAG, "PC paired (%u slots used)", static_cast<unsigned>(companion_auth::paired_count()));
     cJSON *rep = make_reply_base(id_item, true);
     if (rep) add_hex(rep, "confirm", confirm, sizeof(confirm));

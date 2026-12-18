@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include "app_locale.h"
 
 namespace netease {
 
@@ -190,8 +191,8 @@ void snapshot(Model &m, Snapshot &v, uint32_t now) {
         v.elapsed = player_elapsed_ms();
         if (m.volume_notice && static_cast<int32_t>(now - m.volume_until_ms) > 0) m.volume_notice = false;
         if (m.volume_notice) std::snprintf(v.status, sizeof(v.status), "音量 %u%%", unsigned(bsp_audio_get_master_volume()));
-        else std::snprintf(v.status, sizeof(v.status), "%s", m.ended ? "已播完" :
-            m.session ? (player_buffering() ? "缓冲中" : "播放中") : m.paused ? "已暂停" : "准备中");
+        else std::snprintf(v.status, sizeof(v.status), "%s", m.ended ? PASSPORT_TR("已播完", "已播完") :
+            m.session ? (player_buffering() ? PASSPORT_TR("缓冲中", "緩衝中") : "播放中") : m.paused ? PASSPORT_TR("已暂停", "已暫停") : PASSPORT_TR("准备中", "準備中"));
         std::snprintf(v.note, sizeof(v.note), "%s", m.player_note);
         if (m.lyrics_ready && s_lyrics->count()) {
             const int cur = s_lyrics->line_at(v.elapsed + 300);
@@ -210,7 +211,7 @@ void snapshot(Model &m, Snapshot &v, uint32_t now) {
                 s_lyrics->text(next, v.lyrics[2], sizeof(v.lyrics[2]));
                 if (v.lyrics[2][0]) break;
             }
-        } else if (m.lyrics_ready) std::snprintf(v.lyrics[1], sizeof(v.lyrics[1]), "纯音乐或暂无歌词");
+        } else if (m.lyrics_ready) std::snprintf(v.lyrics[1], sizeof(v.lyrics[1]), PASSPORT_TR("纯音乐或暂无歌词", "純音樂或暫無歌詞"));
         return;
     }
     if (m.page_id == Page::Login) {
@@ -220,9 +221,9 @@ void snapshot(Model &m, Snapshot &v, uint32_t now) {
     }
     if (m.page_id == Page::Message) {
         std::snprintf(v.content, sizeof(v.content), "%s", m.message);
-        std::snprintf(v.foot, sizeof(v.foot), "%s", m.qq && m.qq_menu.confirm_logout ? "确定退出"
-                      : m.can_retry ? (m.qq && qq_catalog::needs_login(m.message) ? "确定扫码登录" : "确定重试")
-                      : m.list_count ? "确定返回歌单" : "");
+        std::snprintf(v.foot, sizeof(v.foot), "%s", m.qq && m.qq_menu.confirm_logout ? PASSPORT_TR("确定退出", "確定登出")
+                      : m.can_retry ? (m.qq && qq_catalog::needs_login(m.message) ? PASSPORT_TR("确定扫码登录", "確定掃碼登入") : PASSPORT_TR("确定重试", "確定重試"))
+                      : m.list_count ? PASSPORT_TR("确定返回歌单", "確定返回歌單") : "");
         return;
     }
     if (m.page_id == Page::QqMenu) {
@@ -233,15 +234,15 @@ void snapshot(Model &m, Snapshot &v, uint32_t now) {
         v.row_count = static_cast<uint8_t>(std::min<unsigned>(kVisibleRows, total));
         v.selected = menu.selected - first;
         if (menu.page) {
-            std::snprintf(v.subtitle, sizeof(v.subtitle), "%s · 第 %u 页", menu.title(), unsigned(menu.page));
+            std::snprintf(v.subtitle, sizeof(v.subtitle), PASSPORT_TR("%s · 第 %u 页", "%s · 第 %u 頁"), menu.title(), unsigned(menu.page));
         } else {
-            std::snprintf(v.subtitle, sizeof(v.subtitle), "%s", menu.choosing_filter ? menu.title() : m.logged_in ? "音乐首页 · 微信已登录" : "音乐首页");
+            std::snprintf(v.subtitle, sizeof(v.subtitle), "%s", menu.choosing_filter ? menu.title() : m.logged_in ? PASSPORT_TR("音乐首页 · 微信已登录", "音樂首頁 · 微信已登入") : PASSPORT_TR("音乐首页", "音樂首頁"));
         }
         if (total == 0) {
             v.row_count = 1;
             v.selected = -1;
             std::snprintf(v.rows[0], sizeof(v.rows[0]), "%s",
-                          qq_catalog::lists_playlists(menu.kind()) ? "暂无歌单" : "暂无歌曲");
+                          qq_catalog::lists_playlists(menu.kind()) ? PASSPORT_TR("暂无歌单", "暫無歌單") : PASSPORT_TR("暂无歌曲", "暫無歌曲"));
         }
         for (unsigned r = 0; r < total && r < v.row_count; ++r) {
             const unsigned index = first + r;
@@ -249,10 +250,10 @@ void snapshot(Model &m, Snapshot &v, uint32_t now) {
                 std::snprintf(v.rows[r], sizeof(v.rows[r]), "%s", menu.filter_label(index));
             } else if (!menu.page) {
                 std::snprintf(v.rows[r], sizeof(v.rows[r]), "%s", index == kQqCategoryCount
-                              ? (m.logged_in ? "退出登录" : "扫码登录") : kQqCategories[index].label);
+                              ? (m.logged_in ? PASSPORT_TR("退出登录", "登出帳號") : PASSPORT_TR("扫码登录", "掃碼登入")) : kQqCategories[index].label);
                 // Personal lists say up front that they need the WeChat login.
                 if (index < kQqCategoryCount && !m.logged_in && qq_personal(kQqCategories[index].kind))
-                    std::strncat(v.rows[r], " · 登录", sizeof(v.rows[r]) - std::strlen(v.rows[r]) - 1);
+                    std::strncat(v.rows[r], PASSPORT_TR(" · 登录", " · 登入"), sizeof(v.rows[r]) - std::strlen(v.rows[r]) - 1);
             } else if (index < menu.rows.count) {
                 const auto &item = menu.rows.items[index];
                 if (!qq_catalog::lists_playlists(menu.kind()) && (m.session || m.paused) &&
@@ -263,7 +264,7 @@ void snapshot(Model &m, Snapshot &v, uint32_t now) {
                 std::snprintf(v.rows[r], sizeof(v.rows[r]), "%s", menu.action_label(index));
             }
         }
-        std::snprintf(v.foot, sizeof(v.foot), "%s", menu.page || menu.choosing_filter ? "长按确定返回" : "长按确定退出音乐");
+        std::snprintf(v.foot, sizeof(v.foot), "%s", menu.page || menu.choosing_filter ? PASSPORT_TR("长按确定返回", "長按確定返回") : PASSPORT_TR("长按确定退出音乐", "長按確定離開音樂"));
         v.resume = (m.session || m.paused) && menu.current_track_id[0];
         return;
     }
@@ -274,15 +275,15 @@ void snapshot(Model &m, Snapshot &v, uint32_t now) {
     v.row_count = static_cast<uint8_t>(std::min(kVisibleRows, total));
     v.selected = static_cast<uint8_t>(selected - first);
     v.resume = m.now_index >= 0;
-    if (home) std::snprintf(v.subtitle, sizeof(v.subtitle), "音乐首页 · %s", m.logged_in ? m.nickname : "未登录");
+    if (home) std::snprintf(v.subtitle, sizeof(v.subtitle), PASSPORT_TR("音乐首页 · %s", "音樂首頁 · %s"), m.logged_in ? m.nickname : PASSPORT_TR("未登录", "未登入"));
     else std::snprintf(v.subtitle, sizeof(v.subtitle), "%s %u/%u", m.open_list >= 0 ? m.lists[m.open_list].name : "", unsigned(m.track_selected), unsigned(m.track_count));
     for (size_t r = 0; r < v.row_count; ++r) {
         const size_t index = first + r;
         if (home) {
             if (index < m.list_count) std::snprintf(v.rows[r], sizeof(v.rows[r]), "%s%s", m.lists[index].name,
-                !m.logged_in && m.lists[index].kind != PlaylistKind::Playlist ? " · 登录" : "");
-            else std::snprintf(v.rows[r], sizeof(v.rows[r]), "%s", m.logged_in ? "退出登录" : "扫码登录");
-        } else if (!index) std::snprintf(v.rows[r], sizeof(v.rows[r]), "返回歌单");
+                !m.logged_in && m.lists[index].kind != PlaylistKind::Playlist ? PASSPORT_TR(" · 登录", " · 登入") : "");
+            else std::snprintf(v.rows[r], sizeof(v.rows[r]), "%s", m.logged_in ? PASSPORT_TR("退出登录", "登出") : PASSPORT_TR("扫码登录", "掃碼登入"));
+        } else if (!index) std::snprintf(v.rows[r], sizeof(v.rows[r]), PASSPORT_TR("返回歌单", "返回歌單"));
         else {
             const size_t song = index - 1;
             if (int(song) == m.now_index && (m.session || m.paused)) v.playing = static_cast<int8_t>(r);
@@ -302,7 +303,7 @@ void clock_text(char *out, size_t n, uint32_t ms) {
 }
 
 void render_player(const Snapshot &v) {
-    shown_text(s_title, v.song.name[0] ? v.song.name : "正在准备", 8);
+    shown_text(s_title, v.song.name[0] ? v.song.name : PASSPORT_TR("正在准备", "正在準備"), 8);
     shown_text(s_artist, v.song.artist, 9);
     char a[12], b[12], line[32];
     clock_text(a, sizeof(a), v.elapsed);
@@ -316,8 +317,8 @@ void render_player(const Snapshot &v) {
     for (int i = 0; i < 3; ++i) shown_text(s_lyric[i], v.lyrics[i], 10 + i);
     if (v.note[0]) lv_obj_add_flag(s_lyric[2], LV_OBJ_FLAG_HIDDEN);
     else lv_obj_remove_flag(s_lyric[2], LV_OBJ_FLAG_HIDDEN);
-    footer(v.qq ? (v.ended ? "确定重新播放" : "确定暂停/继续") : "上下切歌 · 确定暂停/继续",
-           v.qq ? "长按上下调音量 · 长按确定返回" : "长按 上下音量 确定返回");
+    footer(v.qq ? (v.ended ? PASSPORT_TR("确定重新播放", "確定重新播放") : PASSPORT_TR("确定暂停/继续", "確定暫停/繼續")) : PASSPORT_TR("上下切歌 · 确定暂停/继续", "上下切歌 · 確定暫停/繼續"),
+           v.qq ? PASSPORT_TR("长按上下调音量 · 长按确定返回", "長按上下調音量 · 長按確定返回") : PASSPORT_TR("长按 上下音量 确定返回", "長按 上下音量 確定返回"));
 }
 
 void draw_meter(lv_event_t *event) {
@@ -374,7 +375,7 @@ void render_login(const Snapshot &v) {
         if (lv_qrcode_update(s_qr, v.content, std::strlen(v.content)) == LV_RESULT_OK) s_qr_hash = hash;
     }
     ui_pixel_label_set_text(s_login_status, v.status);
-    footer(v.qq ? "确定跳过，浏览歌曲" : "确定跳过，先听排行榜", "长按确定返回");
+    footer(v.qq ? PASSPORT_TR("确定跳过，浏览歌曲", "確定略過，瀏覽歌曲") : PASSPORT_TR("确定跳过，先听排行榜", "確定略過，先聽排行榜"), PASSPORT_TR("长按确定返回", "長按確定返回"));
 }
 
 void drop_qr() {
@@ -410,20 +411,20 @@ void render() {
     switch (v.page) {
     case Page::Message:
         ui_pixel_label_set_text(s_message, v.content);
-        footer(v.foot, "长按确定返回");
+        footer(v.foot, PASSPORT_TR("长按确定返回", "長按確定返回"));
         break;
     case Page::Login: render_login(v); break;
     case Page::QqMenu:
         shown_text(s_sub, v.subtitle, 7);
         render_rows(v);
-        footer(v.selected < 0 ? "" : v.resume ? "确定打开 · 长按上回播放" : "上下选择 · 确定打开", v.foot);
+        footer(v.selected < 0 ? "" : v.resume ? PASSPORT_TR("确定打开 · 长按上回播放", "確定開啟 · 長按上回播放") : PASSPORT_TR("上下选择 · 确定打开", "上下選擇 · 確定開啟"), v.foot);
         break;
     case Page::Lists:
     case Page::Tracks:
         shown_text(s_sub, v.subtitle, 7);
         render_rows(v);
-        if (v.page == Page::Lists) footer(v.resume ? "确定打开 · 长按上回播放" : "上下选择 · 确定打开", "长按确定退出音乐");
-        else footer("确定播放 · 长按下键翻页", "长按确定返回音乐首页");
+        if (v.page == Page::Lists) footer(v.resume ? PASSPORT_TR("确定打开 · 长按上回播放", "確定開啟 · 長按上回播放") : PASSPORT_TR("上下选择 · 确定打开", "上下選擇 · 確定開啟"), PASSPORT_TR("长按确定退出音乐", "長按確定離開音樂"));
+        else footer(PASSPORT_TR("确定播放 · 长按下键翻页", "確定播放 · 長按下鍵翻頁"), PASSPORT_TR("长按确定返回音乐首页", "長按確定返回音樂首頁"));
         break;
     case Page::Player: render_player(v); break;
     }
@@ -452,7 +453,7 @@ void build_common(const char *title) {
     lv_obj_t *name = ui_pixel_label(top, title, &buddy_font_16, UI_TEXT);
     lv_obj_align(name, LV_ALIGN_LEFT_MID, 42, 0);
     s_battery = ui_pixel_battery_create(top, UI_STATUS_BATTERY_X, 6, UI_TEXT, &lv_font_montserrat_14);
-    s_footer[0] = ui_pixel_footer(s_screen, "", "长按确定返回", &buddy_font_16);
+    s_footer[0] = ui_pixel_footer(s_screen, "", PASSPORT_TR("长按确定返回", "長按確定返回"), &buddy_font_16);
     s_footer[1] = lv_obj_get_child(s_screen, lv_obj_get_index(s_footer[0]) + 1);
     s_status_at = 0;
 }
@@ -480,7 +481,7 @@ void ui_confirm_press() {
 void ui_create(const Lyrics *lyrics, bool qq) {
     if (!bsp_lvgl_lock(1000)) return;
     s_lyrics = lyrics;
-    build_common(qq ? "QQ音乐" : "音乐");
+    build_common(qq ? PASSPORT_TR("QQ音乐", "QQ音樂") : PASSPORT_TR("音乐", "音樂"));
 
     s_list_group = group(s_screen);
     s_sub = text(s_list_group, 12, 32, 216, 20, UI_TEXT_DIM, LV_TEXT_ALIGN_LEFT);
@@ -504,10 +505,10 @@ void ui_create(const Lyrics *lyrics, bool qq) {
 
     s_login_group = group(s_screen);
     s_login_hint = text(s_login_group, 12, 182, 216, 20, UI_TEXT, LV_TEXT_ALIGN_CENTER);
-    lv_label_set_text(s_login_hint, qq ? "用微信扫码登录 QQ 音乐" : "用网易云音乐 App 扫码登录");
+    lv_label_set_text(s_login_hint, qq ? PASSPORT_TR("用微信扫码登录 QQ 音乐", "用微信掃碼登入 QQ 音樂") : PASSPORT_TR("用网易云音乐 App 扫码登录", "用網易雲音樂 App 掃碼登入"));
     s_login_status = text(s_login_group, 12, 206, 216, 20, UI_ACCENT, LV_TEXT_ALIGN_CENTER);
     lv_obj_t *privacy = text(s_login_group, 12, 236, 216, 20, UI_TEXT_DIM, LV_TEXT_ALIGN_CENTER);
-    lv_label_set_text(privacy, qq ? "登录信息保存在本机" : "登录信息只保存在本机");
+    lv_label_set_text(privacy, qq ? PASSPORT_TR("登录信息保存在本机", "登入資訊儲存在本機") : PASSPORT_TR("登录信息只保存在本机", "登入資訊僅儲存在本機"));
 
     s_player_group = group(s_screen);
     s_title = text(s_player_group, 12, 38, 216, 22, UI_ACCENT, LV_TEXT_ALIGN_CENTER);
@@ -543,7 +544,7 @@ void ui_create(const Lyrics *lyrics, bool qq) {
 void ui_show_unavailable(const char *message) {
     if (!bsp_lvgl_lock(1000)) return;
     if (!s_screen) {
-        build_common("音乐");
+        build_common(PASSPORT_TR("音乐", "音樂"));
         lv_obj_t *l = ui_pixel_label(s_screen, message, &buddy_font_16, UI_TEXT);
         lv_obj_set_pos(l, 12, 140);
         lv_obj_set_size(l, 216, 44);

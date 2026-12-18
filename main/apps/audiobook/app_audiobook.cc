@@ -30,6 +30,7 @@
 #include <new>
 #include <string>
 #include <strings.h>
+#include "app_locale.h"
 
 namespace audiobook {
 namespace {
@@ -357,7 +358,7 @@ bool fetch(Session &v, bool chapters, unsigned page = 1, uint32_t retry_episode 
     v.waiting = {};
     if (!WifiManager::GetInstance().IsConnected()) {
         v.waiting = {chapters ? WifiAction::Episodes : WifiAction::Catalog, page, retry_episode};
-        v.message = "等待 Wi-Fi 连接";
+        v.message = PASSPORT_TR("等待 Wi-Fi 连接", "等待 Wi-Fi 連線");
         return true;
     }
     request = new (std::nothrow) Request;
@@ -374,10 +375,10 @@ bool fetch(Session &v, bool chapters, unsigned page = 1, uint32_t retry_episode 
     if (!request || xTaskCreate(fetch_task, "book_list", 6144, request, 4, nullptr) != pdPASS) {
         delete request;
         request = nullptr;
-        v.message = "内存不足，请重试";
+        v.message = PASSPORT_TR("内存不足，请重试", "記憶體不足，請重試");
         return false;
     }
-    v.message = chapters ? "正在获取章节" : "正在获取书目";
+    v.message = chapters ? PASSPORT_TR("正在获取章节", "正在取得章節") : PASSPORT_TR("正在获取书目", "正在取得書目");
     return true;
 }
 
@@ -445,13 +446,13 @@ bool start_from(Session &v, unsigned index) {
         ++v.skipped_pages;
         v.advancing = true;
         if (fetch(v, true, v.page + 1)) {
-            if (v.waiting.action == WifiAction::None) v.message = "正在获取下一章";
+            if (v.waiting.action == WifiAction::None) v.message = PASSPORT_TR("正在获取下一章", "正在取得下一章");
             return true;
         }
         v.advancing = false;
     }
     v.skipped_pages = 0;
-    v.message = has_more_pages(v) ? "后续章节需付费" : index >= v.page_data.count ? "全书已听完" : "暂无可播放章节";
+    v.message = has_more_pages(v) ? PASSPORT_TR("后续章节需付费", "後續章節需付費") : index >= v.page_data.count ? PASSPORT_TR("全书已听完", "全書已聽完") : PASSPORT_TR("暂无可播放章节", "暫無可播放章節");
     return false;
 }
 
@@ -476,16 +477,16 @@ bool finish_fetch(Session &v) {
             play(v);
             v.urls_refreshed = true;
         }
-        else if (current) v.message = "章节获取失败，按确定重试";
+        else if (current) v.message = PASSPORT_TR("章节获取失败，按确定重试", "章節取得失敗，按確定重試");
         return current;
     }
     if (!done->album) {
         if (v.view != View::Books) { delete done; return true; }
-        if (!done->ok || (!done->books.count && v.books.count)) v.message = v.books.count ? "刷新失败 · 长按上键重试" : "书目获取失败，按确定重试";
+        if (!done->ok || (!done->books.count && v.books.count)) v.message = v.books.count ? PASSPORT_TR("刷新失败 · 长按上键重试", "更新失敗 · 長按上鍵重試") : PASSPORT_TR("书目获取失败，按确定重试", "書目取得失敗，按確定重試");
         else {
             v.books = done->books;
             v.book_index = 0;
-            v.message = v.books.count ? nullptr : "没有找到有声书";
+            v.message = v.books.count ? nullptr : PASSPORT_TR("没有找到有声书", "沒有找到有聲書");
         }
         delete done;
         if (!v.autoplay || !v.books.count) { v.autoplay = false; return true; }
@@ -493,7 +494,7 @@ bool finish_fetch(Session &v) {
             const auto found = podcast::match_book(v.books, v.query);
             if (found == v.books.count) {
                 v.autoplay = false;
-                v.message = "未找到同名书，请选择";
+                v.message = PASSPORT_TR("未找到同名书，请选择", "找不到同名書，請選擇");
                 return true;
             }
             v.book_index = found;
@@ -510,10 +511,10 @@ bool finish_fetch(Session &v) {
         v.page_data = std::move(done->result);
         v.selected = v.select_last ? v.page_data.count - 1 : 0;
         v.message = nullptr;
-    } else if (fetched) v.message = "此页没有章节";
+    } else if (fetched) v.message = PASSPORT_TR("此页没有章节", "此頁沒有章節");
     else if (v.view == View::Chapters && v.page_data.count && page != v.page) {
-        v.message = page > v.page ? "翻页失败 · 长按下键重试" : "翻页失败 · 长按上键重试";
-    } else v.message = "章节获取失败，按确定重试";
+        v.message = page > v.page ? PASSPORT_TR("翻页失败 · 长按下键重试", "翻頁失敗 · 長按下鍵重試") : PASSPORT_TR("翻页失败 · 长按上键重试", "翻頁失敗 · 長按上鍵重試");
+    } else v.message = PASSPORT_TR("章节获取失败，按确定重试", "章節取得失敗，按確定重試");
     delete done;
     v.select_last = false;
 
@@ -585,7 +586,7 @@ void bedtime(Session &v) {
         radio_player_set_network(false);
     }
     set_sleep(v, 0, false);
-    v.message = "定时结束，正在关机";
+    v.message = PASSPORT_TR("定时结束，正在关机", "定時結束，正在關機");
     if (xTaskCreate(shutdown_task, "book_sleep", 2048, nullptr, 7, nullptr) != pdPASS) power_off(nullptr);
 }
 
@@ -593,12 +594,12 @@ void bedtime(Session &v) {
 
 const char *status_text(RadioPlaybackState state) {
     switch (state) {
-        case RadioPlaybackState::Stopped: return "已暂停";
-        case RadioPlaybackState::Connecting: return "连接中";
-        case RadioPlaybackState::Buffering: return "缓冲中";
+        case RadioPlaybackState::Stopped: return PASSPORT_TR("已暂停", "已暫停");
+        case RadioPlaybackState::Connecting: return PASSPORT_TR("连接中", "連線中");
+        case RadioPlaybackState::Buffering: return PASSPORT_TR("缓冲中", "緩衝中");
         case RadioPlaybackState::Playing: return "播放中";
-        case RadioPlaybackState::Reconnecting: return "重连中";
-        case RadioPlaybackState::Error: return "播放失败";
+        case RadioPlaybackState::Reconnecting: return PASSPORT_TR("重连中", "重連中");
+        case RadioPlaybackState::Error: return PASSPORT_TR("播放失败", "播放失敗");
         case RadioPlaybackState::Finished: return "本章播完";
     }
     return "";
@@ -618,12 +619,12 @@ uint32_t status_color(RadioPlaybackState state) {
 void format_book_meta(const Listing &item, char *out, std::size_t capacity) {
     char plays[32];
     if (item.plays >= 100000000u) {
-        std::snprintf(plays, sizeof(plays), "%lu.%lu亿播放", static_cast<unsigned long>(item.plays / 100000000u),
+        std::snprintf(plays, sizeof(plays), PASSPORT_TR("%lu.%lu亿播放", "%lu.%lu億播放"), static_cast<unsigned long>(item.plays / 100000000u),
                       static_cast<unsigned long>((item.plays / 10000000u) % 10u));
     } else if (item.plays >= 10000u) {
-        std::snprintf(plays, sizeof(plays), "%lu万播放", static_cast<unsigned long>(item.plays / 10000u));
+        std::snprintf(plays, sizeof(plays), PASSPORT_TR("%lu万播放", "%lu萬播放"), static_cast<unsigned long>(item.plays / 10000u));
     } else {
-        std::snprintf(plays, sizeof(plays), "免费收听");
+        std::snprintf(plays, sizeof(plays), PASSPORT_TR("免费收听", "免費收聽"));
     }
     if (item.tracks) std::snprintf(out, capacity, "共%lu集 · %s", static_cast<unsigned long>(item.tracks), plays);
     else std::snprintf(out, capacity, "%s", plays);
@@ -632,8 +633,8 @@ void format_book_meta(const Listing &item, char *out, std::size_t capacity) {
 void format_shelf_meta(const Book &book, char *out, std::size_t capacity) {
     char total[28] = "";
     if (book.tracks) std::snprintf(total, sizeof(total), " · 共%lu集", static_cast<unsigned long>(book.tracks));
-    if (!book.chapter) std::snprintf(out, capacity, "尚未开始%s", total);
-    else std::snprintf(out, capacity, "%s第%lu集%s", book.offset == kFinished ? "听完" : "听到",
+    if (!book.chapter) std::snprintf(out, capacity, PASSPORT_TR("尚未开始%s", "尚未開始%s"), total);
+    else std::snprintf(out, capacity, "%s第%lu集%s", book.offset == kFinished ? PASSPORT_TR("听完", "聽完") : PASSPORT_TR("听到", "聽到"),
                        static_cast<unsigned long>(book.chapter), total);
 }
 
@@ -643,9 +644,9 @@ void format_chapter_meta(const Session &v, unsigned index, char *out, std::size_
     if (ep.duration) std::snprintf(duration, sizeof(duration), " · %02u:%02u",
                                    unsigned(ep.duration / 60), unsigned(ep.duration % 60));
     const bool marked = ep.id == v.book.episode;
-    const char *badge = ep.paid ? " · 需付费"
-        : marked && v.book.offset == kFinished ? " · 已听完"
-        : marked && (v.book.offset & ~kBackupBookmark) ? " · 继续收听" : "";
+    const char *badge = ep.paid ? PASSPORT_TR(" · 需付费", " · 需付費")
+        : marked && v.book.offset == kFinished ? PASSPORT_TR(" · 已听完", " · 已聽完")
+        : marked && (v.book.offset & ~kBackupBookmark) ? PASSPORT_TR(" · 继续收听", " · 繼續收聽") : "";
     std::snprintf(out, capacity, "第%lu集%s%s", static_cast<unsigned long>(chapter_number(v, index)),
                   duration, badge);
 }
@@ -660,11 +661,11 @@ unsigned menu_entries(const Session &v, Entry *out) {
 
 const char *feed_name(Feed feed) {
     switch (feed) {
-        case Feed::Hot: return "热播有声书";
-        case Feed::Mystery: return "悬疑推理";
-        case Feed::History: return "历史评书";
+        case Feed::Hot: return PASSPORT_TR("热播有声书", "熱播有聲書");
+        case Feed::Mystery: return PASSPORT_TR("悬疑推理", "懸疑推理");
+        case Feed::History: return PASSPORT_TR("历史评书", "歷史評書");
         case Feed::Classics: return "名著科幻";
-        default: return "搜索结果";
+        default: return PASSPORT_TR("搜索结果", "搜尋結果");
     }
 }
 
@@ -818,7 +819,7 @@ void refresh_menu(Session &v) {
     }
     if (has_shelf) {
         const Book &b = v.shelf.books[0];
-        ui_pixel_label_set_text(menu_hero_tag, "继续收听");
+        ui_pixel_label_set_text(menu_hero_tag, PASSPORT_TR("继续收听", "繼續收聽"));
         ui_pixel_text_color(menu_hero_tag, hero_active ? UI_ACCENT : UI_TERTIARY);
         char meta[28] = "";
         if (b.tracks && b.chapter) {
@@ -832,16 +833,16 @@ void refresh_menu(Session &v) {
         ui_pixel_label_set_text(menu_hero_title, shown(b.title).c_str());
         ui_pixel_text_color(menu_hero_title, hero_active ? UI_TEXT : UI_TEXT_DIM);
     } else {
-        ui_pixel_label_set_text(menu_hero_tag, "口袋书架");
+        ui_pixel_label_set_text(menu_hero_tag, PASSPORT_TR("口袋书架", "口袋書架"));
         ui_pixel_text_color(menu_hero_tag, UI_ACCENT);
         ui_pixel_label_set_text(menu_hero_meta, "");
-        ui_pixel_label_set_text(menu_hero_title, "选分类或双击小智点书");
+        ui_pixel_label_set_text(menu_hero_title, PASSPORT_TR("选分类或双击小智点书", "選分類或雙擊小智點書"));
         ui_pixel_text_color(menu_hero_title, UI_TEXT_DIM);
     }
 
     static constexpr Entry kTileEntries[4] = {Entry::Hot, Entry::Mystery, Entry::History, Entry::Classics};
-    static constexpr const char *kTileTitles[4] = {"热播有声书", "悬疑推理", "历史评书", "名著科幻"};
-    static constexpr const char *kTileSubs[4] = {"热门榜", "烧脑精选", "说书江湖", "经典必听"};
+    static constexpr const char *kTileTitles[4] = {PASSPORT_TR("热播有声书", "熱播有聲書"), PASSPORT_TR("悬疑推理", "懸疑推理"), PASSPORT_TR("历史评书", "歷史評書"), "名著科幻"};
+    static constexpr const char *kTileSubs[4] = {PASSPORT_TR("热门榜", "熱門榜"), PASSPORT_TR("烧脑精选", "燒腦精選"), PASSPORT_TR("说书江湖", "說書江湖"), PASSPORT_TR("经典必听", "經典必聽")};
     for (unsigned t = 0; t < 4; ++t) {
         const bool active = active_entry == kTileEntries[t];
         style_card_box(menu_tiles[t], active);
@@ -863,12 +864,12 @@ void refresh_menu(Session &v) {
             lv_obj_invalidate(menu_shelf_row);
         }
         char shelf_text[32];
-        std::snprintf(shelf_text, sizeof(shelf_text), "我的书架 (%u)", unsigned(v.shelf.count));
+        std::snprintf(shelf_text, sizeof(shelf_text), PASSPORT_TR("我的书架 (%u)", "我的書架 (%u)"), unsigned(v.shelf.count));
         ui_pixel_label_set_text(menu_shelf_label, shelf_text);
         ui_pixel_text_color(menu_shelf_label, shelf_active ? UI_TEXT : UI_TEXT_DIM);
         ui_pixel_text_color(menu_shelf_arrow, shelf_active ? UI_ACCENT : UI_TEXT_DIM);
     }
-    set_footer(v.message ? v.message : "上下选择 · 确定打开", "双击小智点书 · 长按返回");
+    set_footer(v.message ? v.message : PASSPORT_TR("上下选择 · 确定打开", "上下選擇 · 確定開啟"), PASSPORT_TR("双击小智点书 · 长按返回", "雙擊小智點書 · 長按返回"));
 }
 
 void refresh_list(Session &v) {
@@ -878,7 +879,7 @@ void refresh_list(Session &v) {
     unsigned active_index = 0;
     std::string heading;
     if (v.view == View::Shelf) {
-        heading = "我的书架";
+        heading = PASSPORT_TR("我的书架", "我的書架");
         total = v.shelf.count;
         active_index = v.shelf_index;
         if (total) std::snprintf(counter, sizeof(counter), "%u / %u", active_index + 1, total);
@@ -892,8 +893,8 @@ void refresh_list(Session &v) {
         total = v.page_data.count;
         active_index = v.selected;
         const unsigned pages = v.page_data.total ? (v.page_data.total + kPageSize - 1) / kPageSize : 0;
-        if (pages) std::snprintf(counter, sizeof(counter), "%u/%u页", v.page, pages);
-        else std::snprintf(counter, sizeof(counter), "第%u页", v.page);
+        if (pages) std::snprintf(counter, sizeof(counter), PASSPORT_TR("%u/%u页", "%u/%u頁"), v.page, pages);
+        else std::snprintf(counter, sizeof(counter), PASSPORT_TR("第%u页", "第%u頁"), v.page);
     }
     ui_pixel_label_set_text(list_heading, heading.c_str());
     ui_pixel_label_set_text(list_counter, counter);
@@ -934,11 +935,11 @@ void refresh_list(Session &v) {
     set_visible(list_empty, visible == 0);
     if (!visible) {
         ui_pixel_label_set_text(list_empty, v.message ? v.message
-            : v.view == View::Shelf ? "书架还是空的" : "暂无内容");
+            : v.view == View::Shelf ? PASSPORT_TR("书架还是空的", "書架還是空的") : PASSPORT_TR("暂无内容", "暫無內容"));
     }
-    if (v.view == View::Shelf) set_footer(v.message ? v.message : "确定续听 · 长按上移出", "长按确定返回");
-    else if (v.view == View::Books) set_footer(v.message ? v.message : "上下选择 · 确定选章", "长按上刷新 · 长按确定返回");
-    else set_footer(v.message ? v.message : "上下选章 · 长按上下翻页", "长按确定返回");
+    if (v.view == View::Shelf) set_footer(v.message ? v.message : PASSPORT_TR("确定续听 · 长按上移出", "確定續聽 · 長按上移出"), PASSPORT_TR("长按确定返回", "長按確定返回"));
+    else if (v.view == View::Books) set_footer(v.message ? v.message : PASSPORT_TR("上下选择 · 确定选章", "上下選擇 · 確定選章"), PASSPORT_TR("长按上刷新 · 长按确定返回", "長按上更新 · 長按確定返回"));
+    else set_footer(v.message ? v.message : PASSPORT_TR("上下选章 · 长按上下翻页", "上下選章 · 長按上下翻頁"), PASSPORT_TR("长按确定返回", "長按確定返回"));
 }
 
 void refresh_player(Session &v) {
@@ -981,7 +982,7 @@ void refresh_player(Session &v) {
         dot_col = UI_AMBER;
     } else {
         v.volume_notice = false;
-        ui_pixel_label_set_text(player_status, v.started || v.player_ready ? status_text(playback.state) : "准备中");
+        ui_pixel_label_set_text(player_status, v.started || v.player_ready ? status_text(playback.state) : PASSPORT_TR("准备中", "準備中"));
         dot_col = v.started || v.player_ready ? status_color(playback.state) : UI_TEXT_DIM;
         ui_pixel_text_color(player_status, dot_col);
     }
@@ -1014,7 +1015,7 @@ void refresh_player(Session &v) {
     }
 
     const char *note = v.message;
-    if (!note && v.started && playback.state == RadioPlaybackState::Error) note = "播放中断，按确定重试";
+    if (!note && v.started && playback.state == RadioPlaybackState::Error) note = PASSPORT_TR("播放中断，按确定重试", "播放中斷，按確定重試");
     set_visible(player_note, note != nullptr);
     if (note) {
         ui_pixel_label_set_text(player_note, note);
@@ -1042,18 +1043,18 @@ void refresh_player(Session &v) {
     }
     ui_pixel_label_set_text(player_time, time_buf);
     ui_pixel_label_set_text(player_quality, v.resume.backup ? "32K" : "64K");
-    set_footer("确定暂停 · 上下音量", "长按上定时 · 长按下切章");
+    set_footer(PASSPORT_TR("确定暂停 · 上下音量", "確定暫停 · 上下音量"), PASSPORT_TR("长按上定时 · 长按下切章", "長按上定時 · 長按下切章"));
 }
 
 void refresh() {
     if (!session) {
         show_group(list_group);
-        ui_pixel_label_set_text(list_heading, "听书");
+        ui_pixel_label_set_text(list_heading, PASSPORT_TR("听书", "聽書"));
         ui_pixel_label_set_text(list_counter, "");
         for (std::size_t r = 0; r < kListSlots; ++r) set_visible(list_cards[r], false);
         set_visible(list_empty, true);
-        ui_pixel_label_set_text(list_empty, "内存不足，请退出重试");
-        set_footer("长按确定返回", "");
+        ui_pixel_label_set_text(list_empty, PASSPORT_TR("内存不足，请退出重试", "記憶體不足，請離開重試"));
+        set_footer(PASSPORT_TR("长按确定返回", "長按確定返回"), "");
         return;
     }
     auto &v = *session;
@@ -1068,22 +1069,22 @@ void play(Session &v) {
     v.waiting = {};
     if (v.selected >= v.page_data.count) return;
     const auto &ep = v.page_data.episodes[v.selected];
-    if (!ep.playable()) { v.message = ep.paid ? "此章节需要付费" : "此章节暂无音频"; return; }
+    if (!ep.playable()) { v.message = ep.paid ? PASSPORT_TR("此章节需要付费", "此章節需要付費") : PASSPORT_TR("此章节暂无音频", "此章節暫無音訊"); return; }
     if (!WifiManager::GetInstance().IsConnected()) {
         v.waiting = {WifiAction::Play, v.page, ep.id};
-        v.message = "等待 Wi-Fi 连接";
+        v.message = PASSPORT_TR("等待 Wi-Fi 连接", "等待 Wi-Fi 連線");
         return;
     }
     if (!v.player_ready) {
         v.player_ready = radio_player_init(true);
-        if (!v.player_ready) { v.message = "音频启动失败，按确定重试"; return; }
+        if (!v.player_ready) { v.message = PASSPORT_TR("音频启动失败，按确定重试", "音訊啟動失敗，按確定重試"); return; }
         v.online = false;
     }
     if (!v.online) {
         v.online = true;
         radio_player_set_network(true);
     }
-    if (!radio_player_wait_idle(0)) { v.message = "音频正在暂停，请稍后重试"; return; }
+    if (!radio_player_wait_idle(0)) { v.message = PASSPORT_TR("音频正在暂停，请稍后重试", "音訊正在暫停，請稍後重試"); return; }
     const bool same_chapter = v.book.episode == ep.id;
     const uint32_t stored = same_chapter && v.book.offset != kFinished ? v.book.offset : 0;
     const auto resume = podcast::EpisodeResume::from_bookmark(stored, ep);
@@ -1099,7 +1100,7 @@ void play(Session &v) {
         v.book.page = v.page;
         v.book.chapter = chapter_number(v, v.selected);
         shelf_put(v, v.book);
-    } else v.message = "音频启动失败，按确定重试";
+    } else v.message = PASSPORT_TR("音频启动失败，按确定重试", "音訊啟動失敗，按確定重試");
 }
 
 bool resume_after_wifi(Session &v) {
@@ -1195,14 +1196,14 @@ void build_ui() {
 
     lv_obj_t *top = ui_pixel_top_bar(screen);
     ui_pixel_wifi_bars_create(top, UI_STATUS_WIFI_X, 18, wifi_bars);
-    lv_obj_t *name = ui_pixel_label(top, "听书", &buddy_font_16, UI_TEXT);
+    lv_obj_t *name = ui_pixel_label(top, PASSPORT_TR("听书", "聽書"), &buddy_font_16, UI_TEXT);
     lv_obj_align(name, LV_ALIGN_LEFT_MID, 42, 0);
     battery = ui_pixel_battery_create(top, UI_STATUS_BATTERY_X, 6, UI_TEXT, &lv_font_montserrat_14);
 
     const bool studio = ui_theme_is_studio();
 
     menu_group = make_group(screen);
-    make_label(menu_group, "喜马拉雅 · 口袋书架", 12, 32, 160, 20, UI_TEXT_DIM);
+    make_label(menu_group, PASSPORT_TR("喜马拉雅 · 口袋书架", "喜馬拉雅 · 口袋書架"), 12, 32, 160, 20, UI_TEXT_DIM);
     menu_count_label = make_label(menu_group, "", 174, 34, 54, 18, UI_TEXT_DIM,
                                   &lv_font_montserrat_14, LV_TEXT_ALIGN_RIGHT);
     menu_hero_active = menu_hero_has_book = menu_shelf_active = false;
@@ -1353,7 +1354,7 @@ void apply_intent(Session &v, const voice_intent::Request &intent) {
     if (intent.stop_minutes) set_sleep(v, intent.stop_minutes, false);
     if (intent.source == Source::AudiobookResume) {
         if (v.shelf.count) resume_book(v, 0, View::Menu);
-        else v.message = "书架还没有书，请先选一本";
+        else v.message = PASSPORT_TR("书架还没有书，请先选一本", "書架還沒有書，請先選一本");
         return;
     }
     if (intent.source == Source::AudiobookSearch) {
@@ -1492,11 +1493,11 @@ void on_key(uint8_t button, app_btn_event_t event, uint16_t) {
         if (event == BTN_EVT_LONG) {
             if (button == BSP_BTN_UP && v.shelf.count && !remove_confirmed) {
                 v.remove_armed = true;
-                v.message = "再长按上键确认移出";
+                v.message = PASSPORT_TR("再长按上键确认移出", "再長按上鍵確認移出");
             } else if (button == BSP_BTN_UP && v.shelf.count) {
                 shelf_remove(v, v.shelf_index);
                 if (v.shelf_index && v.shelf_index >= v.shelf.count) --v.shelf_index;
-                v.message = v.shelf.count ? "已移出书架" : nullptr;
+                v.message = v.shelf.count ? PASSPORT_TR("已移出书架", "已移出書架") : nullptr;
                 if (!v.shelf.count) { v.view = View::Menu; v.menu = 0; }
             }
         } else if (button == BSP_BTN_UP && v.shelf_index) { --v.shelf_index; v.message = nullptr; }
@@ -1523,7 +1524,7 @@ void on_key(uint8_t button, app_btn_event_t event, uint16_t) {
         else if (button == BSP_BTN_DOWN && v.page_data.count && has_more_pages(v)) fetch(v, true, v.page + 1);
         else if (button == BSP_BTN_OK) {
             if (!v.page_data.count) fetch(v, true, v.page);
-            else if (v.page_data.episodes[v.selected].paid) v.message = "此章节需要付费";
+            else if (v.page_data.episodes[v.selected].paid) v.message = PASSPORT_TR("此章节需要付费", "此章節需要付費");
             else {
                 enter_player(v);
                 play(v);
@@ -1536,7 +1537,7 @@ void on_key(uint8_t button, app_btn_event_t event, uint16_t) {
                 if (v.player_ready && radio_player_is_playing()) radio_player_set_playing(false);
                 v.waiting = {};
                 v.pending_next = true;
-                v.message = "正在切换下一章";
+                v.message = PASSPORT_TR("正在切换下一章", "正在切換下一章");
             }
         } else if (button == BSP_BTN_OK && !request && !v.pending_next) {
             if (v.player_ready && radio_player_is_playing()) {
@@ -1588,9 +1589,9 @@ size_t read_shelf_summary(ShelfItem *out, size_t cap) {
 
 extern const passport_app_t g_audiobook_app = {
     .id = APP_ID_AUDIOBOOK,
-    .name = "听书",
+    .name = PASSPORT_TR("听书", "聽書"),
     .en_name = "AUDIOBOOK",
-    .desc = "长篇有声书与睡前定时",
+    .desc = PASSPORT_TR("长篇有声书与睡前定时", "長篇有聲書與睡前定時"),
     .tag = "Wi-Fi",
     .theme_color = 0xD9A86C,
     .init = nullptr,

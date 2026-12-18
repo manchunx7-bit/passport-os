@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <new>
+#include "app_locale.h"
 
 namespace lists {
 namespace {
@@ -163,15 +164,15 @@ void refresh(uint32_t focus_list = 0) {
     set_visible(empty_card, false);
 
     if (!view) {
-        ui_pixel_label_set_text(heading, "内存不足");
+        ui_pixel_label_set_text(heading, PASSPORT_TR("内存不足", "記憶體不足"));
         ui_pixel_text_color(heading, UI_DANGER);
         ui_pixel_label_set_text(counter, "");
         set_visible(empty_card, true);
-        ui_pixel_label_set_text(empty_title, "内存不足");
-        ui_pixel_label_set_text(empty_prompt, "请退出后重试");
+        ui_pixel_label_set_text(empty_title, PASSPORT_TR("内存不足", "記憶體不足"));
+        ui_pixel_label_set_text(empty_prompt, PASSPORT_TR("请退出后重试", "請離開後重試"));
         ui_pixel_label_set_text(empty_example, "");
         ui_pixel_label_set_text(empty_note, "");
-        set_footer("长按确定返回", "");
+        set_footer(PASSPORT_TR("长按确定返回", "長按確定返回"), "");
         return;
     }
 
@@ -216,30 +217,30 @@ void refresh(uint32_t focus_list = 0) {
             ui_pixel_text_color(heading, UI_ACCENT);
             ui_pixel_label_set_text(counter, "");
             set_border_color(detail_card, v.deleting ? UI_DANGER : UI_BORDER);
-            ui_pixel_label_set_text(detail_status, v.deleting ? "删除这项内容？" : item->done ? "已完成" : "待完成");
+            ui_pixel_label_set_text(detail_status, v.deleting ? PASSPORT_TR("删除这项内容？", "刪除這項內容？") : item->done ? "已完成" : "待完成");
             ui_pixel_text_color(detail_status, v.deleting ? UI_DANGER : item->done ? UI_SUCCESS : UI_ACCENT);
             ui_pixel_label_set_text(detail_body, item->text);
             set_visible(detail_card, true);
-            set_footer(message ? message : v.deleting ? "确定删除 · 上键取消" : item->done ? "确定改为待完成 · 下键删除" : "确定标记完成 · 下键删除",
-                       message ? "" : "长按确定返回");
+            set_footer(message ? message : v.deleting ? PASSPORT_TR("确定删除 · 上键取消", "確定刪除 · 上鍵取消") : item->done ? PASSPORT_TR("确定改为待完成 · 下键删除", "確定改為待完成 · 下鍵刪除") : PASSPORT_TR("确定标记完成 · 下键删除", "確定標記完成 · 下鍵刪除"),
+                       message ? "" : PASSPORT_TR("长按确定返回", "長按確定返回"));
             return;
         }
     }
 
     if (!count) {
-        ui_pixel_label_set_text(heading, v.list_id ? v.current.title : "文字清单");
+        ui_pixel_label_set_text(heading, v.list_id ? v.current.title : PASSPORT_TR("文字清单", "文字清單"));
         ui_pixel_text_color(heading, UI_ACCENT);
         ui_pixel_label_set_text(counter, "0 / 0");
         set_visible(empty_card, true);
-        ui_pixel_label_set_text(empty_title, v.list_id ? "清单还是空的" : "还没有清单");
-        ui_pixel_label_set_text(empty_prompt, "对小智说：");
-        ui_pixel_label_set_text(empty_example, "帮我整理一份出门清单");
-        ui_pixel_label_set_text(empty_note, "也可以添加购物事项");
-        set_footer(message ? message : "确定打开小智", "长按确定返回");
+        ui_pixel_label_set_text(empty_title, v.list_id ? PASSPORT_TR("清单还是空的", "清單還是空的") : PASSPORT_TR("还没有清单", "還沒有清單"));
+        ui_pixel_label_set_text(empty_prompt, PASSPORT_TR("对小智说：", "對小智說："));
+        ui_pixel_label_set_text(empty_example, PASSPORT_TR("帮我整理一份出门清单", "幫我整理一份出門清單"));
+        ui_pixel_label_set_text(empty_note, PASSPORT_TR("也可以添加购物事项", "也可以新增購物事項"));
+        set_footer(message ? message : PASSPORT_TR("确定打开小智", "確定開啟小智"), PASSPORT_TR("长按确定返回", "長按確定返回"));
         return;
     }
 
-    ui_pixel_label_set_text(heading, v.list_id ? v.current.title : "文字清单");
+    ui_pixel_label_set_text(heading, v.list_id ? v.current.title : PASSPORT_TR("文字清单", "文字清單"));
     ui_pixel_text_color(heading, UI_ACCENT);
     char cnt_buf[24];
     std::snprintf(cnt_buf, sizeof(cnt_buf), "%u / %u", unsigned(v.selected + 1), unsigned(count));
@@ -313,7 +314,7 @@ void refresh(uint32_t focus_list = 0) {
         scroll_total = static_cast<unsigned>(count);
         if (list_scroll) lv_obj_invalidate(list_scroll);
     }
-    set_footer(message ? message : "上下选择 · 确定查看", "长按确定返回");
+    set_footer(message ? message : PASSPORT_TR("上下选择 · 确定查看", "上下選擇 · 確定查看"), PASSPORT_TR("长按确定返回", "長按確定返回"));
 }
 
 void start() {
@@ -333,7 +334,7 @@ void start() {
 
     auto *top = ui_pixel_top_bar(screen);
     ui_pixel_wifi_bars_create(top, UI_STATUS_WIFI_X, 18, wifi_bars);
-    auto *name = ui_pixel_label(top, "文字清单", &buddy_font_16, UI_TEXT);
+    auto *name = ui_pixel_label(top, PASSPORT_TR("文字清单", "文字清單"), &buddy_font_16, UI_TEXT);
     lv_obj_align(name, LV_ALIGN_LEFT_MID, 42, 0);
     battery = ui_pixel_battery_create(top, UI_STATUS_BATTERY_X, 6, UI_TEXT, &lv_font_montserrat_14);
 
@@ -476,8 +477,8 @@ void key(uint8_t btn, app_btn_event_t event, uint16_t) {
 
 extern const passport_app_t g_lists_app;
 const passport_app_t g_lists_app = {
-    .id = APP_ID_LISTS, .name = "文字清单", .en_name = "LISTS",
-    .desc = "用小智整理事项\n随时查看完成", .tag = "本地文字", .theme_color = 0x8CF5A6,
+    .id = APP_ID_LISTS, .name = PASSPORT_TR("文字清单", "文字清單"), .en_name = "LISTS",
+    .desc = PASSPORT_TR("用小智整理事项\n随时查看完成", "用小智整理事項\n隨時查看完成"), .tag = PASSPORT_TR("本地文字", "本機文字"), .theme_color = 0x8CF5A6,
     .init = nullptr, .start = lists::start, .stop = lists::stop, .on_key = lists::key,
     .prepare_stop = nullptr, .on_back = lists::back
 };

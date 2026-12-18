@@ -1,6 +1,7 @@
 #pragma once
 
 #include "apps/netease/qq_catalog.h"
+#include "app_locale.h"
 #include <cstring>
 
 namespace netease {
@@ -11,10 +12,10 @@ struct QqCategory {
 };
 
 inline constexpr QqCategory kQqCategories[] = {
-    {"热门歌曲", qq_catalog::Kind::Hot}, {"流行榜", qq_catalog::Kind::Pop},
-    {"我喜欢", qq_catalog::Kind::Favorites}, {"我的歌单", qq_catalog::Kind::Playlists},
-    {"新歌首发", qq_catalog::Kind::NewSongs}, {"精选歌单", qq_catalog::Kind::Featured},
-    {"猜你喜欢", qq_catalog::Kind::Guess}
+    {PASSPORT_TR("热门歌曲", "熱門歌曲"), qq_catalog::Kind::Hot}, {PASSPORT_TR("流行榜", "流行榜"), qq_catalog::Kind::Pop},
+    {PASSPORT_TR("我喜欢", "我喜歡"), qq_catalog::Kind::Favorites}, {PASSPORT_TR("我的歌单", "我的歌單"), qq_catalog::Kind::Playlists},
+    {PASSPORT_TR("新歌首发", "新歌首發"), qq_catalog::Kind::NewSongs}, {PASSPORT_TR("精选歌单", "精選歌單"), qq_catalog::Kind::Featured},
+    {PASSPORT_TR("猜你喜欢", "猜你喜歡"), qq_catalog::Kind::Guess}
 };
 inline constexpr unsigned kQqCategoryCount = sizeof(kQqCategories) / sizeof(kQqCategories[0]);
 // Lists that need the WeChat login.
@@ -25,9 +26,9 @@ inline bool qq_personal(qq_catalog::Kind kind) {
 
 struct QqRegion { const char *label; const char *id; };
 inline constexpr QqRegion kQqRegions[] = {
-    {"最新", "5"}, {"内地", "1"}, {"港台", "6"}, {"欧美", "2"}, {"日本", "3"}, {"韩国", "4"}
+    {"最新", "5"}, {PASSPORT_TR("内地", "內地"), "1"}, {PASSPORT_TR("港台", "港台"), "6"}, {PASSPORT_TR("欧美", "歐美"), "2"}, {"日本", "3"}, {PASSPORT_TR("韩国", "韓國"), "4"}
 };
-inline constexpr const char *kQqLibraries[] = {"我创建的", "我收藏的"};
+inline constexpr const char *kQqLibraries[] = {PASSPORT_TR("我创建的", "我建立的"), "我收藏的"};
 enum class QqAction { Stay, Fetch, Play, Login };
 
 // Continuous play: index of a random row whose bit in played is clear, or -1
@@ -84,8 +85,8 @@ struct QqMenu {
     }
     bool can_refresh() const { return page && kind() == qq_catalog::Kind::Guess; }
     const char *action_label(unsigned index) const {
-        if (can_refresh()) return rows.count ? "换一批" : "暂无推荐 · 换一批";
-        return rows.more && index == rows.count ? "下一页" : "上一页";
+        if (can_refresh()) return rows.count ? PASSPORT_TR("换一批", "換一批") : PASSPORT_TR("暂无推荐 · 换一批", "暫無推薦 · 換一批");
+        return rows.more && index == rows.count ? PASSPORT_TR("下一页", "下一頁") : PASSPORT_TR("上一页", "上一頁");
     }
     unsigned row_count() const {
         if (choosing_filter) return category_kind() == qq_catalog::Kind::NewSongs
