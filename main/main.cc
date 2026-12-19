@@ -89,6 +89,13 @@ static StaticTask_t s_system_tasks[4];
 static StaticQueue_t s_key_queue_control;
 static uint8_t s_key_queue_storage[16 * sizeof(KeyMessage)];
 
+bool companion_input_pending(void) {
+    // The input task is the only consumer. Ignore a lone UDP wake token.
+    KeyMessage head;
+    return xQueuePeek(s_key_queue, &head, 0) == pdTRUE &&
+           (head.button != kCompanionWake || uxQueueMessagesWaiting(s_key_queue) > 1);
+}
+
 // 2026-09-13 修复(D5):原来 11 处 xQueueSend 全都不看返回值。队列满时
 // (消费端 input_task 卡在 LVGL 锁或应用切换上)按键被静默丢弃,表现为
 // "按了没反应"却查不到任何线索。集中到这一个函数:失败时限频告警,

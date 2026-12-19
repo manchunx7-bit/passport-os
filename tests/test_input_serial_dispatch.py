@@ -4,7 +4,7 @@ import subprocess,tempfile
 root=Path(__file__).resolve().parents[1]
 source=(root/'main/main.cc').read_text()
 def function(name):
-    start=source.index('static void '+name+'(')
+    start=source.index(('bool ' if name=='companion_input_pending' else 'static void ')+name+'(')
     opening=source.index('{',start)
     depth=1;end=opening+1
     while depth:
@@ -37,6 +37,11 @@ struct WifiManager {
 };
 static void *s_key_queue=nullptr;
 static std::deque<KeyMessage> queue;
+static int xQueuePeek(void *,KeyMessage *m,int){
+    if(queue.empty())return 0;
+    *m=queue.front();return 1;
+}
+static size_t uxQueueMessagesWaiting(void *){return queue.size();}
 static std::vector<int> handled;
 static std::string input;
 static size_t at;
@@ -63,9 +68,15 @@ static void app_registry_dispatch_key(uint8_t b,app_btn_event_t e,uint16_t mv){
     assert(b==0 && mv==15);handled.push_back(e==BTN_EVT_PRESS?-1:-2);
 }
 #define fgetc fake_getc
-'''+function('key_post_wait')+'\n'+function('dispatch_input_message')+'\n'+function('serial_cmd_task')+r'''
+'''+function('companion_input_pending')+'\n'+function('key_post_wait')+'\n'+function('dispatch_input_message')+'\n'+function('serial_cmd_task')+r'''
 int main(){
+    assert(!companion_input_pending());
+    queue.push_back({kCompanionWake,BTN_EVT_CLICK,0});
+    assert(!companion_input_pending());
     queue.push_back({0,BTN_EVT_PRESS,15});
+    assert(companion_input_pending() && queue.size()==2);
+    queue.pop_front();
+    assert(companion_input_pending() && queue.size()==1);
     input="m[]v?13";
     try{serial_cmd_task(nullptr);}catch(Done&){}
     assert(handled.empty()); // reader never executes app/UI work on its small stack

@@ -885,7 +885,10 @@ void handle_screen_capture(const cJSON *root, const cJSON *id_item,
         // A new datagram gets the next turn on the input task. Keep it queued
         // for normal authentication and dispatch after this capture returns.
         uint8_t peek = 0;
-        if (automatic && lwip_recvfrom(s_sock, &peek, 1, MSG_PEEK | MSG_DONTWAIT, nullptr, nullptr) > 0) {
+        const bool input_pending = companion_input_pending();
+        if (input_pending ||
+            (automatic && lwip_recvfrom(s_sock, &peek, 1, MSG_PEEK | MSG_DONTWAIT, nullptr, nullptr) > 0)) {
+            if (input_pending) ESP_LOGI(TAG, "Capture yielded to input at row %d", (int)y);
             yielded = true;
             break;
         }
@@ -1305,6 +1308,7 @@ void companion_api_poll(void) {
     if (!ensure_socket()) return;
 
     for (int i = 0; i < kMaxPacketsPerPoll; ++i) {
+        if (companion_input_pending()) break;
         uint8_t peek = 0;
         const int ready = lwip_recvfrom(s_sock, &peek, 1, MSG_PEEK | MSG_DONTWAIT, nullptr, nullptr);
         if (ready < 0) break;
