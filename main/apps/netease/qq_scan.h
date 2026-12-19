@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <strings.h>
 
 namespace qq_scan {
 
@@ -123,20 +124,57 @@ bool confirmation(const char *body, char (&url)[N]) {
 }
 
 struct Headers {
-    char sig[193]{}, skey[193]{}, cookies[768]{}, state[33]{}, code[129]{};
+    char sig[193]{}, skey[193]{}, cookies[1280]{}, state[33]{}, code[129]{};
+    enum class Callback { Missing, Other, Login, Graph, Music, Error, Invalid, Mismatch, Ready };
+    Callback callback = Callback::Missing;
+    bool saw_code = false, saw_state = false;
     bool cookie(const char *s, bool create) {
         if (create && strncmp(s, "qrsig=", 6)) return true;
-        if (!create && strncmp(s, "p_skey=", 7) && strncmp(s, "p_uin=", 6) &&
-            strncmp(s, "pt4_token=", 10) && strncmp(s, "uin=", 4) && strncmp(s, "skey=", 5))
-            return true;
         const size_t n = strcspn(s, ";");
-        if (!n || strcspn(s, " \t\r\n,") < n) return false;
         if (create) {
-            if (n <= 6 || n - 6 >= sizeof sig) return false;
+            if (n <= 6 || n - 6 >= sizeof sig || strcspn(s, " \t\r\n,") < n) return false;
             snprintf(sig, sizeof sig, "%.*s", int(n - 6), s + 6);
             return true;
         }
-        if (s[n - 1] == '=' && strcspn(s, "=") == n - 1) return true;
+        // Only cookies scoped for graph.qq.com are available to the authorization POST.
+        bool scoped = false, deleted = false;
+        for (auto a = s+n; *a;) {
+            ++a;
+            a += strspn(a, " \t");
+            const size_t len = strcspn(a, ";");
+            if (!strncasecmp(a, "Domain=", 7)) {
+                const char *d = a + 7;
+                if (*d == '.') ++d;
+                const size_t k = a+len-d;
+                scoped = (k == 6 && !strncasecmp(d, "qq.com", k)) ||
+                         (k == 12 && !strncasecmp(d, "graph.qq.com", k));
+            } else if (!strncasecmp(a, "Path=", 5)) {
+                constexpr char path[] = "/oauth2.0/authorize";
+                size_t size = len - 5;
+                if (!size || size >= sizeof path || strncmp(a+5, path, size) ||
+                    (path[size] && path[size] != '/' && path[size-1] != '/')) return true;
+            } else if (len == 9 && !strncasecmp(a, "Max-Age=0", 9)) deleted = true;
+            a += len;
+        }
+        if (!scoped) return true;
+        const size_t name = strcspn(s, "=");
+        if (!name || name >= n || strcspn(s, " \t\r\n,") < n) return false;
+        // Keep the effective value and use that same value for the form token.
+        for (char *item = cookies; *item;) {
+            char *next = strstr(item, "; ");
+            if (!strncmp(item, s, name + 1)) {
+                if (next) memmove(item, next+2, strlen(next+2)+1);
+                else if (item != cookies) item[-2] = 0;
+                else cookies[0] = 0;
+                break;
+            }
+            if (!next) break;
+            item = next + 2;
+        }
+        if (deleted || n == name + 1) {
+            if (!strncmp(s, "p_skey=", 7)) skey[0] = 0;
+            return true;
+        }
         if (!strncmp(s, "p_skey=", 7)) {
             if (n - 7 >= sizeof skey) return false;
             snprintf(skey, sizeof skey, "%.*s", int(n - 7), s + 7);
@@ -146,12 +184,61 @@ struct Headers {
         snprintf(cookies + used, sizeof cookies - used, "%s%.*s", used ? "; " : "", int(n), s);
         return true;
     }
+    static int hex(char c) {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+    }
+    template<size_t N>
+    static bool field(const char *s, size_t len, char (&out)[N]) {
+        size_t j = 0;
+        for (size_t i = 0; i < len; ++i) {
+            char c = s[i];
+            if (c == '%') {
+                if (i + 2 >= len || hex(s[i+1]) < 0 || hex(s[i+2]) < 0) return false;
+                c = char(hex(s[i+1]) * 16 + hex(s[i+2]));
+                i += 2;
+            }
+            if (j >= N-1 || !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') ||
+                (c >= 'A' && c <= 'Z') || c == '_' || c == '-')) return false;
+            out[j++] = c;
+        }
+        out[j] = 0;
+        return j != 0;
+    }
+    Callback parse_redirect(const char *url) {
+        constexpr char target[] = "https://y.qq.com/portal/wx_redirect.html";
+        const char *p = url + strcspn(url, "?#");
+        if (size_t(p - url) != sizeof target - 1 || strncmp(url, target, sizeof target - 1)) {
+            if (!strncmp(url, "https://graph.qq.com/", 21))
+                return strstr(url, "/oauth2.0/show") ? Callback::Login : Callback::Graph;
+            if (!strncmp(url, "https://y.qq.com/", 17)) return Callback::Music;
+            return Callback::Other;
+        }
+        char returned[sizeof state]{};
+        while (*p) {
+            ++p;
+            const size_t n = strcspn(p, "&#");
+            if (!strncmp(p, "code=", 5)) {
+                if (saw_code || !field(p + 5, n - 5, code)) return Callback::Invalid;
+                saw_code = true;
+            } else if (!strncmp(p, "state=", 6)) {
+                if (saw_state || !field(p + 6, n - 6, returned)) return Callback::Invalid;
+                saw_state = true;
+            } else if (!strncmp(p, "error=", 6) || !strncmp(p, "error_code=", 11)) {
+                return Callback::Error;
+            }
+            p += n;
+        }
+        if (!saw_state || strcmp(returned, state)) return Callback::Mismatch;
+        return saw_code ? Callback::Ready : Callback::Invalid;
+    }
     bool redirect(const char *url) {
-        constexpr char prefix[] = "https://y.qq.com/portal/wx_redirect.html?";
-        char returned[sizeof state];
-        return !strncmp(url, prefix, sizeof prefix - 1) &&
-               param(url + sizeof prefix - 1, "state", returned) && !strcmp(returned, state) &&
-               param(url + sizeof prefix - 1, "code", code);
+        saw_code = saw_state = false;
+        callback = parse_redirect(url);
+        if (callback != Callback::Ready) code[0] = 0;
+        return callback == Callback::Ready;
     }
 };
 } // namespace qq_scan

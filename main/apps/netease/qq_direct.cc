@@ -88,8 +88,14 @@ struct QqLogin {
         auto &q = *static_cast<QqLogin *>(e->user_data);
         if ((q.step == QqCreate || q.step == QqCheck) && !strcasecmp(e->header_key, "Set-Cookie"))
             q.valid &= q.headers.cookie(e->header_value, q.step == QqCreate);
-        if (q.step == QqAuthorize && !strcasecmp(e->header_key, "Location"))
+        if (q.step == QqAuthorize && !strcasecmp(e->header_key, "Location")) {
             q.valid &= q.headers.redirect(e->header_value);
+            ESP_LOGI("qq_direct", "oauth callback=%d code=%d state=%d query=%d fragment=%d has_code=%d has_state=%d error=%d",
+                int(q.headers.callback), q.headers.saw_code, q.headers.saw_state,
+                strchr(e->header_value, '?') != nullptr, strchr(e->header_value, '#') != nullptr,
+                strstr(e->header_value, "code=") != nullptr, strstr(e->header_value, "state=") != nullptr,
+                strstr(e->header_value, "error") != nullptr);
+        }
         return ESP_OK;
     }
 };
@@ -109,7 +115,7 @@ static bool request(Session &x, Step step, bool (*cancel)(), QqLogin *qq = nullp
         cfg.crt_bundle_attach = esp_crt_bundle_attach;
         cfg.timeout_ms = 5000;
         cfg.buffer_size = 1024;
-        cfg.buffer_size_tx = step == QqAuthorize || step == QqCheck ? 1536 : 1024;
+        cfg.buffer_size_tx = step == QqAuthorize ? 2048 : step == QqCheck ? 1536 : 1024;
         if (qq) {
             qq->step = step;
             qq->http = 0;
@@ -127,7 +133,7 @@ static bool request(Session &x, Step step, bool (*cancel)(), QqLogin *qq = nullp
     } else if (esp_http_client_set_url(c, x.url) != ESP_OK) {
         return false;
     }
-    const char *referer = step == QqAuthorize ? "https://graph.qq.com/" :
+    const char *referer = step == QqAuthorize ? "https://graph.qq.com/oauth2.0/show?which=Login&display=pc&response_type=code&client_id=100497308" :
                           qq ? "https://xui.ptlogin2.qq.com/" :
                           step >= Exchange ? "https://y.qq.com/" : "https://open.weixin.qq.com/";
     esp_http_client_set_header(c, "Referer", referer);
@@ -139,6 +145,7 @@ static bool request(Session &x, Step step, bool (*cancel)(), QqLogin *qq = nullp
         }
         if (step == QqAuthorize) {
             esp_http_client_set_method(c, HTTP_METHOD_POST);
+            esp_http_client_set_header(c, "Origin", "https://graph.qq.com");
             esp_http_client_set_header(c, "Content-Type", "application/x-www-form-urlencoded");
             len = strlen(x.post);
         }
@@ -298,6 +305,8 @@ const char *authorize_qq(Session &x, QqLogin &q, Cancelled cancel) {
         return q.valid ? "QQ 未返回登录信息" : "QQ 登录信息异常";
     }
     auto &h = q.headers;
+    ESP_LOGI("qq_direct", "oauth cookies=%u uin=%d token=%d", unsigned(strlen(h.cookies)),
+             strstr(h.cookies, "p_uin=") != nullptr, strstr(h.cookies, "pt_oauth_token=") != nullptr);
     snprintf(h.state, sizeof h.state, "%08x%08x%08x%08x", unsigned(esp_random()), unsigned(esp_random()),
              unsigned(esp_random()), unsigned(esp_random()));
     strcpy(x.url, "https://graph.qq.com/oauth2.0/authorize");
@@ -309,7 +318,14 @@ const char *authorize_qq(Session &x, QqLogin &q, Cancelled cancel) {
         h.state, qq_scan::hash33(h.skey, 5381), static_cast<long long>(time(nullptr)) * 1000,
         unsigned(esp_random()), unsigned(esp_random() & 65535), unsigned(esp_random() & 4095),
         unsigned(esp_random() & 4095), unsigned(esp_random() & 65535), unsigned(esp_random()));
-    if (!request(x, QqAuthorize, cancel, &q)) return "QQ 授权失败";
+    if (!request(x, QqAuthorize, cancel, &q)) {
+        using Callback = qq_scan::Headers::Callback;
+        if (h.callback == Callback::Mismatch) return "QQ 授权信息不匹配";
+        if (h.callback == Callback::Login) return "QQ 需要重新登录";
+        if (h.callback == Callback::Error) return "QQ 未同意授权";
+        if (h.callback == Callback::Invalid) return "QQ 授权码异常";
+        return "QQ 授权跳转失败";
+    }
     return exchange(x, h.code, cancel, true) ? nullptr : "QQ 音乐登录失败";
 }
 
