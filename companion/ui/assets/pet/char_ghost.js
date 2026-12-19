@@ -21,7 +21,9 @@ import {
   buildStarCharm,
   createContactShadow,
   createExpressiveEyeMaterial,
+  createPlushWingGeo,
   makeSoftBlushTexture,
+  posePlushWing,
 } from './pet_plush.js';
 import { Spring1D, Spring3D, TaperTube3D, approach, clamp, mix, smoothstep } from './pet_props.js';
 
@@ -488,20 +490,23 @@ export class JellyGhost3D {
     this.tongue.visible = false;
     this.headMount.add(this.tongue);
 
-    // 7) Soft rounded stubby translucent jelly arms
-    this.arms = [];
+    // 7) Attached plump frosted-jelly marshmallow stub arms (rooted seamlessly into ghost sides)
+    const stubGeo = createPlushWingGeo(0.46, 0.22, 0.18);
+    this.hands = [];
     this.pawSprings = [
-      new Spring3D(-0.68, 0.72, 0.32, 6.8, 0.64),
-      new Spring3D(0.68, 0.72, 0.32, 6.8, 0.64),
+      new Spring3D(-0.68, 0.52, 0.26, 7.2, 0.66),
+      new Spring3D(0.68, 0.52, 0.26, 7.2, 0.66),
     ];
     this.pawPressAmt = [0, 0];
     this.pawTuck = [1, 1];
+    this.mouseShift = 0;
+    this.deskShift = 0;
     for (const s of [-1, 1]) {
-      const armTube = new TaperTube3D(20, 14, this.jellyMat, 0);
-      armTube.mesh.renderOrder = 3;
-      this.floatGroup.add(armTube.mesh);
-      this.arms.push(armTube);
-      this._regHit(armTube.mesh, 'body');
+      const hand = new THREE.Mesh(stubGeo, this.jellyMat);
+      hand.renderOrder = 3;
+      this.floatGroup.add(hand);
+      this.hands.push(hand);
+      this._regHit(hand, 'body');
     }
 
     this.leanSpring = new Spring1D(0, 3.6, 0.66);
@@ -584,14 +589,14 @@ export class JellyGhost3D {
   }
 
   getMouthWorld(out = new THREE.Vector3()) {
-    out.set(0, -0.28, 0.56);
+    out.set(0, -0.22, 0.56);
     this.headMount.localToWorld(out);
     return out;
   }
 
   update(state, dt, now) {
     const {
-      mode, level, typingBlend, listenBlend, mousing, mouseTopWorld,
+      mode, level, typingBlend, listenBlend, listenPause = 0, listenLoud = 0, listenDone = 0, mousing, mouseTopWorld,
       lookX, lookY, blink, happy, angry, curious, dizzy, dizzyPhase, boop, puff,
       privacy, dragging, dragVx, byeWave, hwMode, pawTargets, pawKeyActive, micHoldWorld,
       trick = '', trickTime = -1, trickDur = 0, typingCombo = 0, melt = 0,
@@ -608,34 +613,46 @@ export class JellyGhost3D {
     const isBoo = (trick === 'boo' && tu >= 0) || sig > 0.05;
     const isPhase = trick === 'phase' && tu >= 0;
     const isOrbit = trick === 'orbit_spin' && tu >= 0;
+    const isHatPeek = trick === 'hat_peek' && tu >= 0;
+    const isJuggle = trick === 'star_juggle' && tu >= 0;
     const isWipe = trick === 'typing_wipe' && tu >= 0;
+    const hatHideEnv = isHatPeek ? smoothstep(0, 0.14, tu) * (1 - smoothstep(0.42, 0.52, tu)) : 0;
+    const hatPopEnv = isHatPeek && tu >= 0.46 ? Math.sin(clamp((tu - 0.46) / 0.42, 0, 1) * Math.PI) : 0;
 
-    // Continuous dreamy hover height
+    // Continuous dreamy hover height (glides gently closer/lower when using desk or mouse)
+    const wantMouseShift = mousing && privacy < 0.5 && !dragging;
+    const wantDeskShift = (wantMouseShift || Boolean(pawKeyActive && (pawKeyActive[0] || pawKeyActive[1]))) && privacy < 0.5 && !dragging;
+    this.mouseShift = approach(this.mouseShift, wantMouseShift ? 1 : 0, 8, dt);
+    this.deskShift = approach(this.deskShift, wantDeskShift ? 1 : 0, 8, dt);
     const booU = sig > 0.05 ? clamp(sigT / 2.0, 0, 1) : tu;
     const booPop = isBoo ? (booU < 0.28 ? -0.10 * Math.sin((booU / 0.28) * Math.PI * 0.5) : Math.sin(clamp((booU - 0.28) / 0.55, 0, 1) * Math.PI) * 0.20) : 0;
-    const hoverBase = 0.13 + Math.sin(now * 2.8) * 0.055 + (isOrbit ? 0.20 * tenv : 0) + booPop - melt * 0.06;
-    const driftX = isPhase ? Math.sin(trickTime * 3.8) * 0.24 * tenv : 0;
-    this.floatGroup.position.set(driftX, hoverBase, 0);
-    this.floatGroup.rotation.y = isOrbit ? tu * Math.PI * 2 : 0;
+    const hoverBase = Math.max(0.02, 0.13 + Math.sin(now * 2.8) * 0.055 + (isOrbit ? 0.20 * tenv : 0) + booPop - hatHideEnv * 0.08 + hatPopEnv * 0.22 + listenBlend * 0.07 + listenLoud * 0.05 + listenDone * 0.09 - melt * 0.06 - this.deskShift * 0.09);
+    const driftX = (isPhase ? Math.sin(trickTime * 3.8) * 0.24 * tenv : 0) + this.mouseShift * 0.32;
+    const driftZ = this.deskShift * 0.20 + (privacy < 0.5 && !dragging ? listenBlend * 0.05 : 0);
+    this.floatGroup.position.set(driftX, hoverBase, driftZ);
+    this.floatGroup.rotation.y = isOrbit ? smoothstep(0.05, 0.95, tu) * Math.PI * 2 : 0;
+    this.floatGroup.updateMatrixWorld(true);
 
     // Translucent phase fade keeps inner glowing heart vividly visible!
-    const phaseAlpha = isPhase ? mix(1.0, 0.28, Math.sin(tu * Math.PI)) : 1.0;
+    const phaseAlpha = isPhase ? mix(1.0, 0.28, Math.sin(tu * Math.PI)) : (isHatPeek ? mix(1.0, 0.40, hatHideEnv) : 1.0);
     this.uniforms.uGhostAlpha.value = phaseAlpha;
-    this.heartMat.opacity = clamp(0.48 + (isPhase ? 0.52 * tenv : 0) + 0.22 * Math.max(happy, melt), 0.35, 1.0);
-    this.heartMat.emissiveIntensity = (isPhase ? 1.55 : 0.72) + Math.sin(now * 4.5) * 0.18 + happy * 0.28;
+    this.heartMat.opacity = clamp(0.48 + (isPhase ? 0.52 * tenv : 0) + (hatPopEnv * 0.36) + 0.22 * Math.max(happy, melt), 0.35, 1.0);
+    this.heartMat.emissiveIntensity = (isPhase ? 1.55 : hatPopEnv > 0.2 ? 1.35 : 0.72) + Math.sin(now * 4.5) * 0.18 + happy * 0.28 + listenBlend * (0.28 + level * 0.75);
     this.heartMesh.scale.setScalar(0.68 + Math.sin(now * 4.5) * 0.05 + (isPhase ? 0.28 * tenv : 0));
 
     // Ground glow shadow scales softly with hover height
+    this.shadow.position.set(driftX, 0.004, driftZ);
     this.shadow.scale.setScalar(clamp(1.02 - (hoverBase - 0.13) * 0.65, 0.68, 1.18));
     this.shadow.material.opacity = clamp(0.56 - (hoverBase - 0.13) * 0.60, 0.22, 0.64) * (isPhase ? mix(1.0, 0.45, tenv) : 1.0);
 
     const musicBeat = hwMode === 'media' ? Math.sin(now * 6.4) : 0;
-    const targetLean = (listenBlend * 0.10) + (typingBlend * 0.06) + typingCombo * 0.07 + (mousing ? -0.10 : 0) + clamp(-dragVx * 0.04, -0.32, 0.32);
-    const targetTilt = -state.nuzzle * 0.24 + state.stroke * Math.sin(now * 5) * 0.09 + (listenBlend * -0.06)
-      + (curious * 0.16) + (mousing ? 0.05 : 0) + (musicBeat * 0.06) + clamp(-dragVx * 0.03, -0.28, 0.28)
+    const targetLean = (listenBlend * 0.05) + (typingBlend * 0.06) + typingCombo * 0.07 + (mousing ? 0.12 : 0) + clamp(-dragVx * 0.04, -0.32, 0.32);
+    const targetTilt = -state.nuzzle * 0.24 + state.stroke * Math.sin(now * 5) * 0.09 + (listenBlend * -0.11 - listenPause * 0.12)
+      + (curious * 0.16) + (mousing ? -0.05 : 0) + (musicBeat * 0.06) + clamp(-dragVx * 0.03, -0.28, 0.28)
       + (dizzy * Math.sin(now * 8.5) * 0.12) + (isBoo && booU > 0.28 ? Math.sin(booU * 26) * 0.10 : 0);
     const targetSquash = state.landing * 0.16 + state.stroke * 0.06 + melt * 0.11 + (mode === 'sleep' ? 0.08 : 0)
-      + (boop * 0.10) + (puff * -0.05) + (isBoo && booU < 0.28 ? 0.18 : 0) - (isBoo && booU >= 0.28 ? 0.10 : 0);
+      + (boop * 0.10) + (puff * -0.05) + (isBoo && booU < 0.28 ? 0.18 : 0) - (isBoo && booU >= 0.28 ? 0.10 : 0)
+      + hatHideEnv * 0.22 - hatPopEnv * 0.14;
 
     const lean = clamp(this.leanSpring.step(targetLean, dt), -0.32, 0.32);
     const tilt = clamp(this.tiltSpring.step(targetTilt, dt), -0.36, 0.36);
@@ -658,24 +675,38 @@ export class JellyGhost3D {
       const swayX = lean * u * u * 0.34 + Math.sin(now * 2.2) * 0.02 * skirtMask;
       const wScale = 1 + squash * 0.22 * (1 - 0.5 * u);
       const yScale = 1 - squash * 0.16;
-      pos.setXYZ(i, rx * wScale + swayX, ry * yScale + lobeWave, rz * wScale);
+      const bDrop = (state.behavior?.drop || 0) * Math.min(1, ry / 1.12);
+      pos.setXYZ(i, rx * wScale + swayX, ry * yScale + lobeWave - bDrop, rz * wScale);
     }
     pos.needsUpdate = true;
     this.bodyGeo.computeVertexNormals();
 
     this.headMount.position.set(lean * 0.30, GHOST_HEAD_CY * (1 - squash * 0.14) + nod * 0.08, typingBlend * 0.05);
-    this.headMount.rotation.set(typingBlend * 0.08 - listenBlend * 0.03 + nod * 0.36, lookX * 0.15, tilt);
+    this.headMount.rotation.set(typingBlend * 0.08 - listenBlend * 0.03 + nod * 0.36 - (isJuggle ? 0.14 * tenv : 0), lookX * 0.15, tilt);
     const b = state.behavior;
     b.poseHead(this.headMount, this.floatGroup, lean, squash, typingBlend, nod);
 
-    // Orbiting sculpted 3D crescent moon & star speed up during typing/happy/orbit_spin
-    const orbitRate = 1.6 + typingCombo * 2.8 + happy * 1.4 + (isOrbit ? 4.8 * tenv : 0);
+    // Orbiting sculpted 3D crescent moon & star stay clear of the face
+    const orbitRate = 1.6 + typingCombo * 2.8 + happy * 1.4 + listenBlend * (1.2 + level * 1.8) + (isOrbit ? 4.8 * tenv : 0);
     for (let i = 0; i < 2; i++) {
+      const s = i === 0 ? -1 : 1;
       const a = now * orbitRate + i * Math.PI;
-      const rad = 0.98 + (isOrbit ? 0.16 * tenv : 0);
-      this.wisps[i].position.set(Math.cos(a) * rad, 1.12 + Math.sin(a * 1.6 + i) * 0.22, Math.sin(a) * rad * 0.52);
+      if (isJuggle) {
+        const jx = Math.sin(trickTime * 5.2 + i * Math.PI) * 0.68;
+        const jy = 1.56 + Math.abs(Math.cos(trickTime * 5.2 + i * Math.PI)) * 0.48;
+        const jz = 0.48;
+        this.wisps[i].position.set(jx, jy, jz);
+      } else if (isOrbit) {
+        const rad = 1.16;
+        this.wisps[i].position.set(Math.cos(a) * rad, 1.42 + Math.sin(a) * 0.24, Math.sin(a) * rad * 0.52);
+      } else {
+        const ox = s * (0.94 + Math.cos(a) * 0.14 + (isHatPeek ? 0.12 * tenv : 0));
+        const oy = 1.18 + Math.sin(a * 1.4 + i) * 0.22;
+        const oz = Math.sin(a) * 0.34 - 0.04;
+        this.wisps[i].position.set(ox, oy, oz);
+      }
       this.wisps[i].rotation.y = Math.sin(now * 2.2 + i) * 0.35;
-      this.wisps[i].rotation.z = Math.sin(now * 2.6 + i) * 0.22;
+      this.wisps[i].rotation.z = Math.sin(now * 2.6 + i) * 0.22 + (isJuggle ? trickTime * 3.5 * (i === 0 ? 1 : -1) * tenv : 0);
     }
 
     // Fluttering angel wings on 'soda' skin
@@ -695,8 +726,8 @@ export class JellyGhost3D {
     this.bowGroup.visible = this._headProp === 'bow' && showProp;
     for (const wh of [this.witchMilk, this.witchTaro]) {
       if (wh.visible) {
-        wh.rotation.z = -0.18 - tilt * 0.22 + hpS * 0.10;
-        wh.position.y = 0.35 + Math.abs(hpS) * 0.015;
+        wh.rotation.z = -0.18 - tilt * 0.22 + hpS * 0.10 + (hatHideEnv * Math.sin(trickTime * 16) * 0.16);
+        wh.position.y = 0.35 + Math.abs(hpS) * 0.015 - hatHideEnv * 0.14;
       }
     }
     if (this.haloGroup.visible) {
@@ -712,13 +743,13 @@ export class JellyGhost3D {
 
     // Eyes & cheeky expression
     const isSleep = mode === 'sleep';
-    const showArcHappy = (happy > 0.45 || isOrbit) && dizzy < 0.2 && !isBoo;
+    const showArcHappy = (happy > 0.45 || isOrbit || isJuggle || hatPopEnv > 0.18 || listenDone > 0.25) && dizzy < 0.2 && !isBoo;
     const showArcClosed = (isSleep || b.doze > 0.56 || privacy > 0.5 || blink > 0.72) && !showArcHappy && dizzy < 0.2;
-    this.uniforms.uLift.value = Math.max(state.lift, b.surprise, b.flinch * 0.72, isBoo && booU >= 0.28 ? 0.55 : 0);
+    this.uniforms.uLift.value = Math.max(state.lift, b.surprise, b.flinch * 0.72, isBoo && booU >= 0.28 ? 0.55 : 0, listenLoud * 0.65);
     this.uniforms.uLook.value.set(clamp(lookX + b.gaze, -1, 1), clamp(lookY - b.loaf, -1, 1));
     this.uniforms.uAngry.value = angry;
     this.uniforms.uSleepy.value = isSleep ? 0.72 : hwMode === 'low_battery' ? 0.45 : b.doze;
-    this.uniforms.uCurious.value = curious;
+    this.uniforms.uCurious.value = Math.max(curious, listenPause * 0.9, listenLoud * 0.85);
     this.uniforms.uDizzy.value = dizzy;
     this.uniforms.uDizzyPhase.value = dizzyPhase;
     this.uniforms.uCrossEye.value = boop;
@@ -730,12 +761,12 @@ export class JellyGhost3D {
       eye.blush.material.opacity = clamp(0.42 + happy * 0.40 + melt * 0.24 + (isBoo ? 0.26 : 0), 0.28, 0.92);
     }
 
-    const showOMouth = (listenBlend * level > 0.22) || (state.mouthExtra || 0) > 0.30 || (isBoo && booU >= 0.28);
+    const showOMouth = (listenBlend * level > 0.65) || (state.mouthExtra || 0) > 0.30 || (isBoo && booU >= 0.28);
     this.oMouth.visible = showOMouth;
     for (const mLine of this.mouthLines) mLine.visible = !showOMouth;
     this.tongue.visible = (isBoo && booU >= 0.28) || state.laugh > 0.25 || happy > 0.65;
 
-    // Soft stubby translucent jelly arms
+    // Attached plump frosted-jelly marshmallow stub arms
     const tmpTarget = this.tmpVec;
     for (let i = 0; i < 2; i++) {
       const s = i === 0 ? -1 : 1;
@@ -745,66 +776,75 @@ export class JellyGhost3D {
       const useMouse = i === 1 && mousing && mouseTopWorld && privacy < 0.5 && !dragging;
       const useKey = Boolean(pawKeyActive && pawKeyActive[i]) && privacy < 0.5 && !dragging && !useMouse;
       const swatting = i === 1 && chaseSwat > 0.02 && chasePawTarget && privacy < 0.5 && !dragging;
-      const trickPawActive = isBoo || isOrbit || (i === 1 && isWipe);
-      const wantTuck = !useMouse && !useKey && !swatting && !trickPawActive && privacy < 0.5 && !dragging && !(byeWave > 0.1 && i === 1) && !(listenBlend > 0.35 && i === 1);
+      const trickPawActive = isBoo || isOrbit || isHatPeek || isJuggle || (i === 1 && isWipe);
+      const listening = (listenBlend > 0.25 || listenDone > 0.2) && privacy < 0.5 && !dragging;
+      const restLeftForMouse = i === 0 && mousing && !useKey && privacy < 0.5 && !dragging && !swatting && !trickPawActive && byeWave < 0.1 && !listening;
+      const wantTuck = !useMouse && !useKey && !restLeftForMouse && !swatting && !trickPawActive && privacy < 0.5 && !dragging && !(byeWave > 0.1 && i === 1) && !listening;
       this.pawTuck[i] = approach(this.pawTuck[i], wantTuck ? 1 : 0, wantTuck ? 7 : 18, dt);
 
       if (privacy > 0.5) {
-        sp.target.set(s * 0.18, -0.05, this._surfaceZ(s * 0.18, -0.05) + 0.10);
+        sp.target.set(s * 0.21, 0.04, this._surfaceZ(s * 0.21, 0.04) + 0.18);
         this.headMount.localToWorld(sp.target);
         this.floatGroup.worldToLocal(sp.target);
       } else if (swatting) {
         this.floatGroup.worldToLocal(tmpTarget.copy(chasePawTarget));
         sp.target.lerpVectors(new THREE.Vector3(0.56, 0.90, 0.45), tmpTarget, chaseSwat);
       } else if (isWipe && i === 1) {
-        sp.target.set(0.10 + Math.sin(tu * Math.PI * 2) * 0.15, GHOST_HEAD_CY + 0.08, 0.58);
+        sp.target.set(0.08 + Math.sin(tu * Math.PI * 2) * 0.18, GHOST_HEAD_CY + 0.14, 0.62);
       } else if (isBoo) {
         if (booU < 0.28) {
-          sp.target.set(s * 0.34, 0.80, 0.56);
+          sp.target.set(s * 0.44, 0.72, 0.56);
         } else {
-          sp.target.set(s * 0.92, 1.48 + Math.sin(booU * 26 + i) * 0.08, 0.46);
+          sp.target.set(s * 0.78, 1.18 + Math.sin(booU * 26 + i) * 0.06, 0.36);
         }
       } else if (isOrbit) {
-        sp.target.set(s * 0.88, 1.04 + Math.sin(trickTime * 10 + i * Math.PI) * 0.12, 0.22);
+        sp.target.set(s * 0.80, 0.88 + Math.sin(trickTime * 10 + i * Math.PI) * 0.09, 0.24);
+      } else if (isHatPeek) {
+        if (tu < 0.46) {
+          sp.target.set(s * 0.44, 0.56, 0.42);
+        } else {
+          sp.target.set(s * 0.84, 1.14 + Math.sin(trickTime * 14 + i) * 0.05 * hatPopEnv, 0.30);
+        }
+      } else if (isJuggle) {
+        const toss = Math.max(0, Math.sin(trickTime * 5.2 + i * Math.PI)) * tenv;
+        sp.target.set(s * 0.66, 0.66 + toss * 0.32, 0.42);
       } else if (byeWave > 0.1 && i === 1) {
-        sp.target.set(0.86, 1.32 + Math.sin(now * 12) * 0.16, 0.36);
+        sp.target.set(0.78, 1.16 + Math.sin(now * 12) * 0.14, 0.34);
       } else if (dragging) {
-        sp.target.set(s * 0.70 + state.swing * 0.44, 0.36 + Math.sin(now * 3 + i) * 0.02, 0.28);
+        sp.target.set(s * 0.68 + state.swing * 0.34, 0.42 + Math.sin(now * 3 + i) * 0.02, 0.26);
       } else if (useMouse) {
         this.floatGroup.worldToLocal(tmpTarget.copy(mouseTopWorld));
-        sp.target.set(tmpTarget.x, tmpTarget.y + 0.068, tmpTarget.z);
+        sp.target.set(tmpTarget.x, tmpTarget.y + 0.055, tmpTarget.z);
       } else if (useKey && pawTargets && pawTargets[i]) {
         this.floatGroup.worldToLocal(tmpTarget.copy(pawTargets[i]));
-        sp.target.set(tmpTarget.x, tmpTarget.y + (state.eating ? 0.03 : 0.068), tmpTarget.z);
-      } else if (listenBlend > 0.35 && i === 1 && micHoldWorld) {
-        this.floatGroup.worldToLocal(tmpTarget.copy(micHoldWorld));
-        sp.target.copy(tmpTarget);
+        sp.target.set(tmpTarget.x, tmpTarget.y + (state.eating ? 0.03 : 0.055), tmpTarget.z);
+      } else if (restLeftForMouse) {
+        sp.target.set(-0.62, 0.44, 0.34);
+      } else if (listening && i === 1) {
+        if (listenDone > 0.25) sp.target.set(0.80, 1.08, 0.32);
+        else sp.target.set(0.64, 1.06 + level * 0.08 + listenLoud * 0.05, 0.44);
+      } else if (listening && i === 0) {
+        if (listenDone > 0.25) sp.target.set(-0.80, 1.08, 0.32);
+        else sp.target.set(-0.58, 0.62 + level * 0.04, 0.36);
       } else {
-        sp.target.set(s * (0.68 + happy * 0.08), 0.72 + Math.sin(now * 2.8 + i) * 0.04, 0.32);
+        sp.target.set(s * (0.68 + happy * 0.06), 0.52 + Math.sin(now * 2.8 + i) * 0.03, 0.26);
       }
 
-      if (!useMouse && !useKey && !privacy && !dragging && !swatting && !trickPawActive && byeWave < 0.1 && listenBlend < 0.1) {
+      if (!useMouse && !useKey && !restLeftForMouse && !privacy && !dragging && !swatting && !trickPawActive && byeWave < 0.1 && !listening) {
         b.restPaw(sp.target, s, now);
       }
       const pawLocal = sp.step(dt);
-      const shoulder = new THREE.Vector3(s * 0.46 + lean * 0.20, 0.96 - squash * 0.06, 0.12);
-      const tip = this.tmpVec.subVectors(pawLocal, shoulder).normalize().multiplyScalar(0.06).add(pawLocal);
-      const c1 = new THREE.Vector3().lerpVectors(shoulder, tip, 0.42).add(new THREE.Vector3(s * 0.10, 0.02, 0.08));
-      const c2 = new THREE.Vector3().lerpVectors(shoulder, tip, 0.75).add(new THREE.Vector3(s * 0.04, 0.0, 0.04));
-
-      this.arms[i].update(
-        (u, out) => {
-          const m = 1 - u;
-          const m2 = m * m;
-          const u2 = u * u;
-          out.set(
-            m2 * m * shoulder.x + 3 * m2 * u * c1.x + 3 * m * u2 * c2.x + u2 * u * tip.x,
-            m2 * m * shoulder.y + 3 * m2 * u * c1.y + 3 * m * u2 * c2.y + u2 * u * tip.y,
-            m2 * m * shoulder.z + 3 * m2 * u * c1.z + 3 * m * u2 * c2.z + u2 * u * tip.z,
-          );
-        },
-        (u) => (0.145 - 0.028 * u) * Math.sqrt(Math.max(0.02, 1 - (2 * u - 1) ** 2)),
+      const frontReach = smoothstep(0.32, 0.58, pawLocal.z) * (1 - smoothstep(0.38, 0.74, Math.abs(pawLocal.x)));
+      const highReach = smoothstep(1.00, 1.50, pawLocal.y);
+      const lowReach = 1 - smoothstep(0.25, 0.60, pawLocal.y);
+      const shoulder = new THREE.Vector3(
+        s * (0.48 + 0.06 * frontReach) + lean * 0.18,
+        0.80 - squash * 0.06 + (highReach * 0.26 - lowReach * 0.08) * frontReach,
+        0.16 + 0.30 * frontReach + (useMouse ? 0.18 : 0),
       );
+      shoulder.x += state.lift * (s * 0.06 + state.swing * 0.12);
+      shoulder.y -= state.lift * 0.06 + b.drop * 0.55;
+      posePlushWing(this.hands[i], shoulder, pawLocal, 0.46, 0.78, 1.38, s * 0.25);
     }
   }
 }

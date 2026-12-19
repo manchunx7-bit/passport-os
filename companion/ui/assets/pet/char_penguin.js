@@ -27,9 +27,11 @@ import {
   createContactShadow,
   createExpressiveEyeMaterial,
   createPlushPawGeo,
+  createPlushWingGeo,
   deformMochiPearBody,
   makeCurvedFacePatchGeo,
   makeSoftBlushTexture,
+  posePlushWing,
 } from './pet_plush.js';
 import { Spring1D, Spring3D, TaperTube3D, approach, clamp, mix, smoothstep } from './pet_props.js';
 
@@ -140,7 +142,7 @@ export class AuroraPenguin3D {
     };
 
     this.shadow = createContactShadow(2.12, 1.72, 0.74);
-    this.pengRoot.add(this.shadow);
+    this.root.add(this.shadow);
 
     // 1) Plump Baby-Emperor Mochi-Pear body + 3 downy plush shells
     const { bodyGeo, bodyRest, bodyNormalRest, radiusAtY, surfaceZ } = buildMochiPearBody(PENGUIN_PEAR_PTS, 0.84);
@@ -328,20 +330,22 @@ export class AuroraPenguin3D {
     this.headMount.add(this.lowerBeak, this.upperBeak, beakGlint);
     this._regHit(this.upperBeak, 'nose');
 
-    // 7) Plump teardrop penguin flippers (short & chubby paddle shape, never thin noodles!)
-    this.arms = [];
+    // 7) Sculpted 3D plump plush paddle penguin flippers (never thin noodles!)
+    const wingGeo = createPlushWingGeo(0.54, 0.25, 0.15);
+    this.wings = [];
     this.pawSprings = [
-      new Spring3D(-0.62, 0.54, 0.30, 6.5, 0.68),
-      new Spring3D(0.62, 0.54, 0.30, 6.5, 0.68),
+      new Spring3D(-0.70, 0.36, 0.24, 6.5, 0.68),
+      new Spring3D(0.70, 0.36, 0.24, 6.5, 0.68),
     ];
     this.pawPressAmt = [0, 0];
     this.pawTuck = [1, 1];
+    this.mouseShift = 0;
+    this.deskShift = 0;
     for (const s of [-1, 1]) {
-      const flipperMat = this.furSystem.createMaterial('ARM', s);
-      const flipperTube = new TaperTube3D(24, 18, flipperMat, 0);
-      this.pengRoot.add(flipperTube.mesh);
-      this.arms.push(flipperTube);
-      this._regHit(flipperTube.mesh, 'body');
+      const flipperMesh = new THREE.Mesh(wingGeo, this.furSystem.createMaterial('ARM', s));
+      this.pengRoot.add(flipperMesh);
+      this.wings.push(flipperMesh);
+      this._regHit(flipperMesh, 'body');
     }
 
     this.accessoryMount = this.headMount;
@@ -444,7 +448,7 @@ export class AuroraPenguin3D {
 
   update(state, dt, now) {
     const {
-      mode, level, typingBlend, listenBlend, mousing, mouseTopWorld,
+      mode, level, typingBlend, listenBlend, listenPause = 0, listenLoud = 0, listenDone = 0, mousing, mouseTopWorld,
       lookX, lookY, blink, happy, angry, curious, dizzy, dizzyPhase, boop, puff,
       privacy, dragging, dragVx, byeWave, hwMode, pawTargets, pawKeyActive, micHoldWorld,
       trick = '', trickTime = -1, trickDur = 0, typingCombo = 0, melt = 0,
@@ -464,16 +468,23 @@ export class AuroraPenguin3D {
     const isShiver = trick === 'shiver' && tu >= 0;
     const isDrum = trick === 'belly_drum' && tu >= 0;
     const isWipe = trick === 'typing_wipe' && tu >= 0;
+    const isSlide = trick === 'belly_slide' && tu >= 0;
+    const isSnowCheer = trick === 'snow_cheer' && tu >= 0;
+    const slideX = isSlide ? Math.sin(tu * Math.PI * 2) * 0.24 * tenv : 0;
+    const scoopPhase = isSnowCheer && tu < 0.36;
+    const cheerHop = isSnowCheer && tu >= 0.36 ? Math.sin(clamp((tu - 0.36) / 0.44, 0, 1) * Math.PI) * 0.18 : 0;
 
     const musicBeat = hwMode === 'media' ? Math.sin(now * 6.4) : 0;
-    const targetLean = (listenBlend * 0.10) + (typingBlend * 0.06) + typingCombo * 0.07 + (mousing ? -0.13 : 0) + clamp(-dragVx * 0.04, -0.32, 0.32);
-    const targetTilt = -state.nuzzle * 0.24 + state.stroke * Math.sin(now * 5) * 0.09 + (listenBlend * -0.06) + (curious * 0.14) + (mousing ? 0.05 : 0) + (musicBeat * 0.06)
+    const targetLean = (listenBlend * 0.06) + (typingBlend * 0.06) + typingCombo * 0.07 + (mousing ? 0.15 : 0) + clamp(-dragVx * 0.04, -0.32, 0.32);
+    const targetTilt = -state.nuzzle * 0.24 + state.stroke * Math.sin(now * 5) * 0.09 + (listenBlend * -0.12 - listenPause * 0.12) + (curious * 0.14) + (mousing ? -0.05 : 0) + (musicBeat * 0.06)
       + clamp(-dragVx * 0.03, -0.28, 0.28) + (dizzy * Math.sin(now * 8.5) * 0.12) + sig * Math.sin(sigT * 8.0) * 0.10
       + (isWaddle ? Math.sin(trickTime * 7.5) * 0.28 * tenv : 0)
       + (isShiver ? Math.sin(trickTime * 42) * 0.045 * tenv : 0)
-      + (isDrum ? Math.sin(trickTime * 8.5) * 0.08 * tenv : 0);
-    const targetSquash = state.landing * 0.17 + state.stroke * 0.06 + melt * 0.10 + (mode === 'sleep' ? 0.10 : 0) + (boop * 0.10) + (puff * -0.05) + (breath * 0.015) - sigHop * 0.08
-      + (isShiver ? 0.08 * tenv : 0) + (isDrum ? Math.abs(Math.sin(trickTime * 8.5)) * 0.06 * tenv : 0);
+      + (isDrum ? Math.sin(trickTime * 8.5) * 0.08 * tenv : 0)
+      + (isSlide ? Math.cos(tu * Math.PI * 2) * 0.26 * tenv : 0);
+    const targetSquash = state.landing * 0.17 + state.stroke * 0.06 + melt * 0.10 + (mode === 'sleep' ? 0.10 : 0) + (boop * 0.10) + (puff * -0.05) + (breath * 0.015) - sigHop * 0.08 - listenLoud * 0.06 - listenDone * 0.08
+      + (isShiver ? 0.08 * tenv : 0) + (isDrum ? Math.abs(Math.sin(trickTime * 8.5)) * 0.06 * tenv : 0)
+      + (scoopPhase ? 0.14 * tenv : -cheerHop * 0.55);
 
     const lean = clamp(this.leanSpring.step(targetLean, dt), -0.32, 0.32);
     const tilt = clamp(this.tiltSpring.step(targetTilt, dt), -0.36, 0.36);
@@ -522,14 +533,14 @@ export class AuroraPenguin3D {
       this.crownGroup.rotation.z = -0.10 - tilt * 0.22 + hpS * 0.09;
       this.crownGroup.position.y = 0.436 + Math.abs(hpS) * 0.012;
     }
-    const showArcHappy = (happy > 0.45 || sig > 0.30 || isDrum || isWaddle) && dizzy < 0.2;
+    const showArcHappy = (happy > 0.45 || sig > 0.30 || isDrum || isWaddle || isSlide || (isSnowCheer && !scoopPhase) || listenDone > 0.25) && dizzy < 0.2;
     const showArcClosed = (isSleep || b.doze > 0.56 || privacy > 0.5 || blink > 0.72 || isShiver) && !showArcHappy && dizzy < 0.2;
 
-    this.uniforms.uLift.value = Math.max(state.lift, b.surprise, b.flinch * 0.72);
+    this.uniforms.uLift.value = Math.max(state.lift, b.surprise, b.flinch * 0.72, listenLoud * 0.65);
     this.uniforms.uLook.value.set(clamp(lookX + b.gaze, -1, 1), clamp(lookY - b.loaf, -1, 1));
     this.uniforms.uAngry.value = angry;
     this.uniforms.uSleepy.value = isSleep ? 0.72 : hwMode === 'low_battery' ? 0.45 : b.doze;
-    this.uniforms.uCurious.value = curious;
+    this.uniforms.uCurious.value = Math.max(curious, listenPause * 0.9, listenLoud * 0.85);
     this.uniforms.uDizzy.value = dizzy;
     this.uniforms.uDizzyPhase.value = dizzyPhase;
     this.uniforms.uCrossEye.value = boop;
@@ -542,17 +553,30 @@ export class AuroraPenguin3D {
     }
 
     const shiverPuff = isShiver && tu > 0.45 ? Math.sin(clamp((tu - 0.45) / 0.45, 0, 1) * Math.PI) * 0.45 : 0;
-    const mouthOpen = clamp(Math.max(level * 1.15 * listenBlend, state.mouthExtra || 0, shiverPuff), 0, 1);
+    const mouthOpen = clamp(Math.max(level * 0.36 * listenBlend, state.mouthExtra || 0, shiverPuff), 0, 1);
     this.lowerBeak.position.y = -0.058 - mouthOpen * 0.034;
 
-    poseFeet(this.feet, state, now, sigHop * 0.03 + (isWaddle ? Math.abs(Math.sin(trickTime * 7.5)) * 0.045 * tenv : 0));
+    poseFeet(this.feet, state, now, sigHop * 0.03 + (isWaddle ? Math.abs(Math.sin(trickTime * 7.5)) * 0.045 * tenv : 0) + (isSlide ? Math.abs(Math.sin(trickTime * 18)) * 0.06 * tenv : 0));
 
     this.collarGroup.position.set(lean * 0.25, this.collarY * (1 - squash * 0.2), typingBlend * 0.05);
     this.collarGroup.rotation.z = tilt * 0.35;
     b.poseCollar(this.collarGroup);
     this.pendantPivot.rotation.z = this.pendantSwing.step(clamp(-dragVx * 0.06 + musicBeat * 0.14, -0.55, 0.55), dt);
 
-    // Plump teardrop flippers
+    const wantMouseShift = mousing && privacy < 0.5 && !dragging;
+    const wantDeskShift = (wantMouseShift || Boolean(pawKeyActive && (pawKeyActive[0] || pawKeyActive[1]))) && privacy < 0.5 && !dragging;
+    this.mouseShift = approach(this.mouseShift, wantMouseShift ? 1 : 0, 8, dt);
+    this.deskShift = approach(this.deskShift, wantDeskShift ? 1 : 0, 8, dt);
+    this.pengRoot.position.x = this.mouseShift * 0.22 + slideX;
+    this.pengRoot.position.y = (isSlide ? 0.04 * tenv : 0) + cheerHop + listenDone * 0.07;
+    this.pengRoot.position.z = this.deskShift * 0.15 - (isSlide ? 0.14 * tenv : 0) + (privacy < 0.5 && !dragging ? listenBlend * 0.05 : 0);
+    this.pengRoot.rotation.x = isSlide ? 0.16 * tenv : 0;
+    this.pengRoot.rotation.z = isSlide ? -Math.cos(tu * Math.PI * 2) * 0.10 * tenv : 0;
+    this.shadow.position.set(this.pengRoot.position.x, 0.004, this.pengRoot.position.z);
+    this.shadow.scale.setScalar(clamp(1.0 - Math.max(0, this.pengRoot.position.y) * 0.65, 0.66, 1.12));
+    this.pengRoot.updateMatrixWorld(true);
+
+    // Sculpted 3D plump plush paddle flippers
     const tmpTarget = this.tmpVec;
     for (let i = 0; i < 2; i++) {
       const s = i === 0 ? -1 : 1;
@@ -562,80 +586,80 @@ export class AuroraPenguin3D {
       const useMouse = i === 1 && mousing && mouseTopWorld && privacy < 0.5 && !dragging;
       const useKey = Boolean(pawKeyActive && pawKeyActive[i]) && privacy < 0.5 && !dragging && !useMouse;
       const swatting = i === 1 && chaseSwat > 0.02 && chasePawTarget && privacy < 0.5 && !dragging;
-      const trickPawActive = isWaddle || isShiver || isDrum || (i === 1 && isWipe);
-      const wantTuck = !useMouse && !useKey && !swatting && !trickPawActive && privacy < 0.5 && !dragging && !(byeWave > 0.1 && i === 1) && !(listenBlend > 0.35 && i === 1) && sig < 0.05;
+      const trickPawActive = isWaddle || isShiver || isDrum || isSlide || isSnowCheer || (i === 1 && isWipe);
+      const listening = (listenBlend > 0.25 || listenDone > 0.2) && privacy < 0.5 && !dragging;
+      const restLeftForMouse = i === 0 && mousing && !useKey && privacy < 0.5 && !dragging && !swatting && !trickPawActive && sig < 0.05 && byeWave < 0.1 && !listening;
+      const wantTuck = !useMouse && !useKey && !restLeftForMouse && !swatting && !trickPawActive && privacy < 0.5 && !dragging && !(byeWave > 0.1 && i === 1) && !listening && sig < 0.05;
       this.pawTuck[i] = approach(this.pawTuck[i], wantTuck ? 1 : 0, wantTuck ? 7 : 18, dt);
-      const tuck = this.pawTuck[i];
 
       if (privacy > 0.5) {
-        sp.target.set(s * 0.17, 0.13, this._surfaceZ(s * 0.17, 0.13) + 0.10);
+        sp.target.set(s * 0.23, 0.15, this._surfaceZ(s * 0.23, 0.15) + 0.16);
         this.headMount.localToWorld(sp.target);
         this.pengRoot.worldToLocal(sp.target);
       } else if (swatting) {
         this.pengRoot.worldToLocal(tmpTarget.copy(chasePawTarget));
         sp.target.lerpVectors(new THREE.Vector3(0.56, 0.90, 0.45), tmpTarget, chaseSwat);
       } else if (isWipe && i === 1) {
-        sp.target.set(0.10 + Math.sin(tu * Math.PI * 2) * 0.15, MOCHI_HEAD_CY + 0.12, 0.58);
+        sp.target.set(0.08 + Math.sin(tu * Math.PI * 2) * 0.18, MOCHI_HEAD_CY + 0.24, 0.66);
       } else if (isWaddle) {
         const flap = Math.sin(trickTime * 7.5 + i * Math.PI);
-        sp.target.set(s * (0.90 + Math.abs(flap) * 0.06), 0.78 + flap * 0.24 * tenv, 0.28);
+        sp.target.set(s * (0.94 + Math.abs(flap) * 0.06), 0.72 + flap * 0.24 * tenv, 0.22);
       } else if (isShiver) {
-        sp.target.set(s * 0.16, 0.78 + Math.sin(trickTime * 42 + i) * 0.025 * tenv, 0.68);
+        sp.target.set(s * 0.24, 0.74 + Math.sin(trickTime * 42 + i) * 0.025 * tenv, 0.66);
       } else if (isDrum) {
         const beat = Math.sin(trickTime * 11 + i * Math.PI);
-        sp.target.set(s * (0.34 - Math.max(0, beat) * 0.14 * tenv), 0.62 + Math.max(0, beat) * 0.12 * tenv, 0.68);
+        sp.target.set(s * (0.36 - Math.max(0, beat) * 0.12 * tenv), 0.60 + Math.max(0, beat) * 0.10 * tenv, 0.66);
+      } else if (isSlide) {
+        sp.target.set(s * 0.94, 0.68 + Math.sin(trickTime * 12) * 0.08 * tenv, 0.02);
+      } else if (isSnowCheer) {
+        if (scoopPhase) {
+          sp.target.set(s * 0.36, 0.66, 0.64);
+        } else {
+          sp.target.set(s * 0.84, 1.28 + Math.sin(trickTime * 16) * 0.08 * tenv, 0.28);
+        }
       } else if (sig > 0.05) {
         // Joyful penguin wing flap ("拍拍翅")!
         const flap = Math.sin(sigT * 17 + i * 0.25);
-        sp.target.set(s * (0.82 + flap * 0.06), 0.92 + flap * 0.30, 0.32);
+        sp.target.set(s * (0.86 + flap * 0.06), 0.84 + flap * 0.30, 0.26);
       } else if (byeWave > 0.1 && i === 1) {
-        sp.target.set(0.84, 1.25 + Math.sin(now * 12) * 0.16, 0.36);
+        sp.target.set(0.84, 1.18 + Math.sin(now * 12) * 0.16, 0.32);
       } else if (dragging) {
-        sp.target.set(s * 0.7 + state.swing * 0.48, 0.13 + Math.sin(now * 3 + i) * 0.016, 0.28);
+        sp.target.set(s * 0.7 + state.swing * 0.42, 0.22 + Math.sin(now * 3 + i) * 0.016, 0.24);
       } else if (useMouse) {
         this.pengRoot.worldToLocal(tmpTarget.copy(mouseTopWorld));
-        sp.target.set(tmpTarget.x, tmpTarget.y + 0.068, tmpTarget.z);
+        sp.target.set(tmpTarget.x, tmpTarget.y + 0.06, tmpTarget.z);
       } else if (useKey && pawTargets && pawTargets[i]) {
         this.pengRoot.worldToLocal(tmpTarget.copy(pawTargets[i]));
-        sp.target.set(tmpTarget.x, tmpTarget.y + (state.eating ? 0.03 : 0.068), tmpTarget.z);
-      } else if (listenBlend > 0.35 && i === 1 && micHoldWorld) {
-        this.pengRoot.worldToLocal(tmpTarget.copy(micHoldWorld));
-        sp.target.copy(tmpTarget);
+        sp.target.set(tmpTarget.x, tmpTarget.y + (state.eating ? 0.03 : 0.06), tmpTarget.z);
+      } else if (restLeftForMouse) {
+        sp.target.set(-0.64, 0.32, 0.34);
+      } else if (listening && i === 1) {
+        if (listenDone > 0.25) sp.target.set(0.84, 1.06, 0.30);
+        else sp.target.set(0.78, 1.18 + level * 0.08 + listenLoud * 0.05, 0.42);
+      } else if (listening && i === 0) {
+        if (listenDone > 0.25) sp.target.set(-0.84, 1.06, 0.30);
+        else sp.target.set(-0.36, 0.62 + level * 0.05, 0.58);
       } else {
-        // Plump short paddle flippers resting softly beside hips
-        sp.target.set(s * (0.68 + happy * 0.08), 0.44 + breath * 0.015 + Math.abs(happy * Math.sin(now * 10)) * 0.12, 0.28);
+        // Plump short chibi paddle flippers resting cozily beside hips
+        sp.target.set(s * (0.70 + happy * 0.06), 0.36 + breath * 0.015 + Math.abs(happy * Math.sin(now * 10)) * 0.10, 0.24);
       }
 
-      if (!useMouse && !useKey && !privacy && !dragging && !swatting && !trickPawActive && sig < 0.05 && byeWave < 0.1 && listenBlend < 0.1) {
+      if (!useMouse && !useKey && !restLeftForMouse && !privacy && !dragging && !swatting && !trickPawActive && sig < 0.05 && byeWave < 0.1 && !listening) {
         b.restPaw(sp.target, s, now);
       }
       const pawLocal = sp.step(dt);
-      const shoulder = new THREE.Vector3(s * 0.42 + lean * 0.20, 0.92 - squash * 0.06, 0.06);
-      shoulder.x += state.lift * (s * 0.09 + state.swing * 0.14);
-      shoulder.y -= state.lift * 0.08 + b.drop * 0.72;
-      // Extend the rounded tip past the contact point without a separate cap.
-      const tip = this.tmpVec.subVectors(pawLocal, shoulder).normalize().multiplyScalar(0.09).add(pawLocal);
-      const flare = (1 - tuck * 0.72) * smoothstep(0.42, 0.95, shoulder.distanceTo(tip));
-      const c1 = new THREE.Vector3().lerpVectors(shoulder, tip, 0.38).add(
-        new THREE.Vector3(s * (0.11 + 0.08 * flare), 0.02, 0.10),
+      const priv = privacy > 0.5 ? 1 : 0;
+      const frontReach = smoothstep(0.32, 0.58, pawLocal.z) * (1 - smoothstep(0.38, 0.74, Math.abs(pawLocal.x)));
+      const highReach = smoothstep(1.05, 1.55, pawLocal.y);
+      const lowReach = 1 - smoothstep(0.20, 0.55, pawLocal.y);
+      const shoulder = new THREE.Vector3(
+        s * (0.50 + 0.07 * frontReach) + lean * 0.18,
+        0.76 - squash * 0.06 + (highReach * 0.36 - lowReach * 0.05) * frontReach,
+        0.14 + 0.34 * frontReach + (useMouse ? 0.14 : 0),
       );
-      const c2 = new THREE.Vector3().lerpVectors(shoulder, tip, 0.74).add(
-        new THREE.Vector3(s * (0.045 + 0.04 * flare), 0.0, 0.04),
-      );
-
-      this.arms[i].update(
-        (u, out) => {
-          const m = 1 - u;
-          const m2 = m * m;
-          const u2 = u * u;
-          out.set(
-            m2 * m * shoulder.x + 3 * m2 * u * c1.x + 3 * m * u2 * c2.x + u2 * u * tip.x,
-            m2 * m * shoulder.y + 3 * m2 * u * c1.y + 3 * m * u2 * c2.y + u2 * u * tip.y,
-            m2 * m * shoulder.z + 3 * m2 * u * c1.z + 3 * m * u2 * c2.z + u2 * u * tip.z,
-          );
-        },
-        (u) => (0.205 - 0.044 * u) * Math.sqrt(1 - (2 * u - 1) ** 2),
-      );
+      shoulder.x += state.lift * (s * 0.08 + state.swing * 0.12);
+      shoulder.y -= state.lift * 0.07 + b.drop * 0.65;
+      posePlushWing(this.wings[i], shoulder, pawLocal, 0.54, 0.84, 1.38, s * (priv ? 0.22 : 0.30));
     }
   }
 }

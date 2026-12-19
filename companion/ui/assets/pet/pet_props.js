@@ -795,7 +795,7 @@ export class Desk3D {
 
     // ---- 1) Custom Sculpted 65% Mechanical Keyboard + Rotary Knob (facing the pet at z=0) ----
     this.deck = new THREE.Group();
-    this.deck.position.set(-0.22, 0.082, 0.90);
+    this.deck.position.set(-0.22, 0.082, 0.82);
     this.deck.rotation.set(0.20, -0.015, 0.0);
     this.group.add(this.deck);
 
@@ -934,8 +934,8 @@ export class Desk3D {
     this.knobGroup.add(knobDrum, knobIndicator);
     this.knobBase.add(knobCollar, this.knobGroup);
 
-    // ---- 2) Sculpted Ergonomic Wireless Pebble Mouse on Right (x ~ 0.90, z ~ 0.89) ----
-    this.mouseHome = new THREE.Vector3(0.90, 0.068, 0.89);
+    // ---- 2) Sculpted Ergonomic Wireless Pebble Mouse on Right (x ~ 0.78, z ~ 0.78) ----
+    this.mouseHome = new THREE.Vector3(0.78, 0.072, 0.78);
     this.mousePos = this.mouseHome.clone();
     this.mouseTarget = this.mouseHome.clone();
     this.mouseGroup = new THREE.Group();
@@ -1163,7 +1163,7 @@ export class Desk3D {
 export class StudioMic3D {
   constructor() {
     this.group = new THREE.Group();
-    this.group.position.set(0.98, 0.0, 0.60);
+    this.group.position.set(0.86, 0.0, 0.44);
     this._blend = 0;
 
     const slate = new THREE.MeshStandardMaterial({ color: '#262B36', roughness: 0.45, metalness: 0.45 });
@@ -1221,7 +1221,7 @@ export class StudioMic3D {
   }
 
   getHoldPoint(out = new THREE.Vector3()) {
-    out.set(-0.09, 0.50, 0.05);
+    out.set(-0.07, 0.52, 0.06);
     this.group.localToWorld(out);
     return out;
   }
@@ -1244,6 +1244,50 @@ export class StudioMic3D {
       } else {
         r.material.opacity = approach(r.material.opacity, 0, 10, dt);
       }
+    }
+  }
+}
+
+export class ListenHalo3D {
+  constructor() {
+    this.group = new THREE.Group();
+    this.group.position.set(0, 0.012, 0.08);
+    this.group.renderOrder = 2;
+    this.group.visible = false;
+    this._blend = 0;
+
+    this._mint = new THREE.Color('#4EDCA0');
+    this._warm = new THREE.Color('#F59E0B');
+    this.rings = [];
+    const geo = new THREE.RingGeometry(0.68, 0.725, 48);
+    for (let i = 0; i < 2; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: this._mint.clone(),
+        transparent: true,
+        opacity: 0,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.userData.phase = i * 0.5;
+      this.group.add(mesh);
+      this.rings.push(mesh);
+    }
+  }
+
+  update(blend, level, loud, dt) {
+    this._blend = approach(this._blend, blend, 10, dt);
+    this.group.visible = this._blend > 0.02;
+    if (!this.group.visible) return;
+    const warmAmt = smoothstep(0.25, 0.75, loud);
+    for (const r of this.rings) {
+      r.userData.phase = (r.userData.phase + dt * (0.65 + level * 0.75)) % 1.0;
+      const u = r.userData.phase;
+      const sc = mix(0.95, 1.42 + level * 0.28, u);
+      r.scale.setScalar(sc);
+      r.material.color.lerpColors(this._mint, this._warm, warmAmt);
+      r.material.opacity = Math.sin(u * Math.PI) * (0.22 + level * 0.34) * this._blend;
     }
   }
 }
@@ -1502,6 +1546,58 @@ function createParticleTexture(kind) {
     ctx.fillStyle = '#FFFFFF';
     ctx.beginPath();
     ctx.arc(27, 29, 5, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (kind === 'bubble') {
+    const g = ctx.createRadialGradient(24, 22, 3, 32, 32, 24);
+    g.addColorStop(0.0, 'rgba(255, 255, 255, 0.72)');
+    g.addColorStop(0.55, 'rgba(186, 230, 253, 0.24)');
+    g.addColorStop(0.84, 'rgba(196, 181, 253, 0.56)');
+    g.addColorStop(0.96, 'rgba(125, 211, 252, 0.85)');
+    g.addColorStop(1.0, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(32, 32, 24, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+    ctx.lineWidth = 3.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(32, 32, 16, Math.PI * 1.08, Math.PI * 1.48);
+    ctx.stroke();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.arc(43, 42, 3.0, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (kind === 'confetti') {
+    const pieces = [
+      [18, 22, 16, 8, -0.45, '#FF6B93'],
+      [44, 18, 12, 10, 0.55, '#FFD166'],
+      [34, 42, 15, 8, 0.28, '#38BDF8'],
+      [18, 46, 10, 10, -0.78, '#34D399'],
+    ];
+    for (const [px, py, pw, ph, rot, col] of pieces) {
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(rot);
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.roundRect(-pw * 0.5, -ph * 0.5, pw, ph, 2.5);
+      ctx.fill();
+      ctx.restore();
+    }
+  } else if (kind === 'snowball') {
+    const g = ctx.createRadialGradient(26, 25, 3, 32, 32, 23);
+    g.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
+    g.addColorStop(0.68, 'rgba(224, 242, 254, 0.96)');
+    g.addColorStop(0.90, 'rgba(186, 230, 253, 0.72)');
+    g.addColorStop(1.0, 'rgba(186, 230, 253, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(32, 32, 23, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+    ctx.beginPath();
+    ctx.arc(24, 24, 6.5, 0, Math.PI * 2);
     ctx.fill();
   } else {
     ctx.fillStyle = '#FFFFFF';

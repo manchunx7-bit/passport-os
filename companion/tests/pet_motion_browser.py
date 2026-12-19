@@ -134,7 +134,7 @@ def check_personality(page):
       await wait(240);
       check(state.behavior.loafing, 'offline break');
       send({type:'cursor', nx:1.2, ny:0.4, gx:0.8, gy:0.7});
-      await wait(680);
+      for (let k = 0; k < 40 && !state.behavior.busy; k++) await wait(40);
       check(state.behavior.busy && !document.querySelector('#key-glyphs').childElementCount,
         'pretend typing must not produce glyphs');
       send({type:'state', keys:[{vk:65, down:true}]});

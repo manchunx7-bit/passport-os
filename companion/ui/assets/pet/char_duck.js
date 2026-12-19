@@ -26,10 +26,12 @@ import {
   createContactShadow,
   createExpressiveEyeMaterial,
   createPlushPawGeo,
+  createPlushWingGeo,
   deformMochiPearBody,
   makeCurvedFacePatchGeo,
   makeSoftBlushTexture,
   poseFeet,
+  posePlushWing,
 } from './pet_plush.js';
 import { Spring1D, Spring3D, TaperTube3D, approach, clamp, mix, smoothstep } from './pet_props.js';
 
@@ -181,7 +183,7 @@ export class CallDuck3D {
     };
 
     this.shadow = createContactShadow(2.14, 1.74, 0.70);
-    this.duckRoot.add(this.shadow);
+    this.root.add(this.shadow);
 
     // 1) Smooth pillowy snowman / baby-duckling body
     const { bodyGeo, bodyRest, bodyNormalRest, radiusAtY, surfaceZ } = buildMochiPearBody(DUCK_PEAR_PTS, DUCK_Z_SCALE);
@@ -482,19 +484,22 @@ export class CallDuck3D {
     this.headMount.add(this.lowerBill, this.upperBill, billGlint);
     this._regHit(this.upperBill, 'nose');
 
-    // 8) Visible plump teardrop paddle wings resting slightly flared at sides
-    this.arms = [];
+    // 8) Sculpted 3D plump plush paddle call-duck wings
+    const wingGeo = createPlushWingGeo(0.52, 0.24, 0.16);
+    this.wings = [];
     this.pawSprings = [
-      new Spring3D(-0.78, 0.52, 0.24, 6.8, 0.66),
-      new Spring3D(0.78, 0.52, 0.24, 6.8, 0.66),
+      new Spring3D(-0.74, 0.38, 0.24, 6.8, 0.66),
+      new Spring3D(0.74, 0.38, 0.24, 6.8, 0.66),
     ];
     this.pawPressAmt = [0, 0];
     this.pawTuck = [1, 1];
+    this.mouseShift = 0;
+    this.deskShift = 0;
     for (const s of [-1, 1]) {
-      const wingTube = new TaperTube3D(22, 16, this.furSystem.createMaterial('ARM', s), 0);
-      this.duckRoot.add(wingTube.mesh);
-      this.arms.push(wingTube);
-      this._regHit(wingTube.mesh, 'body');
+      const wingMesh = new THREE.Mesh(wingGeo, this.furSystem.createMaterial('ARM', s));
+      this.duckRoot.add(wingMesh);
+      this.wings.push(wingMesh);
+      this._regHit(wingMesh, 'body');
     }
 
     this.leanSpring = new Spring1D(0, 3.8, 0.66);
@@ -610,7 +615,7 @@ export class CallDuck3D {
 
   update(state, dt, now) {
     const {
-      mode, level, typingBlend, listenBlend, mousing, mouseTopWorld,
+      mode, level, typingBlend, listenBlend, listenPause = 0, listenLoud = 0, listenDone = 0, mousing, mouseTopWorld,
       lookX, lookY, blink, happy, angry, curious, dizzy, dizzyPhase, boop, puff,
       privacy, dragging, dragVx, byeWave, hwMode, pawTargets, pawKeyActive, micHoldWorld,
       trick = '', trickTime = -1, trickDur = 0, typingCombo = 0, melt = 0,
@@ -628,6 +633,8 @@ export class CallDuck3D {
     const isWag = (trick === 'wag_butt' && tu >= 0) || sig > 0.05;
     const isFlap = trick === 'flap_hop' && tu >= 0;
     const isQuack = trick === 'quack_sing' && tu >= 0;
+    const isBubble = trick === 'bubble_blow' && tu >= 0;
+    const isSplash = trick === 'splish_splash' && tu >= 0;
     const isWipe = trick === 'typing_wipe' && tu >= 0;
 
     const wagPhase = sig > 0.05 ? sigT : trickTime;
@@ -635,18 +642,21 @@ export class CallDuck3D {
     const flapLift = isFlap ? (tu < 0.72 ? Math.sin((tu / 0.72) * Math.PI) * 0.22 : 0) : 0;
     const flapLandSquash = isFlap && tu >= 0.72 ? Math.sin(((tu - 0.72) / 0.28) * Math.PI) * 0.22 : 0;
     const quackBeat = isQuack ? Math.abs(Math.sin(trickTime * 7.8)) * tenv : 0;
+    const blowPulse = isBubble ? Math.max(0, Math.sin(trickTime * 6.8)) * tenv : 0;
+    const splashHop = isSplash ? Math.abs(Math.sin(trickTime * 15)) * 0.08 * tenv : 0;
+    const totalLift = flapLift + splashHop;
 
     const musicBeat = hwMode === 'media' ? Math.sin(now * 6.4) : 0;
-    const targetLean = (listenBlend * 0.10) + (typingBlend * 0.06) + typingCombo * 0.07
-      + (mousing ? -0.12 : 0) + clamp(-dragVx * 0.04, -0.32, 0.32)
+    const targetLean = (listenBlend * 0.06) + (typingBlend * 0.06) + typingCombo * 0.07
+      + (mousing ? 0.15 : 0) + clamp(-dragVx * 0.04, -0.32, 0.32)
       + (isWag ? Math.sin(wagPhase * 15) * 0.12 * wagEnv : 0);
     const targetTilt = -state.nuzzle * 0.24 + state.stroke * Math.sin(now * 5) * 0.09
-      + (listenBlend * -0.06) + (curious * 0.16) + (mousing ? 0.05 : 0) + (musicBeat * 0.06)
+      + (listenBlend * -0.12 - listenPause * 0.12) + (curious * 0.16) + (mousing ? -0.05 : 0) + (musicBeat * 0.06)
       + clamp(-dragVx * 0.03, -0.28, 0.28) + (dizzy * Math.sin(now * 8.5) * 0.12)
       + (isWag ? Math.sin(wagPhase * 15) * 0.18 * wagEnv : 0)
       + (isQuack ? Math.sin(trickTime * 4.2) * 0.09 * tenv : 0);
     const targetSquash = state.landing * 0.17 + state.stroke * 0.06 + melt * 0.11
-      + (mode === 'sleep' ? 0.10 : 0) + (boop * 0.10) + (puff * -0.05) + (breath * 0.016)
+      + (mode === 'sleep' ? 0.10 : 0) + (boop * 0.10) + (puff * -0.05) + (breath * 0.016) - listenLoud * 0.06 - listenDone * 0.08
       + flapLandSquash - flapLift * 0.55 + quackBeat * 0.06;
 
     const lean = clamp(this.leanSpring.step(targetLean, dt), -0.32, 0.32);
@@ -660,12 +670,12 @@ export class CallDuck3D {
     const hpS = this.headPropSpring.step(0, dt);
 
     // Subtle body turn during wag_butt to show off the cute tail tuft!
-    this.duckRoot.position.y = flapLift;
+    this.duckRoot.position.y = totalLift + listenDone * 0.07;
     this.duckRoot.rotation.y = isWag ? Math.sin(wagPhase * 3.8) * 0.28 * wagEnv + Math.sin(wagPhase * 15) * 0.14 * wagEnv : 0;
 
     this.headMount.position.set(lean * 0.35, DUCK_HEAD_CY * (1 - squash * 0.16) + nod * 0.10 - melt * 0.05, typingBlend * 0.06);
     this.headMount.rotation.set(
-      typingBlend * 0.08 - listenBlend * 0.03 + nod * 0.4 - quackBeat * 0.18,
+      typingBlend * 0.08 - listenBlend * 0.03 + nod * 0.4 - quackBeat * 0.18 - (isBubble ? 0.16 * tenv : 0),
       lookX * 0.16,
       tilt,
     );
@@ -682,11 +692,11 @@ export class CallDuck3D {
       headCy: DUCK_HEAD_CY,
       neckY: DUCK_NECK_Y,
       lift: state.lift,
-      crouch: b.crouch,
+      crouch: b.drop,
       swing: state.swing,
       lean,
       squash,
-      puff,
+      puff: puff + (isBubble ? 0.55 * tenv : 0),
       breath,
       typingBlend,
       nod,
@@ -696,7 +706,7 @@ export class CallDuck3D {
     });
 
     // Side-peeking tail tuft lively wiggle
-    this.tailPivot.rotation.z = -0.68 + Math.sin(now * (isWag ? 22 : 4.2)) * (isWag ? 0.50 * wagEnv : 0.12 + happy * 0.16);
+    this.tailPivot.rotation.z = -0.68 + Math.sin(now * (isWag || isSplash ? 22 : listenBlend > 0.25 ? 8.5 : 4.2)) * (isWag ? 0.50 * wagEnv : isSplash ? 0.36 * tenv : listenBlend > 0.25 ? 0.18 + level * 0.14 : 0.12 + happy * 0.16);
     this.tailPivot.rotation.x = -0.22 + (isWag ? -0.14 * wagEnv : 0);
 
     // Head props & spa bubbles auto-hidden under headphones
@@ -729,20 +739,20 @@ export class CallDuck3D {
       }
     }
     for (const br of this.brows) {
-      const lift = happy * 0.026 + curious * 0.022 + quackBeat * 0.024 - angry * 0.018;
+      const lift = happy * 0.026 + curious * 0.022 + listenBlend * 0.018 + listenPause * 0.016 + listenLoud * 0.020 + quackBeat * 0.024 - angry * 0.018;
       br.mesh.position.y = br.by0 + lift;
       br.mesh.rotation.z = br.s * (0.16 + curious * 0.16 - angry * 0.42);
     }
 
     // Innocent bead-gem eyes & sweet peach blush
     const isSleep = mode === 'sleep';
-    const showArcHappy = (happy > 0.45 || isWag || isQuack) && dizzy < 0.2;
+    const showArcHappy = (happy > 0.45 || isWag || isQuack || isSplash || listenDone > 0.25) && dizzy < 0.2;
     const showArcClosed = (isSleep || b.doze > 0.56 || privacy > 0.5 || blink > 0.72) && !showArcHappy && dizzy < 0.2;
-    this.uniforms.uLift.value = Math.max(state.lift, b.surprise, b.flinch * 0.72, isFlap ? 0.45 : 0);
+    this.uniforms.uLift.value = Math.max(state.lift, b.surprise, b.flinch * 0.72, isFlap ? 0.45 : 0, listenLoud * 0.65);
     this.uniforms.uLook.value.set(clamp(lookX + b.gaze, -1, 1), clamp(lookY - b.loaf, -1, 1));
     this.uniforms.uAngry.value = angry;
     this.uniforms.uSleepy.value = isSleep ? 0.72 : hwMode === 'low_battery' ? 0.45 : b.doze;
-    this.uniforms.uCurious.value = curious;
+    this.uniforms.uCurious.value = Math.max(curious, isBubble ? 0.75 * tenv : 0, listenPause * 0.9, listenLoud * 0.85);
     this.uniforms.uDizzy.value = dizzy;
     this.uniforms.uDizzyPhase.value = dizzyPhase;
     this.uniforms.uCrossEye.value = boop;
@@ -751,18 +761,15 @@ export class CallDuck3D {
       eye.mesh.visible = !showArcHappy && !showArcClosed;
       eye.happyArc.visible = showArcHappy;
       eye.closedArc.visible = showArcClosed;
-      eye.blush.material.opacity = clamp(0.60 + happy * 0.26 + melt * 0.18 + (isQuack ? 0.16 : 0) + (isWag ? 0.16 : 0), 0.48, 0.92);
+      eye.blush.material.opacity = clamp(0.60 + happy * 0.26 + melt * 0.18 + (isQuack ? 0.16 : 0) + (isWag ? 0.16 : 0) + (isBubble ? 0.22 * tenv : 0), 0.48, 0.94);
     }
 
     // Smiling sunny Call Duck lower bill opens for speech, eating, and quack_sing!
-    const mouthOpen = clamp(Math.max(level * 1.15 * listenBlend, state.mouthExtra || 0, quackBeat * 1.05), 0, 1);
+    const mouthOpen = clamp(Math.max(level * 0.36 * listenBlend, state.mouthExtra || 0, quackBeat * 1.05, blowPulse * 0.58), 0, 1);
     this.lowerBill.position.y = -0.073 - mouthOpen * 0.040;
     this.lowerBill.rotation.x = mouthOpen * 0.28;
 
-    this.shadow.position.y = -flapLift + 0.002;
-    this.shadow.scale.setScalar(1 - flapLift * 0.65);
-
-    const kick = isFlap && flapLift > 0.02 ? Math.sin(trickTime * 28) * 0.05 : 0;
+    const kick = (isFlap && flapLift > 0.02) ? Math.sin(trickTime * 28) * 0.05 : (isSplash ? Math.sin(trickTime * 28) * 0.075 * tenv : 0);
     poseFeet(this.feet, state, now, kick);
 
     this.collarGroup.position.set(lean * 0.25, this.collarY * (1 - squash * 0.2), typingBlend * 0.05);
@@ -770,7 +777,17 @@ export class CallDuck3D {
     b.poseCollar(this.collarGroup);
     this.pendantPivot.rotation.z = this.pendantSwing.step(clamp(-dragVx * 0.06 + musicBeat * 0.14 + (isWag ? Math.sin(wagPhase * 15) * 0.25 : 0), -0.55, 0.55), dt);
 
-    // Visible plump teardrop paddle wings resting slightly flared at sides
+    const wantMouseShift = mousing && privacy < 0.5 && !dragging;
+    const wantDeskShift = (wantMouseShift || Boolean(pawKeyActive && (pawKeyActive[0] || pawKeyActive[1]))) && privacy < 0.5 && !dragging;
+    this.mouseShift = approach(this.mouseShift, wantMouseShift ? 1 : 0, 8, dt);
+    this.deskShift = approach(this.deskShift, wantDeskShift ? 1 : 0, 8, dt);
+    this.duckRoot.position.x = this.mouseShift * 0.22;
+    this.duckRoot.position.z = this.deskShift * 0.15 + (privacy < 0.5 && !dragging ? listenBlend * 0.05 : 0);
+    this.shadow.position.set(this.duckRoot.position.x, 0.004, this.duckRoot.position.z);
+    this.shadow.scale.setScalar(clamp(1.0 - Math.max(0, totalLift) * 0.65, 0.66, 1.12));
+    this.duckRoot.updateMatrixWorld(true);
+
+    // Sculpted 3D plump plush paddle wings
     const tmpTarget = this.tmpVec;
     for (let i = 0; i < 2; i++) {
       const s = i === 0 ? -1 : 1;
@@ -780,74 +797,71 @@ export class CallDuck3D {
       const useMouse = i === 1 && mousing && mouseTopWorld && privacy < 0.5 && !dragging;
       const useKey = Boolean(pawKeyActive && pawKeyActive[i]) && privacy < 0.5 && !dragging && !useMouse;
       const swatting = i === 1 && chaseSwat > 0.02 && chasePawTarget && privacy < 0.5 && !dragging;
-      const trickPawActive = isWag || isFlap || isQuack || (i === 1 && isWipe);
-      const wantTuck = !useMouse && !useKey && !swatting && !trickPawActive && privacy < 0.5 && !dragging && !(byeWave > 0.1 && i === 1) && !(listenBlend > 0.35 && i === 1);
+      const trickPawActive = isWag || isFlap || isQuack || isBubble || isSplash || (i === 1 && isWipe);
+      const listening = (listenBlend > 0.25 || listenDone > 0.2) && privacy < 0.5 && !dragging;
+      const restLeftForMouse = i === 0 && mousing && !useKey && privacy < 0.5 && !dragging && !swatting && !trickPawActive && byeWave < 0.1 && !listening;
+      const wantTuck = !useMouse && !useKey && !restLeftForMouse && !swatting && !trickPawActive && privacy < 0.5 && !dragging && !(byeWave > 0.1 && i === 1) && !listening;
       this.pawTuck[i] = approach(this.pawTuck[i], wantTuck ? 1 : 0, wantTuck ? 7 : 18, dt);
-      const tuck = this.pawTuck[i];
 
       if (privacy > 0.5) {
-        sp.target.set(s * 0.18, 0.06, this._surfaceZ(s * 0.18, 0.06) + 0.10);
+        sp.target.set(s * 0.22, 0.16, this._surfaceZ(s * 0.22, 0.16) + 0.16);
         this.headMount.localToWorld(sp.target);
         this.duckRoot.worldToLocal(sp.target);
       } else if (swatting) {
         this.duckRoot.worldToLocal(tmpTarget.copy(chasePawTarget));
         sp.target.lerpVectors(new THREE.Vector3(0.62, 0.88, 0.42), tmpTarget, chaseSwat);
       } else if (isWipe && i === 1) {
-        sp.target.set(0.10 + Math.sin(tu * Math.PI * 2) * 0.15, DUCK_HEAD_CY + 0.12, 0.58);
+        sp.target.set(0.08 + Math.sin(tu * Math.PI * 2) * 0.18, DUCK_HEAD_CY + 0.24, 0.66);
       } else if (isFlap) {
         const f = Math.sin(trickTime * 28);
-        sp.target.set(s * 0.96, 0.92 + f * 0.34 * tenv, 0.22);
+        sp.target.set(s * 0.96, 0.82 + f * 0.32 * tenv, 0.22);
       } else if (isWag) {
         const f = Math.sin(wagPhase * 18 + i * Math.PI);
-        sp.target.set(s * 0.88, 0.72 + f * 0.18 * wagEnv, 0.26);
+        sp.target.set(s * 0.88, 0.66 + f * 0.18 * wagEnv, 0.24);
       } else if (isQuack) {
-        sp.target.set(s * 0.86, 0.78 + quackBeat * 0.22, 0.32);
+        sp.target.set(s * 0.86, 0.72 + quackBeat * 0.22, 0.30);
+      } else if (isBubble) {
+        sp.target.set(s * 0.84, 0.62 + Math.sin(trickTime * 14 + i * Math.PI) * 0.14 * tenv, 0.26);
+      } else if (isSplash) {
+        sp.target.set(s * 0.96, 0.78 + Math.sin(trickTime * 22 + i * Math.PI) * 0.30 * tenv, 0.24);
       } else if (byeWave > 0.1 && i === 1) {
-        sp.target.set(0.88, 1.24 + Math.sin(now * 12) * 0.16, 0.34);
+        sp.target.set(0.86, 1.18 + Math.sin(now * 12) * 0.16, 0.32);
       } else if (dragging) {
-        sp.target.set(s * 0.78 + state.swing * 0.48, 0.16 + Math.sin(now * 3 + i) * 0.016, 0.24);
+        sp.target.set(s * 0.78 + state.swing * 0.42, 0.22 + Math.sin(now * 3 + i) * 0.016, 0.22);
       } else if (useMouse) {
         this.duckRoot.worldToLocal(tmpTarget.copy(mouseTopWorld));
-        sp.target.set(tmpTarget.x, tmpTarget.y + 0.068, tmpTarget.z);
+        sp.target.set(tmpTarget.x, tmpTarget.y + 0.06, tmpTarget.z);
       } else if (useKey && pawTargets && pawTargets[i]) {
         this.duckRoot.worldToLocal(tmpTarget.copy(pawTargets[i]));
-        sp.target.set(tmpTarget.x, tmpTarget.y + (state.eating ? 0.03 : 0.068), tmpTarget.z);
-      } else if (listenBlend > 0.35 && i === 1 && micHoldWorld) {
-        this.duckRoot.worldToLocal(tmpTarget.copy(micHoldWorld));
-        sp.target.copy(tmpTarget);
+        sp.target.set(tmpTarget.x, tmpTarget.y + (state.eating ? 0.03 : 0.06), tmpTarget.z);
+      } else if (restLeftForMouse) {
+        sp.target.set(-0.68, 0.34, 0.34);
+      } else if (listening && i === 1) {
+        if (listenDone > 0.25) sp.target.set(0.86, 0.92, 0.28);
+        else sp.target.set(0.80, 1.14 + level * 0.08 + listenLoud * 0.05, 0.40);
+      } else if (listening && i === 0) {
+        if (listenDone > 0.25) sp.target.set(-0.86, 0.92, 0.28);
+        else sp.target.set(-0.66, 0.52 + level * 0.06, 0.34);
       } else {
-        sp.target.set(s * (0.78 + happy * 0.07), 0.52 + breath * 0.015 + Math.abs(happy * Math.sin(now * 10)) * 0.10, 0.24);
+        sp.target.set(s * (0.74 + happy * 0.06), 0.38 + breath * 0.015 + Math.abs(happy * Math.sin(now * 10)) * 0.10, 0.24);
       }
 
-      if (!useMouse && !useKey && !privacy && !dragging && !swatting && !trickPawActive && byeWave < 0.1 && listenBlend < 0.1) {
+      if (!useMouse && !useKey && !restLeftForMouse && !privacy && !dragging && !swatting && !trickPawActive && byeWave < 0.1 && !listening) {
         b.restPaw(sp.target, s, now);
       }
       const pawLocal = sp.step(dt);
-      const shoulder = new THREE.Vector3(s * 0.46 + lean * 0.20, 0.90 - squash * 0.06, 0.06);
-      shoulder.x += state.lift * (s * 0.09 + state.swing * 0.14);
-      shoulder.y -= state.lift * 0.08 + b.drop * 0.72;
-      const tip = this.tmpVec.subVectors(pawLocal, shoulder).normalize().multiplyScalar(0.08).add(pawLocal);
-      const flare = (1 - tuck * 0.65) * smoothstep(0.42, 0.95, shoulder.distanceTo(tip));
-      const c1 = new THREE.Vector3().lerpVectors(shoulder, tip, 0.38).add(
-        new THREE.Vector3(s * (0.14 + 0.08 * flare), 0.02, 0.08),
+      const priv = privacy > 0.5 ? 1 : 0;
+      const frontReach = smoothstep(0.32, 0.58, pawLocal.z) * (1 - smoothstep(0.38, 0.74, Math.abs(pawLocal.x)));
+      const highReach = smoothstep(1.05, 1.55, pawLocal.y);
+      const lowReach = 1 - smoothstep(0.20, 0.55, pawLocal.y);
+      const shoulder = new THREE.Vector3(
+        s * (0.52 + 0.07 * frontReach) + lean * 0.18,
+        0.76 - squash * 0.06 + (highReach * 0.34 - lowReach * 0.05) * frontReach,
+        0.14 + 0.35 * frontReach + (useMouse ? 0.14 : 0),
       );
-      const c2 = new THREE.Vector3().lerpVectors(shoulder, tip, 0.74).add(
-        new THREE.Vector3(s * (0.06 + 0.04 * flare), 0.0, 0.04),
-      );
-
-      this.arms[i].update(
-        (u, out) => {
-          const m = 1 - u;
-          const m2 = m * m;
-          const u2 = u * u;
-          out.set(
-            m2 * m * shoulder.x + 3 * m2 * u * c1.x + 3 * m * u2 * c2.x + u2 * u * tip.x,
-            m2 * m * shoulder.y + 3 * m2 * u * c1.y + 3 * m * u2 * c2.y + u2 * u * tip.y,
-            m2 * m * shoulder.z + 3 * m2 * u * c1.z + 3 * m * u2 * c2.z + u2 * u * tip.z,
-          );
-        },
-        (u) => (0.215 - 0.040 * u) * Math.sqrt(Math.max(0.0, 1 - (2 * u - 1) ** 2)),
-      );
+      shoulder.x += state.lift * (s * 0.08 + state.swing * 0.12);
+      shoulder.y -= state.lift * 0.07 + b.drop * 0.65;
+      posePlushWing(this.wings[i], shoulder, pawLocal, 0.52, 0.84, 1.38, s * (priv ? 0.22 : 0.30));
     }
   }
 }

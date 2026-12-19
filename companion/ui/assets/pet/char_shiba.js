@@ -165,7 +165,7 @@ export class ShibaDog3D {
     };
 
     this.shadow = createContactShadow(2.05, 1.66, 0.72);
-    this.chibiRoot.add(this.shadow);
+    this.root.add(this.shadow);
 
     // 1) Continuous one-piece Shiba mochi-pear body + 3 volumetric plush shells
     const { bodyGeo, bodyRest, bodyNormalRest, radiusAtY, surfaceZ } = buildMochiPearBody(SHIBA_PEAR_PTS, MOCHI_Z_SCALE);
@@ -430,6 +430,8 @@ export class ShibaDog3D {
     this.headPropSpring = new Spring1D(0, 6.2, 0.24);
     this.earPerk = 0;
     this.tailPhase = 0;
+    this.mouseShift = 0;
+    this.deskShift = 0;
     this.tmpVec = new THREE.Vector3();
     this.setSkin('red');
   }
@@ -527,7 +529,7 @@ export class ShibaDog3D {
 
   update(state, dt, now) {
     const {
-      mode, level, typingBlend, listenBlend, mousing, mouseTopWorld,
+      mode, level, typingBlend, listenBlend, listenPause = 0, listenLoud = 0, listenDone = 0, mousing, mouseTopWorld,
       lookX, lookY, blink, happy, angry, curious, dizzy, dizzyPhase, boop, puff,
       privacy, dragging, dragVx, byeWave, hwMode, pawTargets, pawKeyActive, micHoldWorld,
       trick = '', trickTime = -1, trickDur = 0, typingCombo = 0, melt = 0,
@@ -546,17 +548,22 @@ export class ShibaDog3D {
     const isShake = trick === 'shake' && tu >= 0;
     const isTrot = trick === 'trot' && tu >= 0;
     const isTilt = trick === 'tilt' && tu >= 0;
+    const isDig = trick === 'dig_desk' && tu >= 0;
+    const isHowl = trick === 'awoo_howl' && tu >= 0;
     const isWipe = trick === 'typing_wipe' && tu >= 0;
 
     const musicBeat = hwMode === 'media' ? Math.sin(now * 6.4) : 0;
-    const targetLean = (listenBlend * 0.11) + (typingBlend * 0.06) + typingCombo * 0.07 + (mousing ? -0.14 : 0) + clamp(-dragVx * 0.04, -0.32, 0.32);
-    const targetTilt = -state.nuzzle * 0.24 + state.stroke * Math.sin(now * 5) * 0.09 + (listenBlend * -0.07) + (curious * 0.15) + (mousing ? 0.05 : 0) + (musicBeat * 0.06)
+    const targetLean = (listenBlend * 0.06) + (typingBlend * 0.06) + typingCombo * 0.07 + (mousing ? 0.15 : 0) + clamp(-dragVx * 0.04, -0.32, 0.32);
+    const targetTilt = -state.nuzzle * 0.24 + state.stroke * Math.sin(now * 5) * 0.09 + (listenBlend * 0.15 + listenPause * 0.14) + (curious * 0.15) + (mousing ? -0.05 : 0) + (musicBeat * 0.06)
       + clamp(-dragVx * 0.03, -0.28, 0.28) + (dizzy * Math.sin(now * 8.5) * 0.12) + sig * Math.sin(sigT * 6.0) * 0.11
       + (isShake ? Math.sin(trickTime * 36) * 0.32 * tenv : 0)
       + (isTrot ? Math.sin(trickTime * 7.5) * 0.09 * tenv : 0)
-      + (isTilt ? 0.34 * tenv : 0);
-    const targetSquash = state.landing * 0.17 + state.stroke * 0.06 + melt * 0.10 + (mode === 'sleep' ? 0.10 : 0) + (boop * 0.10) + (puff * -0.05) + (breath * 0.015) - sigBounce * 0.08
-      + (isTrot ? Math.abs(Math.sin(trickTime * 15)) * 0.06 * tenv : 0);
+      + (isTilt ? 0.34 * tenv : 0)
+      + (isDig ? Math.sin(trickTime * 22) * 0.06 * tenv : 0);
+    const targetSquash = state.landing * 0.17 + state.stroke * 0.06 + melt * 0.10 + (mode === 'sleep' ? 0.10 : 0) + (boop * 0.10) + (puff * -0.05) + (breath * 0.015) - sigBounce * 0.08 - listenLoud * 0.06 - listenDone * 0.08
+      + (isTrot ? Math.abs(Math.sin(trickTime * 15)) * 0.06 * tenv : 0)
+      + (isDig ? 0.12 * tenv : 0)
+      - (isHowl ? 0.10 * tenv : 0);
 
     const lean = clamp(this.leanSpring.step(targetLean, dt), -0.32, 0.32);
     const tilt = clamp(this.tiltSpring.step(targetTilt, dt), -0.36, 0.36);
@@ -564,10 +571,10 @@ export class ShibaDog3D {
     const squash = clamp(this.squashSpring.step(targetSquash, dt), -0.18, 0.24);
     const hpS = this.headPropSpring.step(0, dt);
 
-    this.chibiRoot.position.y = isTrot ? Math.abs(Math.sin(trickTime * 15)) * 0.035 * tenv : 0;
-    this.headMount.position.set(lean * 0.35, MOCHI_HEAD_CY * (1 - squash * 0.16) + nod * 0.10 + sigBounce * 0.04 - melt * 0.05, typingBlend * 0.06);
+    this.chibiRoot.position.y = (isTrot ? Math.abs(Math.sin(trickTime * 15)) * 0.065 * tenv : 0) + listenDone * 0.08;
+    this.headMount.position.set(lean * 0.35, MOCHI_HEAD_CY * (1 - squash * 0.16) + nod * 0.10 + sigBounce * 0.04 + (isHowl ? 0.06 * tenv : 0) - melt * 0.05, typingBlend * 0.06);
     this.headMount.rotation.set(
-      typingBlend * 0.085 - listenBlend * 0.03 + nod * 0.4,
+      typingBlend * 0.085 - listenBlend * 0.03 + nod * 0.4 + (isDig ? 0.20 * tenv : 0) - (isHowl ? 0.44 * tenv : 0),
       lookX * 0.16 + (isShake ? Math.sin(trickTime * 36) * 0.18 * tenv : 0),
       tilt,
     );
@@ -602,24 +609,24 @@ export class ShibaDog3D {
       tmpVec: this.tmpVec,
     });
 
-    const targetPerk = clamp(-state.stroke * 0.5 - state.lift * 0.4 + listenBlend * (0.35 + 0.65 * level) + curious * 0.50 + sig * 0.40 - (hwMode === 'low_battery' ? 0.40 : 0), -0.45, 0.95);
+    const targetPerk = clamp(-state.stroke * 0.5 - state.lift * 0.4 + listenBlend * (0.45 + 0.55 * level) - listenLoud * 0.30 + curious * 0.50 + sig * 0.40 - (hwMode === 'low_battery' ? 0.40 : 0), -0.45, 0.95);
     this.earPerk = approach(this.earPerk, targetPerk, 10, dt);
     for (const ear of this.ears) {
-      const droop = angry * 0.34 + (mode === 'sleep' ? 0.32 : 0) + (isTilt && ear.s > 0 ? 0.22 * tenv : 0);
+      const droop = angry * 0.34 + (mode === 'sleep' ? 0.32 : 0) + (isTilt && ear.s > 0 ? 0.22 * tenv : 0) + (isHowl ? 0.20 * tenv : 0);
       const wiggle = sig * Math.sin(sigT * 14 + ear.s) * 0.10 + (isShake ? Math.sin(trickTime * 36 + ear.s * 0.5) * 0.36 * tenv : 0);
       ear.group.rotation.z = -ear.s * (0.19 + droop - this.earPerk * 0.05) + wiggle;
       ear.group.rotation.x = -0.07 - this.earPerk * 0.08 + droop * 0.14;
     }
 
     const isSleep = mode === 'sleep';
-    const showArcHappy = (happy > 0.45 || sig > 0.30 || isTrot) && dizzy < 0.2;
+    const showArcHappy = (happy > 0.45 || sig > 0.30 || isTrot || isHowl || listenDone > 0.25) && dizzy < 0.2;
     const showArcClosed = (isSleep || b.doze > 0.56 || privacy > 0.5 || blink > 0.72 || (isShake && tenv > 0.45)) && !showArcHappy && dizzy < 0.2;
 
-    this.uniforms.uLift.value = Math.max(state.lift, b.surprise, b.flinch * 0.72);
+    this.uniforms.uLift.value = Math.max(state.lift, b.surprise, b.flinch * 0.72, listenLoud * 0.65);
     this.uniforms.uLook.value.set(clamp(lookX + b.gaze, -1, 1), clamp(lookY - b.loaf, -1, 1));
     this.uniforms.uAngry.value = angry;
     this.uniforms.uSleepy.value = isSleep ? 0.72 : hwMode === 'low_battery' ? 0.45 : b.doze;
-    this.uniforms.uCurious.value = Math.max(curious, isTilt ? tenv : 0);
+    this.uniforms.uCurious.value = Math.max(curious, isTilt ? tenv : 0, listenPause * 0.9, listenLoud * 0.85);
     this.uniforms.uDizzy.value = dizzy;
     this.uniforms.uDizzyPhase.value = dizzyPhase;
     this.uniforms.uCrossEye.value = boop;
@@ -636,8 +643,8 @@ export class ShibaDog3D {
       br.mesh.rotation.z = -br.s * (angry * 0.44 - happy * 0.18 - sig * 0.18);
     }
 
-    const mouthOpen = clamp(Math.max(level * 1.15 * listenBlend, state.mouthExtra || 0), 0, 1);
-    const showTongue = (happy > 0.15 || sig > 0.25 || typingBlend > 0.30 || mousing || isShake || isTrot || isTilt) && mouthOpen <= 0.10 && angry < 0.2 && !isSleep && privacy < 0.5;
+    const mouthOpen = clamp(Math.max(level * 0.36 * listenBlend, state.mouthExtra || 0, isHowl ? 0.82 * tenv : 0), 0, 1);
+    const showTongue = (happy > 0.15 || sig > 0.25 || listenBlend > 0.25 || typingBlend > 0.30 || mousing || isShake || isTrot || isTilt || isDig) && mouthOpen <= 0.10 && angry < 0.2 && !isSleep && privacy < 0.5;
     this.startledMouth.visible = state.lift > 0.35 && privacy < 0.5;
     if (this.startledMouth.visible) {
       this.openMouthGroup.visible = false;
@@ -665,6 +672,16 @@ export class ShibaDog3D {
     b.poseCollar(this.collarGroup);
     this.pendantPivot.rotation.z = this.pendantSwing.step(clamp(-dragVx * 0.06 + musicBeat * 0.14 + sig * 0.18 * Math.sin(sigT * 10), -0.55, 0.55), dt);
 
+    const wantMouseShift = mousing && privacy < 0.5 && !dragging;
+    const wantDeskShift = (wantMouseShift || Boolean(pawKeyActive && (pawKeyActive[0] || pawKeyActive[1]))) && privacy < 0.5 && !dragging;
+    this.mouseShift = approach(this.mouseShift, wantMouseShift ? 1 : 0, 8, dt);
+    this.deskShift = approach(this.deskShift, wantDeskShift ? 1 : 0, 8, dt);
+    this.chibiRoot.position.x = this.mouseShift * 0.20;
+    this.chibiRoot.position.z = this.deskShift * 0.12 + (privacy < 0.5 && !dragging ? listenBlend * 0.05 : 0);
+    this.shadow.position.set(this.chibiRoot.position.x, 0.004, this.chibiRoot.position.z);
+    this.shadow.scale.setScalar(clamp(1.0 - Math.max(0, this.chibiRoot.position.y) * 0.65, 0.66, 1.12));
+    this.chibiRoot.updateMatrixWorld(true);
+
     const tmpTarget = this.tmpVec;
     for (let i = 0; i < 2; i++) {
       const s = i === 0 ? -1 : 1;
@@ -672,11 +689,12 @@ export class ShibaDog3D {
       this.pawPressAmt[i] = approach(this.pawPressAmt[i], 0, 14, dt);
 
       const useMouse = i === 1 && mousing && mouseTopWorld && privacy < 0.5 && !dragging;
-      const holdingMic = i === 1 && listenBlend > 0.18 && micHoldWorld;
-      const useKey = Boolean(pawKeyActive && pawKeyActive[i]) && privacy < 0.5 && !dragging && !useMouse && !holdingMic;
+      const listening = (listenBlend > 0.25 || listenDone > 0.2) && privacy < 0.5 && !dragging;
+      const useKey = Boolean(pawKeyActive && pawKeyActive[i]) && privacy < 0.5 && !dragging && !useMouse && !listening;
       const swatting = i === 1 && chaseSwat > 0.02 && chasePawTarget && privacy < 0.5 && !dragging;
-      const trickPawActive = isTrot || (i === 1 && isWipe);
-      const wantTuck = !useMouse && !useKey && !swatting && !trickPawActive && privacy < 0.5 && !dragging && !(i === 1 && (byeWave > 0.1 || listenBlend > 0.35));
+      const trickPawActive = isTrot || isShake || isDig || isHowl || (i === 1 && isWipe);
+      const restLeftForMouse = i === 0 && mousing && !useKey && privacy < 0.5 && !dragging && !swatting && !trickPawActive && sig < 0.05 && byeWave < 0.1 && !listening;
+      const wantTuck = !useMouse && !useKey && !restLeftForMouse && !swatting && !trickPawActive && privacy < 0.5 && !dragging && !(i === 1 && (sig > 0.1 || byeWave > 0.1)) && !listening;
       this.pawTuck[i] = approach(this.pawTuck[i], wantTuck ? 1 : 0, wantTuck ? 7 : 18, dt);
       const tuck = this.pawTuck[i];
 
@@ -688,10 +706,19 @@ export class ShibaDog3D {
         this.chibiRoot.worldToLocal(tmpTarget.copy(chasePawTarget));
         sp.target.lerpVectors(new THREE.Vector3(0.42, 0.90, 0.52), tmpTarget, chaseSwat);
       } else if (isWipe && i === 1) {
-        sp.target.set(0.10 + Math.sin(tu * Math.PI * 2) * 0.16, MOCHI_HEAD_CY + 0.14, 0.56);
+        sp.target.set(0.08 + Math.sin(tu * Math.PI * 2) * 0.18, MOCHI_HEAD_CY + 0.24, 0.64);
+      } else if (isShake) {
+        sp.target.set(s * 0.46, 0.46, 0.54);
       } else if (isTrot) {
         const tapUp = Math.max(0, Math.sin(trickTime * 15 + i * Math.PI));
-        sp.target.set(s * 0.33, 0.34 + tapUp * 0.18 * tenv, 0.65);
+        sp.target.set(s * 0.42, 0.42 + tapUp * 0.24 * tenv, 0.64);
+      } else if (isDig) {
+        const phase = trickTime * 22 + i * Math.PI;
+        sp.target.set(s * 0.34, 0.38 + Math.max(0, Math.sin(phase)) * 0.26 * tenv, 0.68 + Math.cos(phase) * 0.14 * tenv);
+      } else if (isHowl) {
+        sp.target.set(s * 0.44, 0.72 + Math.sin(trickTime * 8) * 0.04 * tenv, 0.54);
+      } else if (sig > 0.1 && i === 1) {
+        sp.target.set(0.68, 1.24 + Math.sin(sigT * 11) * 0.10 * sig, 0.42);
       } else if (byeWave > 0.1 && i === 1) {
         sp.target.set(0.66, MOCHI_HEAD_CY + 0.06 + Math.sin(now * 12) * 0.12, 0.38);
       } else if (dragging) {
@@ -702,33 +729,32 @@ export class ShibaDog3D {
       } else if (useKey && pawTargets && pawTargets[i]) {
         this.chibiRoot.worldToLocal(tmpTarget.copy(pawTargets[i]));
         sp.target.set(tmpTarget.x, tmpTarget.y + (state.eating ? 0.03 : 0.085), tmpTarget.z);
-      } else if (holdingMic) {
-        this.chibiRoot.worldToLocal(tmpTarget.copy(micHoldWorld));
-        sp.target.copy(tmpTarget);
+      } else if (restLeftForMouse) {
+        sp.target.set(-0.34, 0.28, 0.62);
+      } else if (listening) {
+        if (listenDone > 0.25 && i === 1) sp.target.set(0.66, 1.16, 0.44);
+        else if (i === 1) sp.target.set(0.58, 0.88 + level * 0.10 + listenLoud * 0.08, 0.48);
+        else sp.target.set(-0.38, 0.50 + level * 0.06 + listenLoud * 0.08, 0.58);
       } else {
         sp.target.set(s * 0.34, 0.34 - (isSleep ? 0.055 : 0) + breath * 0.009 + sigBounce * 0.06, 0.59);
       }
 
-      if (!useMouse && !useKey && !privacy && !dragging && !swatting && !trickPawActive && sig < 0.05 && byeWave < 0.1 && listenBlend < 0.1) {
+      if (!useMouse && !useKey && !restLeftForMouse && !privacy && !dragging && !swatting && !trickPawActive && !(i === 1 && sig > 0.1) && byeWave < 0.1 && !listening) {
         b.restPaw(sp.target, s, now);
       }
       const pawLocal = sp.step(dt);
-      const shoulder = new THREE.Vector3(s * 0.35 + lean * 0.22, 0.84 - squash * 0.08, 0.12);
+      const shoulder = new THREE.Vector3(s * 0.36 + lean * 0.18, 0.66 - squash * 0.06, 0.22);
       shoulder.x += state.lift * (s * 0.09 + state.swing * 0.14);
-      shoulder.y -= state.lift * 0.08 + b.drop * 0.72;
+      shoulder.y -= state.lift * 0.08 + b.drop * 0.62;
       const flare = (1 - tuck * 0.85) * (1 - state.lift);
-      const c1 = new THREE.Vector3().lerpVectors(shoulder, pawLocal, 0.36).add(
-        new THREE.Vector3(s * (0.14 + 0.10 * flare), -0.05, 0.18),
+      const c1 = new THREE.Vector3().lerpVectors(shoulder, pawLocal, 0.40).add(
+        new THREE.Vector3(s * (0.06 + 0.03 * flare), 0.02 * (1 - state.lift), 0.08),
       );
-      const c2 = new THREE.Vector3().lerpVectors(shoulder, pawLocal, 0.70).add(
-        new THREE.Vector3(s * 0.06 * flare, -0.025, 0.08),
+      const c2 = new THREE.Vector3().lerpVectors(shoulder, pawLocal, 0.74).add(
+        new THREE.Vector3(s * 0.025, -0.01, 0.04),
       );
-
-      // Route the arm out through the side of the chest before bending to the paw.
-      c1.x += s * (0.085 - 0.12 * state.lift);
-      c1.y += 0.1 * (1 - state.lift);
-      c1.z += 0.14 * (1 - state.lift);
-      c2.x += s * 0.075 * (1 - state.lift);
+      const armLen = shoulder.distanceTo(pawLocal);
+      const lenSlim = clamp(0.60 / Math.max(0.46, armLen), 0.88, 1.0);
       this.arms[i].update(
         (u, out) => {
           const m = 1 - u;
@@ -740,15 +766,16 @@ export class ShibaDog3D {
             m2 * m * shoulder.z + 3 * m2 * u * c1.z + 3 * m * u2 * c2.z + u2 * u * pawLocal.z,
           );
         },
-        (u) => mix(0.170, 0.088, smoothstep(0.16, 1, u)),
+        (u) => mix(0.140, 0.110, smoothstep(0.10, 0.92, u)) * lenSlim,
       );
       this.paws[i].position.copy(pawLocal);
-      this.paws[i].scale.set(privacy ? 0.165 : 0.136, privacy ? 0.118 : 0.094, 0.132);
+      const depthComp = clamp(1.0 - Math.max(0, pawLocal.z - 0.58) * 0.16, 0.88, 1.0);
+      this.paws[i].scale.set((privacy ? 0.165 : 0.132) * depthComp, (privacy ? 0.118 : 0.094) * depthComp, 0.128 * depthComp);
       this.paws[i].rotation.y = Math.atan2(pawLocal.x - c2.x, Math.max(0.1, pawLocal.z - c2.z)) * 0.42;
     }
 
     // Curled fluffy donut tail wagging visibly on right hip
-    const tailFreq = 4.2 + (happy * 5.2) + (sig * 12.0) + (isTrot ? 14.0 : 0) + typingCombo * 4.5 + (typingBlend * 3.4) + (listenBlend * level * 3.8) + (hwMode === 'media' ? 3.2 : 0);
+    const tailFreq = 4.2 + (happy * 5.2) + (sig * 12.0) + (isTrot ? 14.0 : 0) + (isDig ? 18.0 : 0) + (isHowl ? 8.0 : 0) + typingCombo * 4.5 + (typingBlend * 3.4) + (listenBlend * (3.5 + level * 6.5)) + (hwMode === 'media' ? 3.2 : 0);
     this.tailPhase += dt * (tailFreq + 9 * (b.seek + b.request + b.pleased));
     const wag = Math.sin(this.tailPhase) * (0.09 + happy * 0.10 + sig * 0.16 + (isTrot ? 0.16 : 0) + typingCombo * 0.06 + typingBlend * 0.05);
     this.tailTube.update(

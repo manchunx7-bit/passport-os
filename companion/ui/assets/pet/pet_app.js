@@ -10,8 +10,8 @@ import {
   Accessories3D,
   Desk3D,
   Firefly3D,
+  ListenHalo3D,
   ParticlePool3D,
-  StudioMic3D,
   Treat3D,
   approach,
   clamp,
@@ -115,11 +115,11 @@ const propsGroup = new THREE.Group();
 stageGroup.add(propsGroup);
 
 const desk = new Desk3D();
-const mic = new StudioMic3D();
+const listenHalo = new ListenHalo3D();
 const accessories = new Accessories3D();
 const particles = new ParticlePool3D(stageGroup);
 const firefly = new Firefly3D();
-propsGroup.add(desk.group, mic.group, accessories.tomato, accessories.lowBat, firefly.group);
+propsGroup.add(desk.group, listenHalo.group, accessories.tomato, accessories.lowBat, firefly.group);
 const treat = new Treat3D();
 scene.add(treat.group);
 
@@ -195,6 +195,9 @@ const state = {
   slowLevel: 0,
   typingBlend: 0,
   listenBlend: 0,
+  listenPause: 0,
+  listenLoud: 0,
+  listenDone: 0,
   mousing: false,
   mouseTopWorld: new THREE.Vector3(),
   lbtn: false,
@@ -237,41 +240,57 @@ const CHARACTER_TRICKS = {
     { id: 'groom', label: '舔爪洗脸', dur: 2.6 },
     { id: 'stretch', label: '伸大懒腰', dur: 2.5 },
     { id: 'knead', label: '软萌踩奶', dur: 2.8 },
+    { id: 'paw_clap', label: '招财拍拍', dur: 2.4 },
+    { id: 'pounce_wiggle', label: '伏地摇屁股', dur: 2.5 },
   ],
   shiba: [
     { id: 'shake', label: '甩头抖毛', dur: 2.1 },
     { id: 'trot', label: '元气小碎步', dur: 2.4 },
     { id: 'tilt', label: '歪头杀', dur: 2.4 },
+    { id: 'dig_desk', label: '疯狂刨桌', dur: 2.3 },
+    { id: 'awoo_howl', label: '仰头嗷呜', dur: 2.5 },
   ],
   rabbit: [
     { id: 'peekaboo', label: '垂耳躲猫猫', dur: 2.6 },
     { id: 'ear_groom', label: '捧耳梳毛', dur: 2.5 },
     { id: 'binky', label: '开心小兔跳', dur: 2.2 },
+    { id: 'ear_heli', label: '垂耳螺旋桨', dur: 2.5 },
+    { id: 'shy_thump', label: '傲娇跺跺脚', dur: 2.2 },
   ],
   penguin: [
     { id: 'waddle', label: '企鹅摇摆舞', dur: 2.6 },
     { id: 'shiver', label: '抱团呼哈', dur: 2.3 },
     { id: 'belly_drum', label: '拍肚皮奏乐', dur: 2.4 },
+    { id: 'belly_slide', label: '冰面滑滑梯', dur: 2.6 },
+    { id: 'snow_cheer', label: '抛雪球欢呼', dur: 2.4 },
   ],
   xiaozhi: [
     { id: 'spin360', label: '悬浮转圈', dur: 2.2 },
     { id: 'dj', label: '赛博打碟', dur: 2.7 },
     { id: 'reboot', label: '呆萌重启', dur: 2.6 },
+    { id: 'radar_scan', label: '雷达萌扫描', dur: 2.5 },
+    { id: 'party_disco', label: '霓虹蹦迪', dur: 2.7 },
   ],
   redpanda: [
     { id: 'threat', label: '举爪卖萌', dur: 2.4 },
     { id: 'hug_tail', label: '抱大尾巴', dur: 2.6 },
     { id: 'munch_leaf', label: '啃小竹叶', dur: 2.5 },
+    { id: 'somersault_sway', label: '滚圆不倒翁', dur: 2.5 },
+    { id: 'paw_drum_cheer', label: '双爪打节拍', dur: 2.4 },
   ],
   duck: [
     { id: 'wag_butt', label: '扭扭小屁股', dur: 2.4 },
     { id: 'flap_hop', label: '扑腾起飞', dur: 2.0 },
     { id: 'quack_sing', label: '嘎嘎合唱', dur: 2.5 },
+    { id: 'bubble_blow', label: '吹彩色泡泡', dur: 2.6 },
+    { id: 'splish_splash', label: '扑通踩水花', dur: 2.4 },
   ],
   ghost: [
     { id: 'boo', label: '奶凶吓人', dur: 2.2 },
     { id: 'phase', label: '半透明隐身', dur: 2.7 },
     { id: 'orbit_spin', label: '漂浮转圈圈', dur: 2.3 },
+    { id: 'hat_peek', label: '缩进帽帽躲猫猫', dur: 2.6 },
+    { id: 'star_juggle', label: '抛接星月魔法', dur: 2.6 },
   ],
 };
 
@@ -315,6 +334,7 @@ const timers = {
   lastWipeAt: -99,
   nextMeltHeartAt: 0,
   nextComboParticleAt: 0,
+  nextVoiceParticleAt: 0,
   fireflyAt: -99,
   fireflyDur: 3.8,
   fireflySwatted: false,
@@ -423,10 +443,8 @@ function spawnWordCapsule(now) {
   bubbleState.currentRowWidth += w + 5;
   bubbleState.words.push({ el: pill, freshUntil: now + 0.55 });
 
-  // Launch flying capsule from mic / antenna
-  const startWorld = cfg.character === 'rongrong'
-    ? mic.getHoldPoint(new THREE.Vector3()).add(new THREE.Vector3(0, 0.22, 0))
-    : activeRig().getMouthWorld(new THREE.Vector3()).add(new THREE.Vector3(0, 0.6, 0));
+  // Launch flying capsule cleanly above the pet's mouth
+  const startWorld = activeRig().getMouthWorld(new THREE.Vector3()).add(new THREE.Vector3(0, 0.46, 0));
   const sp = projectWorldToCss(startWorld);
   const rect = pill.getBoundingClientRect();
   const fly = document.createElement('div');
@@ -486,6 +504,11 @@ function updateBubble(now, dt, wantListen) {
     bubbleState.sendingAt = now;
     sendCheckEl.classList.add('show');
     audio.sendChime();
+    activeRig().triggerSquash(-0.24);
+    const a = activeRig().getBubbleAnchorWorld();
+    for (let i = 0; i < 2; i++) {
+      particles.spawn('star', a.x + (i === 0 ? -0.26 : 0.26), a.y + 0.08, 0.42, (i === 0 ? -0.24 : 0.24), 0.52, 0, 0.9, 0.20);
+    }
   }
 
   const wantOpen = (wantListen && bubbleState.words.length > 0) || bubbleState.sendingAt >= 0;
@@ -785,7 +808,16 @@ function startTrick(trickId, silentBadge = false) {
   timers.trickAt = timers.now;
   timers.trickParticleMark = -1;
   timers.lastActionAt = timers.now;
-  if (info.id === 'binky' || info.id === 'spin360') audio.whoosh();
+  if (info.id === 'paw_clap') audio.bellDing();
+  else if (info.id === 'binky' || info.id === 'spin360' || info.id === 'pounce_wiggle') audio.whoosh();
+  else if (info.id === 'dig_desk' || info.id === 'shy_thump') audio.drumTap();
+  else if (info.id === 'awoo_howl') audio.howl();
+  else if (info.id === 'ear_heli' || info.id === 'hat_peek' || info.id === 'star_juggle') audio.magicTwinkle();
+  else if (info.id === 'belly_slide') audio.slideWhoosh();
+  else if (info.id === 'snow_cheer' || info.id === 'party_disco' || info.id === 'paw_drum_cheer') audio.fanfare();
+  else if (info.id === 'radar_scan') audio.scanBeep();
+  else if (info.id === 'somersault_sway') audio.boing();
+  else if (info.id === 'bubble_blow' || info.id === 'splish_splash') audio.bubblePop();
   else if (info.id === 'reboot') audio.boop();
   else if (info.id === 'typing_wipe') audio.chirp();
   else audio.chirp();
@@ -863,7 +895,6 @@ function triggerAction(action) {
     const pick = list[timers.trickIdx % list.length];
     timers.trickIdx++;
     startTrick(pick.id);
-    audio.boing();
   } else if (action === 'firefly') {
     startFireflyChase();
   } else if (action === 'flick_peek') {
@@ -1506,7 +1537,8 @@ function triggerPhysicalKey(event, suppressGlyphs) {
 
 function handleHostMessage(msg) {
   if (!msg || typeof msg !== 'object') return;
-  const t = timers.now;
+  const t = performance.now() / 1000;
+  timers.now = t;
   if (msg.type === 'config') {
     applyConfigPatch(msg.config, false);
   } else if (msg.type === 'state') {
@@ -1621,6 +1653,7 @@ if (hasHost) {
 // ------------------------------------------------------------------ Demo / Inspection URL Mode
 const params = new URLSearchParams(window.location.search);
 const demoScene = params.get('demo');
+const demoPhase = params.get('phase') || '';
 const demoChar = params.get('char');
 const demoSkin = params.get('skin');
 const demoName = params.get('name');
@@ -1653,10 +1686,36 @@ if (demoScene) {
   else if (bg === 'light') document.body.style.setProperty('background', '#F1F5F9', 'important');
 
   if (demoScene === 'talk') {
-    timers.lastVoiceAt = timers.now + 99;
-    state.targetLevel = 0.72;
-    state.level = 0.72;
-    state.listenBlend = 1;
+    if (demoPhase === 'done') {
+      timers.lastVoiceAt = -99;
+      state.targetLevel = 0.0;
+      state.level = 0.0;
+      state.listenBlend = 0.35;
+      state.listenDone = 1;
+      state.happy = 1;
+      timers.happyUntil = timers.now + 99;
+      particles.spawn('star', -0.44, 2.04, 0.38, 0, 0.02, 0, 99, 0.22, 0.3);
+      particles.spawn('star', 0.44, 2.12, 0.38, 0, 0.02, 0, 99, 0.20, 0.3);
+    } else if (demoPhase === 'pause') {
+      timers.lastVoiceAt = timers.now + 99;
+      state.targetLevel = 0.04;
+      state.level = 0.04;
+      state.listenBlend = 1;
+      state.listenPause = 1;
+    } else if (demoPhase === 'loud') {
+      timers.lastVoiceAt = timers.now + 99;
+      state.targetLevel = 0.94;
+      state.level = 0.94;
+      state.listenBlend = 1;
+      state.listenLoud = 1;
+      particles.spawn('note', -0.52, 1.98, 0.38, 0, 0.02, 0, 99, 0.24, 0.3);
+      particles.spawn('glint', 0.50, 2.08, 0.38, 0, 0.02, 0, 99, 0.22, 0.3);
+    } else {
+      timers.lastVoiceAt = timers.now + 99;
+      state.targetLevel = 0.55;
+      state.level = 0.55;
+      state.listenBlend = 1;
+    }
     for (let i = 0; i < 6; i++) {
       spawnWordCapsule(timers.now - (6 - i) * 0.15);
     }
@@ -1736,8 +1795,10 @@ if (demoScene) {
     timers.trickDur = info.dur;
     timers.trickAt = timers.now - freezeT;
     if (info.id === 'shake') {
-      particles.spawn('drop', -0.62, 1.72, 0.28, 0, 0.02, 0, 99, 0.18, 0.3);
-      particles.spawn('drop', 0.62, 1.78, 0.28, 0, 0.02, 0, 99, 0.18, 0.3);
+      particles.spawn('drop', -0.62, 1.72, 0.28, 0, 0.02, 0, 99, 0.22, 0.3);
+      particles.spawn('drop', 0.62, 1.78, 0.28, 0, 0.02, 0, 99, 0.22, 0.3);
+    } else if (info.id === 'typing_wipe') {
+      particles.spawn('sweat', 0.48, 1.84, 0.36, 0, 0.02, 0, 99, 0.22, 0.3);
     } else if (info.id === 'shiver') {
       particles.spawn('frost', 0.18, 1.38, 0.64, 0, 0.02, 0, 99, 0.20, 0.3);
     } else if (info.id === 'belly_drum' || info.id === 'dj') {
@@ -1749,6 +1810,50 @@ if (demoScene) {
     } else if (info.id === 'peekaboo' || info.id === 'spin360') {
       particles.spawn('star', -0.48, 1.98, 0.35, 0, 0.02, 0, 99, 0.22, 0.3);
       particles.spawn('star', 0.48, 2.04, 0.35, 0, 0.02, 0, 99, 0.20, 0.3);
+    } else if (info.id === 'paw_clap' || info.id === 'party_disco' || info.id === 'paw_drum_cheer') {
+      particles.spawn('confetti', -0.54, 1.94, 0.35, 0, 0.02, 0, 99, 0.26, 0.3);
+      particles.spawn('confetti', 0.56, 2.02, 0.35, 0, 0.02, 0, 99, 0.24, 0.3);
+      particles.spawn(info.id === 'party_disco' ? 'note' : 'star', 0.0, 2.18, 0.35, 0, 0.02, 0, 99, 0.22, 0.3);
+    } else if (info.id === 'pounce_wiggle') {
+      particles.spawn('spark', -0.56, 1.56, 0.38, 0, 0.02, 0, 99, 0.24, 0.3);
+      particles.spawn('star', 0.52, 1.98, 0.35, 0, 0.02, 0, 99, 0.24, 0.3);
+    } else if (info.id === 'dig_desk') {
+      particles.spawn('crumb', -0.34, 0.68, 0.74, 0, 0.02, 0, 99, 0.16, 0.3);
+      particles.spawn('crumb', 0.30, 0.76, 0.74, 0, 0.02, 0, 99, 0.15, 0.3);
+      particles.spawn('spark', 0.02, 0.74, 0.76, 0, 0.02, 0, 99, 0.24, 0.3);
+    } else if (info.id === 'awoo_howl') {
+      particles.spawn('note', -0.38, 2.06, 0.35, 0, 0.02, 0, 99, 0.24, 0.3);
+      particles.spawn('heart', 0.36, 2.16, 0.35, 0, 0.02, 0, 99, 0.22, 0.3);
+    } else if (info.id === 'ear_heli' || info.id === 'star_juggle') {
+      particles.spawn('glint', -0.58, 1.92, 0.38, 0, 0.02, 0, 99, 0.24, 0.3);
+      particles.spawn('star', 0.56, 2.04, 0.38, 0, 0.02, 0, 99, 0.22, 0.3);
+    } else if (info.id === 'shy_thump') {
+      particles.spawn('anger', 0.50, 1.96, 0.36, 0, 0.02, 0, 99, 0.26, 0.3);
+      particles.spawn('spark', -0.36, 0.26, 0.52, 0, 0.02, 0, 99, 0.22, 0.3);
+    } else if (info.id === 'belly_slide') {
+      particles.spawn('frost', -0.56, 0.88, 0.30, 0, 0.02, 0, 99, 0.24, 0.3);
+      particles.spawn('spark', 0.54, 0.66, 0.34, 0, 0.02, 0, 99, 0.24, 0.3);
+    } else if (info.id === 'snow_cheer') {
+      particles.spawn('snowball', -0.46, 2.04, 0.38, 0, 0.02, 0, 99, 0.24, 0.3);
+      particles.spawn('frost', 0.48, 1.98, 0.38, 0, 0.02, 0, 99, 0.22, 0.3);
+      particles.spawn('star', 0.0, 2.22, 0.36, 0, 0.02, 0, 99, 0.22, 0.3);
+    } else if (info.id === 'radar_scan') {
+      particles.spawn('glint', -0.72, 1.24, 0.48, 0, 0.02, 0, 99, 0.24, 0.3);
+      particles.spawn('spark', 0.72, 1.28, 0.48, 0, 0.02, 0, 99, 0.24, 0.3);
+    } else if (info.id === 'somersault_sway') {
+      particles.spawn('heart', -0.52, 1.92, 0.36, 0, 0.02, 0, 99, 0.24, 0.3);
+      particles.spawn('star', 0.50, 2.00, 0.36, 0, 0.02, 0, 99, 0.22, 0.3);
+    } else if (info.id === 'bubble_blow') {
+      particles.spawn('bubble', 0.22, 1.48, 0.62, 0, 0.02, 0, 99, 0.20, 0.3);
+      particles.spawn('bubble', 0.40, 1.72, 0.58, 0, 0.02, 0, 99, 0.26, 0.3);
+      particles.spawn('bubble', 0.52, 1.96, 0.52, 0, 0.02, 0, 99, 0.18, 0.3);
+    } else if (info.id === 'splish_splash') {
+      particles.spawn('drop', -0.62, 0.74, 0.46, 0, 0.02, 0, 99, 0.24, 0.3);
+      particles.spawn('drop', 0.62, 0.82, 0.46, 0, 0.02, 0, 99, 0.24, 0.3);
+      particles.spawn('bubble', -0.48, 1.12, 0.48, 0, 0.02, 0, 99, 0.20, 0.3);
+    } else if (info.id === 'hat_peek') {
+      particles.spawn('star', -0.44, 2.08, 0.36, 0, 0.02, 0, 99, 0.22, 0.3);
+      particles.spawn('confetti', 0.42, 2.12, 0.36, 0, 0.02, 0, 99, 0.24, 0.3);
     }
   } else if (demoScene === 'chase_fly') {
     timers.fireflyAt = timers.now - (Number.isFinite(demoT) ? demoT : 1.96);
@@ -1884,9 +1989,9 @@ function tick() {
   else if (cfg.display_mode === 'peek' && !timers.hoverOverPet && !isInteracting) state.mode = 'peek';
   else state.mode = 'idle';
 
-  const wantListen = state.mode === 'listen';
+  const wantListen = state.mode === 'listen' && !(demoScene === 'talk' && demoPhase === 'done');
   const wantType = state.mode === 'type' || Boolean(b.busy);
-  state.listenBlend = approach(state.listenBlend, wantListen ? 1 : 0, 10, frameDt);
+  state.listenBlend = approach(state.listenBlend, demoScene === 'talk' ? (demoPhase === 'done' ? 0.35 : 1) : (wantListen ? 1 : 0), 10, frameDt);
   state.typingBlend = approach(state.typingBlend, wantType ? 1 : 0, 10, frameDt);
 
   // Typing flow combo & post-burst forehead wipe
@@ -1913,7 +2018,7 @@ function tick() {
 
   // Voice envelope & syllable onset -> word capsule + nod
   const tgtLvl = demoScene === 'talk'
-    ? 0.45 + 0.45 * Math.max(0, Math.sin(now * 6.5))
+    ? (demoPhase === 'pause' ? 0.04 : demoPhase === 'loud' ? 0.94 : demoPhase === 'done' ? 0.0 : 0.45 + 0.35 * Math.max(0, Math.sin(now * 6.5)))
     : (wantListen ? (state.targetLevel || 0) : 0);
   state.level = approach(state.level, tgtLvl, tgtLvl > state.level ? 26 : 14, frameDt);
   state.slowLevel = approach(state.slowLevel, state.level, 3.0, frameDt);
@@ -1933,6 +2038,20 @@ function tick() {
     timers.quietFor = 0;
   }
   timers.loudFor = state.level > 0.82 ? timers.loudFor + frameDt : 0;
+
+  const listenPauseTarget = demoScene === 'talk' ? (demoPhase === 'pause' ? 1 : 0) : (wantListen && timers.quietFor > 0.55 ? 1 : 0);
+  const listenLoudTarget = demoScene === 'talk' ? (demoPhase === 'loud' ? 1 : 0) : (wantListen && (state.level > 0.74 || timers.loudFor > 0.14) ? 1 : 0);
+  const listenDoneTarget = demoScene === 'talk'
+    ? (demoPhase === 'done' ? 1 : 0)
+    : (bubbleState.sendingAt >= 0 && now - bubbleState.sendingAt < 0.65 ? Math.sin(clamp((now - bubbleState.sendingAt) / 0.65, 0, 1) * Math.PI) : 0);
+  state.listenPause = approach(state.listenPause, listenPauseTarget, 7, frameDt);
+  state.listenLoud = approach(state.listenLoud, listenLoudTarget, 12, frameDt);
+  state.listenDone = approach(state.listenDone, listenDoneTarget, 16, frameDt);
+  if (state.listenLoud > 0.6 && !demoScene && now >= timers.nextVoiceParticleAt) {
+    timers.nextVoiceParticleAt = now + 0.82;
+    const m = activeRig().getMouthWorld();
+    particles.spawn(Math.random() > 0.45 ? 'note' : 'glint', m.x + (Math.random() - 0.5) * 0.72, m.y + 0.58, 0.42, (Math.random() - 0.5) * 0.30, 0.52, 0, 0.95, 0.21);
+  }
 
   // Emotion blends & deep petting melt
   state.happy = approach(state.happy, now < timers.happyUntil ? 1 : state.stroke * 0.85, 10, frameDt);
@@ -1995,6 +2114,38 @@ function tick() {
         particles.spawn('heart', -0.34, 1.86, 0.38, -0.12, 0.42, 0, 1.0, 0.20);
       } else if (timers.trickId === 'phase') {
         particles.spawn('glint', 0.0, 1.56, 0.45, 0.0, 0.32, 0, 1.0, 0.22);
+      } else if (timers.trickId === 'paw_clap' || timers.trickId === 'paw_drum_cheer') {
+        particles.spawn('confetti', -0.46, 1.88, 0.36, -0.22, 0.52, 0, 1.05, 0.24);
+      } else if (timers.trickId === 'pounce_wiggle') {
+        for (const s of [-1, 1]) particles.spawn('spark', s * 0.42, 0.72, 0.42, s * 0.28, 0.28, 0, 0.75, 0.18);
+      } else if (timers.trickId === 'dig_desk') {
+        for (let i = 0; i < 3; i++) {
+          particles.spawn('crumb', (i - 1) * 0.26, 0.66, 0.74, (i - 1) * 0.38, 0.52 + Math.random() * 0.2, 0.18, 0.7, 0.14);
+        }
+      } else if (timers.trickId === 'awoo_howl') {
+        particles.spawn('note', -0.32, 2.00, 0.35, -0.14, 0.46, 0, 1.05, 0.22);
+      } else if (timers.trickId === 'ear_heli') {
+        particles.spawn('glint', -0.56, 1.86, 0.38, -0.20, 0.42, 0, 0.9, 0.20);
+      } else if (timers.trickId === 'shy_thump') {
+        particles.spawn('anger', 0.48, 1.94, 0.36, 0.06, 0.24, 0, 1.0, 0.24);
+      } else if (timers.trickId === 'belly_slide') {
+        particles.spawn('frost', -0.48, 0.72, 0.32, -0.35, 0.30, 0, 0.95, 0.22);
+      } else if (timers.trickId === 'snow_cheer') {
+        particles.spawn('snowball', -0.38, 1.32, 0.56, -0.22, 0.76, 0, 0.95, 0.22);
+      } else if (timers.trickId === 'radar_scan') {
+        for (const s of [-1, 1]) particles.spawn('glint', s * 0.68, 1.24, 0.46, s * 0.18, 0.18, 0, 0.85, 0.20);
+      } else if (timers.trickId === 'party_disco') {
+        particles.spawn('confetti', -0.50, 1.92, 0.36, -0.26, 0.56, 0, 1.0, 0.24);
+      } else if (timers.trickId === 'somersault_sway') {
+        particles.spawn('heart', -0.44, 1.88, 0.36, -0.18, 0.42, 0, 1.0, 0.22);
+      } else if (timers.trickId === 'bubble_blow') {
+        particles.spawn('bubble', 0.18, 1.44, 0.62, 0.22, 0.46, 0.08, 1.15, 0.20);
+      } else if (timers.trickId === 'splish_splash') {
+        for (const s of [-1, 1]) particles.spawn('drop', s * 0.46, 0.46, 0.44, s * 0.58, 0.52, 0.12, 0.75, 0.18);
+      } else if (timers.trickId === 'hat_peek') {
+        particles.spawn('glint', 0.0, 1.72, 0.42, 0.0, 0.24, 0, 0.8, 0.20);
+      } else if (timers.trickId === 'star_juggle') {
+        particles.spawn('glint', -0.52, 1.86, 0.44, -0.15, 0.38, 0, 0.9, 0.20);
       }
     }
     if (tu >= 0.55 && timers.trickParticleMark < 2) {
@@ -2010,6 +2161,43 @@ function tick() {
         particles.spawn('note', 0.58, 1.98, 0.35, 0.15, 0.45, 0, 1.0, 0.20);
       } else if (timers.trickId === 'threat' || timers.trickId === 'boo') {
         particles.spawn('star', 0.0, 2.12, 0.35, 0.0, 0.48, 0, 0.95, 0.20);
+      } else if (timers.trickId === 'paw_clap' || timers.trickId === 'paw_drum_cheer') {
+        particles.spawn('star', 0.48, 1.96, 0.36, 0.22, 0.46, 0, 0.95, 0.20);
+      } else if (timers.trickId === 'dig_desk') {
+        particles.spawn('spark', 0.0, 0.56, 0.72, 0.0, 0.40, 0.12, 0.75, 0.20);
+      } else if (timers.trickId === 'awoo_howl') {
+        particles.spawn('heart', 0.34, 2.10, 0.35, 0.14, 0.48, 0, 1.0, 0.22);
+      } else if (timers.trickId === 'ear_heli' || timers.trickId === 'star_juggle') {
+        particles.spawn('star', 0.54, 1.98, 0.38, 0.22, 0.44, 0, 0.95, 0.20);
+      } else if (timers.trickId === 'shy_thump') {
+        for (const s of [-1, 1]) particles.spawn('spark', s * 0.36, 0.26, 0.48, s * 0.28, 0.28, 0, 0.7, 0.18);
+      } else if (timers.trickId === 'belly_slide') {
+        particles.spawn('spark', 0.52, 0.64, 0.36, 0.32, 0.32, 0, 0.85, 0.20);
+      } else if (timers.trickId === 'bubble_blow') {
+        particles.spawn('bubble', 0.36, 1.66, 0.58, 0.26, 0.52, 0.05, 1.15, 0.24);
+      } else if (timers.trickId === 'splish_splash') {
+        particles.spawn('bubble', -0.40, 0.96, 0.48, -0.18, 0.46, 0, 1.0, 0.18);
+      } else if (timers.trickId === 'somersault_sway') {
+        particles.spawn('star', 0.46, 1.96, 0.36, 0.22, 0.44, 0, 0.95, 0.20);
+      } else if (timers.trickId === 'radar_scan') {
+        particles.spawn('spark', 0.0, 1.92, 0.42, 0.0, 0.42, 0, 0.9, 0.20);
+      }
+    }
+    if (tu >= 0.72 && timers.trickParticleMark < 3) {
+      timers.trickParticleMark = 3;
+      if (timers.trickId === 'pounce_wiggle') {
+        particles.spawn('star', 0.0, 2.08, 0.36, 0.0, 0.54, 0, 0.95, 0.22);
+      } else if (timers.trickId === 'hat_peek') {
+        particles.spawn('confetti', 0.38, 2.08, 0.36, 0.24, 0.56, 0, 1.05, 0.24);
+        particles.spawn('star', -0.40, 2.04, 0.36, -0.22, 0.50, 0, 0.95, 0.22);
+      } else if (timers.trickId === 'bubble_blow') {
+        particles.spawn('bubble', 0.48, 1.88, 0.52, 0.18, 0.58, 0, 1.15, 0.18);
+      } else if (timers.trickId === 'snow_cheer') {
+        particles.spawn('snowball', 0.40, 1.98, 0.38, 0.22, 0.64, 0, 0.95, 0.22);
+        particles.spawn('frost', -0.44, 2.02, 0.38, -0.20, 0.48, 0, 0.95, 0.22);
+      } else if (timers.trickId === 'party_disco') {
+        particles.spawn('note', 0.52, 2.04, 0.36, 0.20, 0.52, 0, 1.0, 0.22);
+        particles.spawn('confetti', 0.0, 2.16, 0.36, 0.0, 0.52, 0, 1.0, 0.24);
       }
     }
   }
@@ -2083,10 +2271,7 @@ function tick() {
   state.mousing = !b.busy && !b.surprise && !b.near && state.stroke < 0.08 && state.lift < 0.08
     && usingMouse && (!state.pawKeyActive[1] || state.lbtn || state.rbtn);
   desk.getMouseTopWorld(state.mouseTopWorld);
-  mic.update(!isBot ? state.listenBlend : 0, state.level, frameDt);
-  if (!isBot) {
-    mic.getHoldPoint(state.micHoldWorld);
-  }
+  listenHalo.update(state.listenBlend, state.level, state.listenLoud, frameDt, now);
   state.demoScene = demoScene;
   accessories.update(state.hwMode, now, isBot);
   const rig = activeRig();

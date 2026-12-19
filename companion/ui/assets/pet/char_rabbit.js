@@ -140,7 +140,7 @@ export class LopRabbit3D {
     };
 
     this.shadow = createContactShadow(2.05, 1.66, 0.72);
-    this.bunnyRoot.add(this.shadow);
+    this.root.add(this.shadow);
 
     // 1) Continuous Mochi-Pear silhouette + 3 lush volumetric plush shells
     const { bodyGeo, bodyRest, bodyNormalRest, radiusAtY, surfaceZ } = buildMochiPearBody(MOCHI_PEAR_PTS, MOCHI_Z_SCALE);
@@ -382,6 +382,8 @@ export class LopRabbit3D {
     ];
     this.pawPressAmt = [0, 0];
     this.pawTuck = [1, 1];
+    this.mouseShift = 0;
+    this.deskShift = 0;
     for (const s of [-1, 1]) {
       const armTube = new TaperTube3D(22, 20, this.furSystem.createMaterial('ARM', s), 0);
       const pawBall = new THREE.Mesh(hindGeo, pawMat);
@@ -492,7 +494,7 @@ export class LopRabbit3D {
 
   update(state, dt, now) {
     const {
-      mode, level, typingBlend, listenBlend, mousing, mouseTopWorld,
+      mode, level, typingBlend, listenBlend, listenPause = 0, listenLoud = 0, listenDone = 0, mousing, mouseTopWorld,
       lookX, lookY, blink, happy, angry, curious, dizzy, dizzyPhase, boop, puff,
       privacy, dragging, dragVx, byeWave, hwMode, pawTargets, pawKeyActive, micHoldWorld,
       trick = '', trickTime = -1, trickDur = 0, typingCombo = 0, melt = 0,
@@ -514,14 +516,22 @@ export class LopRabbit3D {
     const isEarGroom = trick === 'ear_groom' && tu >= 0;
     const isBinky = trick === 'binky' && tu >= 0;
     const binkyHop = isBinky ? Math.abs(Math.sin(tu * Math.PI * 2)) * tenv : 0;
+    const isHeli = trick === 'ear_heli' && tu >= 0;
+    const heliLift = isHeli ? Math.sin(tu * Math.PI) * 0.26 : 0;
+    const isThump = trick === 'shy_thump' && tu >= 0;
+    const thumpBeat = isThump && tu >= 0.36 && tu <= 0.76 ? Math.abs(Math.sin(((tu - 0.36) / 0.40) * Math.PI * 2)) : 0;
+    const thumpHop = thumpBeat * 0.055;
+    const thumpPout = isThump ? tenv : 0;
     const isWipe = trick === 'typing_wipe' && tu >= 0;
 
     const musicBeat = hwMode === 'media' ? Math.sin(now * 6.4) : 0;
-    const targetLean = (listenBlend * 0.11) + (typingBlend * 0.06) + typingCombo * 0.07 + (mousing ? -0.14 : 0) + clamp(-dragVx * 0.04, -0.32, 0.32);
-    const targetTilt = -state.nuzzle * 0.24 + state.stroke * Math.sin(now * 5) * 0.09 + (listenBlend * -0.07) + (curious * 0.15) + (mousing ? 0.05 : 0) + (musicBeat * 0.06)
+    const targetLean = (listenBlend * 0.06) + (typingBlend * 0.06) + typingCombo * 0.07 + (mousing ? 0.15 : 0) + clamp(-dragVx * 0.04, -0.32, 0.32);
+    const targetTilt = -state.nuzzle * 0.24 + state.stroke * Math.sin(now * 5) * 0.09 + (listenBlend * -0.10 - listenPause * 0.12) + (curious * 0.15) + (mousing ? -0.05 : 0) + (musicBeat * 0.06)
       + clamp(-dragVx * 0.03, -0.28, 0.28) + (dizzy * Math.sin(now * 8.5) * 0.12) + sig * Math.sin(sigT * 5.5) * 0.14
-      + (isEarGroom ? 0.22 * tenv : 0);
-    const targetSquash = state.landing * 0.17 + state.stroke * 0.06 + melt * 0.10 + (mode === 'sleep' ? 0.10 : 0) + (boop * 0.10) + (puff * -0.05) + (breath * 0.015) - sigHop * 0.07 - binkyHop * 0.12;
+      + (isEarGroom ? 0.22 * tenv : 0)
+      + (isHeli ? Math.sin(trickTime * 6) * 0.06 * tenv : 0)
+      + (isThump ? -0.10 * thumpPout : 0);
+    const targetSquash = state.landing * 0.17 + state.stroke * 0.06 + melt * 0.10 + (mode === 'sleep' ? 0.10 : 0) + (boop * 0.10) + (puff * -0.05) + (breath * 0.015) - sigHop * 0.07 - binkyHop * 0.12 - heliLift * 0.22 + thumpBeat * 0.14 - listenLoud * 0.06 - listenDone * 0.09;
 
     const lean = clamp(this.leanSpring.step(targetLean, dt), -0.32, 0.32);
     const tilt = clamp(this.tiltSpring.step(targetTilt, dt), -0.36, 0.36);
@@ -529,8 +539,8 @@ export class LopRabbit3D {
     const squash = clamp(this.squashSpring.step(targetSquash, dt), -0.18, 0.24);
     const hpS = this.headPropSpring.step(0, dt);
 
-    this.bunnyRoot.position.y = binkyHop * 0.28;
-    this.bunnyRoot.rotation.y = isBinky ? Math.sin(tu * Math.PI * 4) * 0.22 * tenv : 0;
+    this.bunnyRoot.position.y = binkyHop * 0.28 + heliLift + thumpHop + listenDone * 0.10;
+    this.bunnyRoot.rotation.y = isBinky ? Math.sin(tu * Math.PI * 4) * 0.22 * tenv : (isThump ? -0.22 * thumpPout : 0);
 
     this.headMount.position.set(lean * 0.35, MOCHI_HEAD_CY * (1 - squash * 0.16) + nod * 0.10 + sigHop * 0.03 - melt * 0.05, typingBlend * 0.06);
     this.headMount.rotation.set(
@@ -565,7 +575,7 @@ export class LopRabbit3D {
     // Floppy ears swing gently with head tilt, music, peekaboo, ear_groom & binky
     for (const ear of this.ears) {
       const targetFlap = state.stroke * (0.18 + Math.sin(now * 6 + ear.s) * 0.1) + sig * (0.28 + 0.24 * Math.sin(sigT * 9.5 + (ear.s > 0 ? Math.PI : 0)))
-        + listenBlend * (0.08 + level * 0.14)
+        + listenBlend * (0.36 + level * 0.28) + listenLoud * 0.24 + (ear.s > 0 ? listenPause * 0.22 : 0)
         + curious * (ear.s > 0 ? 0.14 : 0.04)
         + musicBeat * 0.09
         + binkyHop * 0.52
@@ -577,15 +587,19 @@ export class LopRabbit3D {
       const groomMix = isEarGroom && ear.s > 0 ? tenv : 0;
       let earZ = mix(baseZ, -ear.s * 0.16, Math.max(peekClose, groomMix));
       earZ = mix(earZ, ear.s * 0.62, peekOpen);
+      if (isHeli) {
+        earZ = mix(earZ, ear.s * (1.26 + Math.sin(trickTime * 26) * 0.24), tenv);
+      }
       ear.group.rotation.z = earZ;
-      ear.group.rotation.y = mix(ear.s * 0.10, ear.s * 0.56, Math.max(peekClose, groomMix * 0.5));
+      ear.group.rotation.y = mix(ear.s * 0.10, ear.s * 0.56, Math.max(peekClose, groomMix * 0.5))
+        + (isHeli ? Math.sin(trickTime * 26 + ear.s) * 0.32 * tenv : 0);
       ear.group.position.x = ear.s * (0.425 - peekClose * 0.085 - groomMix * 0.075);
-      ear.group.position.z = 0.02 + fold * 0.82 + peekClose * 0.30 + groomMix * 0.26;
+      ear.group.position.z = 0.02 + fold * 0.82 + peekClose * 0.33 + groomMix * 0.30;
       ear.group.rotation.x = -0.08 + nod * 0.25 + sig * 0.08 - peekClose * 0.12 - groomMix * 0.10;
     }
 
-    // Little nose twitch on signature / curious
-    this.noseMesh.position.y = -0.048 + sig * Math.sin(sigT * 18) * 0.008;
+    // Little nose twitch on signature / curious / listening
+    this.noseMesh.position.y = -0.048 + sig * Math.sin(sigT * 18) * 0.008 + listenBlend * level * Math.sin(now * 16) * 0.006;
 
     const isSleep = mode === 'sleep';
     this.strawberryGroup.visible = this._headProp === 'strawberry' && hwMode !== 'media';
@@ -601,14 +615,14 @@ export class LopRabbit3D {
     if (this.daisyGroup.visible) {
       this.daisyGroup.rotation.z = -0.18 + hpS * 0.08;
     }
-    const showArcHappy = (happy > 0.45 || sig > 0.35 || peekOpen > 0.45 || isEarGroom) && dizzy < 0.2;
+    const showArcHappy = (happy > 0.45 || sig > 0.35 || peekOpen > 0.45 || isEarGroom || listenDone > 0.25) && dizzy < 0.2;
     const showArcClosed = (isSleep || b.doze > 0.56 || privacy > 0.5 || blink > 0.72) && !showArcHappy && dizzy < 0.2;
 
-    this.uniforms.uLift.value = Math.max(state.lift, b.surprise, b.flinch * 0.72, peekOpen * 0.7);
+    this.uniforms.uLift.value = Math.max(state.lift, b.surprise, b.flinch * 0.72, peekOpen * 0.7, isHeli ? 0.5 * tenv : 0, listenLoud * 0.65);
     this.uniforms.uLook.value.set(clamp(lookX + b.gaze, -1, 1), clamp(lookY - b.loaf, -1, 1));
-    this.uniforms.uAngry.value = angry;
+    this.uniforms.uAngry.value = Math.max(angry, 0.75 * thumpPout);
     this.uniforms.uSleepy.value = isSleep ? 0.72 : hwMode === 'low_battery' ? 0.45 : b.doze;
-    this.uniforms.uCurious.value = Math.max(curious, peekOpen, isBinky ? tenv : 0);
+    this.uniforms.uCurious.value = Math.max(curious, peekOpen, isBinky ? tenv : 0, isHeli ? 1.0 : 0, listenPause * 0.9, listenLoud * 0.85);
     this.uniforms.uDizzy.value = dizzy;
     this.uniforms.uDizzyPhase.value = dizzyPhase;
     this.uniforms.uCrossEye.value = boop;
@@ -617,10 +631,10 @@ export class LopRabbit3D {
       eye.mesh.visible = !showArcHappy && !showArcClosed;
       eye.happyArc.visible = showArcHappy;
       eye.closedArc.visible = showArcClosed;
-      eye.blush.material.opacity = clamp(0.45 + happy * 0.40 + melt * 0.25 + sig * 0.30 + listenBlend * 0.16 + (peekOpen + isEarGroom) * 0.28, 0.30, 0.90);
+      eye.blush.material.opacity = clamp(0.45 + happy * 0.40 + melt * 0.25 + sig * 0.30 + listenBlend * 0.16 + (peekOpen + isEarGroom) * 0.28 + thumpPout * 0.22, 0.30, 0.90);
     }
 
-    const mouthOpen = clamp(Math.max(level * 1.15 * listenBlend, state.mouthExtra || 0), 0, 1);
+    const mouthOpen = clamp(Math.max(level * 0.36 * listenBlend, state.mouthExtra || 0), 0, 1);
     this.startledMouth.visible = state.lift > 0.35 && privacy < 0.5;
     if (this.startledMouth.visible) {
       this.openMouthGroup.visible = false;
@@ -635,7 +649,7 @@ export class LopRabbit3D {
       this.mouthTube.mesh.visible = true;
     }
 
-    poseFeet(this.hindPaws, state, now);
+    poseFeet(this.hindPaws, state, now, thumpBeat * 0.085);
 
     const tailWag = Math.sin(now * (4.0 + happy * 6.0 + sig * 8.0)) * (0.04 + happy * 0.05 + sig * 0.05);
     this.tailMesh.position.set(this.tailBase.x + tailWag, this.tailBase.y + Math.abs(tailWag) * 0.4, this.tailBase.z);
@@ -644,6 +658,16 @@ export class LopRabbit3D {
     this.collarGroup.rotation.z = tilt * 0.35;
     b.poseCollar(this.collarGroup);
     this.bowGroup.rotation.z = this.pendantSwing.step(clamp(-dragVx * 0.05 + musicBeat * 0.12, -0.45, 0.45), dt) * 0.65;
+
+    const wantMouseShift = mousing && privacy < 0.5 && !dragging;
+    const wantDeskShift = (wantMouseShift || Boolean(pawKeyActive && (pawKeyActive[0] || pawKeyActive[1]))) && privacy < 0.5 && !dragging;
+    this.mouseShift = approach(this.mouseShift, wantMouseShift ? 1 : 0, 8, dt);
+    this.deskShift = approach(this.deskShift, wantDeskShift ? 1 : 0, 8, dt);
+    this.bunnyRoot.position.x = this.mouseShift * 0.20;
+    this.bunnyRoot.position.z = this.deskShift * 0.12 + (privacy < 0.5 && !dragging ? listenBlend * 0.05 : 0);
+    this.shadow.position.set(this.bunnyRoot.position.x, 0.004, this.bunnyRoot.position.z);
+    this.shadow.scale.setScalar(clamp(1.0 - Math.max(0, this.bunnyRoot.position.y) * 0.65, 0.66, 1.12));
+    this.bunnyRoot.updateMatrixWorld(true);
 
     const tmpTarget = this.tmpVec;
     for (let i = 0; i < 2; i++) {
@@ -654,8 +678,10 @@ export class LopRabbit3D {
       const useMouse = i === 1 && mousing && mouseTopWorld && privacy < 0.5 && !dragging;
       const useKey = Boolean(pawKeyActive && pawKeyActive[i]) && privacy < 0.5 && !dragging && !useMouse;
       const swatting = i === 1 && chaseSwat > 0.02 && chasePawTarget && privacy < 0.5 && !dragging;
-      const trickPawActive = isEarGroom || isBinky || (i === 1 && isWipe);
-      const wantTuck = !useMouse && !useKey && !swatting && !trickPawActive && privacy < 0.5 && !dragging && !(byeWave > 0.1 && i === 1) && !(listenBlend > 0.35 && i === 1);
+      const trickPawActive = isEarGroom || isBinky || isHeli || isThump || (i === 1 && isWipe);
+      const listening = (listenBlend > 0.25 || listenDone > 0.2) && privacy < 0.5 && !dragging;
+      const restLeftForMouse = i === 0 && mousing && !useKey && privacy < 0.5 && !dragging && !swatting && !trickPawActive && sig < 0.05 && byeWave < 0.1 && !listening;
+      const wantTuck = !useMouse && !useKey && !restLeftForMouse && !swatting && !trickPawActive && privacy < 0.5 && !dragging && !(byeWave > 0.1 && i === 1) && !listening;
       this.pawTuck[i] = approach(this.pawTuck[i], wantTuck ? 1 : 0, wantTuck ? 7 : 18, dt);
       const tuck = this.pawTuck[i];
 
@@ -667,12 +693,20 @@ export class LopRabbit3D {
         this.bunnyRoot.worldToLocal(tmpTarget.copy(chasePawTarget));
         sp.target.lerpVectors(new THREE.Vector3(0.42, 0.90, 0.52), tmpTarget, chaseSwat);
       } else if (isWipe && i === 1) {
-        sp.target.set(0.10 + Math.sin(tu * Math.PI * 2) * 0.16, MOCHI_HEAD_CY + 0.14, 0.56);
+        sp.target.set(0.08 + Math.sin(tu * Math.PI * 2) * 0.18, MOCHI_HEAD_CY + 0.24, 0.64);
       } else if (isEarGroom) {
-        const stroke = Math.sin(trickTime * 9 + i * 0.4) * 0.035 * tenv;
-        sp.target.set(0.28 + s * 0.08, MOCHI_HEAD_CY - 0.18 + stroke, 0.58);
+        if (i === 0) {
+          sp.target.set(-0.22, 0.72, 0.58);
+        } else {
+          const stroke = Math.sin(trickTime * 9) * 0.04 * tenv;
+          sp.target.set(0.34, MOCHI_HEAD_CY - 0.16 + stroke, 0.62);
+        }
       } else if (isBinky) {
         sp.target.set(s * (0.48 + binkyHop * 0.14), 0.58 + binkyHop * 0.28, 0.46);
+      } else if (isHeli) {
+        sp.target.set(s * 0.34, 0.72 + Math.sin(trickTime * 10 + i) * 0.04 * tenv, 0.56);
+      } else if (isThump) {
+        sp.target.set(s * 0.22, 0.64, 0.58);
       } else if (byeWave > 0.1 && i === 1) {
         sp.target.set(0.66, MOCHI_HEAD_CY + 0.08 + Math.sin(now * 12) * 0.12, 0.40);
       } else if (dragging) {
@@ -683,33 +717,31 @@ export class LopRabbit3D {
       } else if (useKey && pawTargets && pawTargets[i]) {
         this.bunnyRoot.worldToLocal(tmpTarget.copy(pawTargets[i]));
         sp.target.set(tmpTarget.x, tmpTarget.y + (state.eating ? 0.03 : 0.085), tmpTarget.z);
-      } else if (listenBlend > 0.35 && i === 1 && micHoldWorld) {
-        this.bunnyRoot.worldToLocal(tmpTarget.copy(micHoldWorld));
-        sp.target.copy(tmpTarget);
+      } else if (restLeftForMouse) {
+        sp.target.set(-0.34, 0.28, 0.62);
+      } else if (listening) {
+        if (listenDone > 0.25) sp.target.set(s * 0.46, 0.88, 0.48);
+        else sp.target.set(s * 0.34, 0.78 + level * 0.05 + listenLoud * 0.08, 0.58);
       } else {
         sp.target.set(s * 0.33, 0.35 - (isSleep ? 0.055 : 0) + breath * 0.009 + sigHop * 0.06, 0.59);
       }
 
-      if (!useMouse && !useKey && !privacy && !dragging && !swatting && !trickPawActive && sig < 0.05 && byeWave < 0.1 && listenBlend < 0.1) {
+      if (!useMouse && !useKey && !restLeftForMouse && !privacy && !dragging && !swatting && !trickPawActive && sig < 0.05 && byeWave < 0.1 && !listening) {
         b.restPaw(sp.target, s, now);
       }
       const pawLocal = sp.step(dt);
-      const shoulder = new THREE.Vector3(s * 0.35 + lean * 0.22, 0.84 - squash * 0.08, 0.12);
+      const shoulder = new THREE.Vector3(s * 0.36 + lean * 0.18, 0.66 - squash * 0.06, 0.22);
       shoulder.x += state.lift * (s * 0.09 + state.swing * 0.14);
-      shoulder.y -= state.lift * 0.08 + b.drop * 0.72;
+      shoulder.y -= state.lift * 0.08 + b.drop * 0.62;
       const flare = (1 - tuck * 0.85) * (1 - state.lift);
-      const c1 = new THREE.Vector3().lerpVectors(shoulder, pawLocal, 0.36).add(
-        new THREE.Vector3(s * (0.14 + 0.10 * flare), -0.05, 0.18),
+      const c1 = new THREE.Vector3().lerpVectors(shoulder, pawLocal, 0.40).add(
+        new THREE.Vector3(s * (0.06 + 0.03 * flare), 0.02 * (1 - state.lift), 0.08),
       );
-      const c2 = new THREE.Vector3().lerpVectors(shoulder, pawLocal, 0.70).add(
-        new THREE.Vector3(s * 0.06 * flare, -0.025, 0.08),
+      const c2 = new THREE.Vector3().lerpVectors(shoulder, pawLocal, 0.74).add(
+        new THREE.Vector3(s * 0.025, -0.01, 0.04),
       );
-
-      // Route the arm out through the side of the chest before bending to the paw.
-      c1.x += s * (0.085 - 0.12 * state.lift);
-      c1.y += 0.1 * (1 - state.lift);
-      c1.z += 0.14 * (1 - state.lift);
-      c2.x += s * 0.075 * (1 - state.lift);
+      const armLen = shoulder.distanceTo(pawLocal);
+      const lenSlim = clamp(0.60 / Math.max(0.46, armLen), 0.88, 1.0);
       this.arms[i].update(
         (u, out) => {
           const m = 1 - u;
@@ -721,10 +753,11 @@ export class LopRabbit3D {
             m2 * m * shoulder.z + 3 * m2 * u * c1.z + 3 * m * u2 * c2.z + u2 * u * pawLocal.z,
           );
         },
-        (u) => mix(0.172, 0.088, smoothstep(0.16, 1, u)),
+        (u) => mix(0.140, 0.110, smoothstep(0.10, 0.92, u)) * lenSlim,
       );
       this.paws[i].position.copy(pawLocal);
-      this.paws[i].scale.set(privacy ? 0.165 : 0.136, privacy ? 0.118 : 0.094, 0.132);
+      const depthComp = clamp(1.0 - Math.max(0, pawLocal.z - 0.58) * 0.16, 0.88, 1.0);
+      this.paws[i].scale.set((privacy ? 0.165 : 0.132) * depthComp, (privacy ? 0.118 : 0.094) * depthComp, 0.128 * depthComp);
       this.paws[i].rotation.y = Math.atan2(pawLocal.x - c2.x, Math.max(0.1, pawLocal.z - c2.z)) * 0.42;
     }
   }

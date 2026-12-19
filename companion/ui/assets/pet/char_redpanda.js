@@ -158,7 +158,7 @@ export class RedPanda3D {
     };
 
     this.shadow = createContactShadow(2.22, 1.72, 0.72);
-    this.pandaRoot.add(this.shadow);
+    this.root.add(this.shadow);
 
     // 1) Plump mochi-pear body
     const { bodyGeo, bodyRest, bodyNormalRest, radiusAtY, surfaceZ } = buildMochiPearBody(REDPANDA_PEAR_PTS, REDPANDA_Z_SCALE);
@@ -420,6 +420,8 @@ export class RedPanda3D {
     ];
     this.pawPressAmt = [0, 0];
     this.pawTuck = [1, 1];
+    this.mouseShift = 0;
+    this.deskShift = 0;
     const beanMat = new THREE.MeshStandardMaterial({ color: '#F6BAC4', roughness: 0.50 });
     for (const s of [-1, 1]) {
       const armTube = new TaperTube3D(22, 14, this.furSystem.createMaterial('ARM', s), 0);
@@ -451,8 +453,9 @@ export class RedPanda3D {
     const leafGeo = new THREE.ExtrudeGeometry(leafShape, { depth: 0.014, bevelEnabled: true, bevelThickness: 0.004, bevelSize: 0.004, bevelSegments: 2 });
     this.snackLeaf = new THREE.Mesh(
       leafGeo,
-      new THREE.MeshStandardMaterial({ color: '#63B452', roughness: 0.36, side: THREE.DoubleSide }),
+      new THREE.MeshStandardMaterial({ color: '#6BCB56', roughness: 0.36, side: THREE.DoubleSide }),
     );
+    this.snackLeaf.scale.setScalar(1.45);
     this.snackLeaf.visible = false;
     this.pandaRoot.add(this.snackLeaf);
 
@@ -559,7 +562,7 @@ export class RedPanda3D {
 
   update(state, dt, now) {
     const {
-      mode, level, typingBlend, listenBlend, mousing, mouseTopWorld,
+      mode, level, typingBlend, listenBlend, listenPause = 0, listenLoud = 0, listenDone = 0, mousing, mouseTopWorld,
       lookX, lookY, blink, happy, angry, curious, dizzy, dizzyPhase, boop, puff,
       privacy, dragging, dragVx, byeWave, hwMode, pawTargets, pawKeyActive, micHoldWorld,
       trick = '', trickTime = -1, trickDur = 0, typingCombo = 0, melt = 0,
@@ -577,21 +580,26 @@ export class RedPanda3D {
     const isThreat = (trick === 'threat' && tu >= 0) || sig > 0.05;
     const isHugTail = trick === 'hug_tail' && tu >= 0;
     const isMunch = trick === 'munch_leaf' && tu >= 0;
+    const isRollSway = trick === 'somersault_sway' && tu >= 0;
+    const isPawCheer = trick === 'paw_drum_cheer' && tu >= 0;
     const isWipe = trick === 'typing_wipe' && tu >= 0;
 
     const musicBeat = hwMode === 'media' ? Math.sin(now * 6.4) : 0;
     const threatWiggle = isThreat ? Math.sin((sig > 0.05 ? sigT : trickTime) * 10.5) * (sig > 0.05 ? sig : tenv) : 0;
     const threatLift = isThreat ? (sig > 0.05 ? sig : tenv) * 0.10 : 0;
+    const rollWave = isRollSway ? Math.sin(trickTime * 6.4) * tenv : 0;
+    const cheerHop = isPawCheer ? Math.abs(Math.sin(trickTime * 10)) * 0.11 * tenv : 0;
 
-    const targetLean = (listenBlend * 0.10) + (typingBlend * 0.06) + typingCombo * 0.07
-      + (mousing ? -0.12 : 0) + clamp(-dragVx * 0.04, -0.32, 0.32) + threatWiggle * 0.05;
+    const targetLean = (listenBlend * 0.06) + (typingBlend * 0.06) + typingCombo * 0.07
+      + (mousing ? 0.15 : 0) + clamp(-dragVx * 0.04, -0.32, 0.32) + threatWiggle * 0.05;
     const targetTilt = -state.nuzzle * 0.24 + state.stroke * Math.sin(now * 5) * 0.09
-      + (listenBlend * -0.06) + (curious * 0.16) + (mousing ? 0.05 : 0) + (musicBeat * 0.06)
+      + (listenBlend * -0.11 - listenPause * 0.12) + (curious * 0.16) + (mousing ? -0.05 : 0) + (musicBeat * 0.06)
       + clamp(-dragVx * 0.03, -0.28, 0.28) + (dizzy * Math.sin(now * 8.5) * 0.12)
-      + threatWiggle * 0.14 + (isHugTail ? -0.10 * tenv : 0) + (isMunch ? Math.sin(trickTime * 11) * 0.04 * tenv : 0);
+      + threatWiggle * 0.14 + (isHugTail ? -0.10 * tenv : 0) + (isMunch ? Math.sin(trickTime * 11) * 0.04 * tenv : 0)
+      + (isPawCheer ? Math.sin(trickTime * 5) * 0.10 * tenv : 0);
     const targetSquash = state.landing * 0.17 + state.stroke * 0.06 + melt * 0.11
-      + (mode === 'sleep' ? 0.10 : 0) + (boop * 0.10) + (puff * -0.06) + (breath * 0.015)
-      - threatLift * 0.8 + (isHugTail ? 0.05 * tenv : 0);
+      + (mode === 'sleep' ? 0.10 : 0) + (boop * 0.10) + (puff * -0.06) + (breath * 0.015) - listenLoud * 0.06 - listenDone * 0.08
+      - threatLift * 0.8 + (isHugTail ? 0.05 * tenv : 0) + (isRollSway ? 0.14 * tenv : 0) - cheerHop * 0.45;
 
     const lean = clamp(this.leanSpring.step(targetLean, dt), -0.32, 0.32);
     const tilt = clamp(this.tiltSpring.step(targetTilt, dt), -0.36, 0.36);
@@ -621,7 +629,7 @@ export class RedPanda3D {
       headCy: MOCHI_HEAD_CY,
       neckY: 1.14,
       lift: state.lift,
-      crouch: b.crouch,
+      crouch: b.drop,
       swing: state.swing,
       lean,
       squash,
@@ -659,18 +667,18 @@ export class RedPanda3D {
     }
 
     // Giant ringed tail curving warmly upward on the right side (+X), hugging forward during 'hug_tail'
-    const hug = isHugTail ? tenv : 0;
-    const wagRate = 3.2 + happy * 4.5 + typingCombo * 3.8 + (isThreat ? 3.5 : 0);
+    const hug = isHugTail ? tenv : (isRollSway ? 0.55 * tenv : 0);
+    const wagRate = 3.2 + happy * 4.5 + typingCombo * 3.8 + (isThreat ? 3.5 : 0) + (isPawCheer ? 7.0 : 0) + listenBlend * (2.5 + level * 4.0);
     const wag = Math.sin(now * wagRate) * (0.08 + happy * 0.10 + typingCombo * 0.08);
     const tailPoint = (t, out) => {
       // Proud oversized sweeping S-upward striped tail framing the silhouette
       const bx = mix(0.16, 1.04, Math.pow(t, 0.76)) + Math.sin(t * Math.PI) * 0.07;
       const by = mix(-0.06, 0.80, t) - Math.sin(t * Math.PI) * 0.14;
       const bz = mix(-0.04, 0.44, t) + wag * t * 0.48;
-      // Hug pose curls tail right across front lower belly
+      // Hug pose curls tail right across front lower belly (clears keyboard)
       const hx = mix(0.12, -0.36, t) + Math.sin(t * Math.PI) * 0.42;
-      const hy = mix(0.02, 0.30, t) + Math.sin(t * Math.PI) * 0.10;
-      const hz = mix(0.20, 1.08, Math.pow(t, 0.72));
+      const hy = mix(0.08, 0.38, t) + Math.sin(t * Math.PI) * 0.10;
+      const hz = mix(0.20, 0.86, Math.pow(t, 0.72));
       out.set(mix(bx, hx, hug), mix(by, hy, hug), mix(bz, hz, hug));
       return out;
     };
@@ -686,13 +694,13 @@ export class RedPanda3D {
 
     // Eyes & expression
     const isSleep = mode === 'sleep';
-    const showArcHappy = (happy > 0.45 || isHugTail || isMunch) && dizzy < 0.2;
+    const showArcHappy = (happy > 0.45 || isHugTail || isMunch || isRollSway || isPawCheer || listenDone > 0.25) && dizzy < 0.2;
     const showArcClosed = (isSleep || b.doze > 0.56 || privacy > 0.5 || blink > 0.72) && !showArcHappy && dizzy < 0.2;
-    this.uniforms.uLift.value = Math.max(state.lift, b.surprise, b.flinch * 0.72, isThreat ? 0.35 : 0);
+    this.uniforms.uLift.value = Math.max(state.lift, b.surprise, b.flinch * 0.72, isThreat ? 0.35 : 0, listenLoud * 0.65);
     this.uniforms.uLook.value.set(clamp(lookX + b.gaze, -1, 1), clamp(lookY - b.loaf, -1, 1));
     this.uniforms.uAngry.value = angry;
     this.uniforms.uSleepy.value = isSleep ? 0.72 : hwMode === 'low_battery' ? 0.45 : b.doze;
-    this.uniforms.uCurious.value = curious;
+    this.uniforms.uCurious.value = Math.max(curious, listenPause * 0.9, listenLoud * 0.85);
     this.uniforms.uDizzy.value = dizzy;
     this.uniforms.uDizzyPhase.value = dizzyPhase;
     this.uniforms.uCrossEye.value = boop;
@@ -704,7 +712,7 @@ export class RedPanda3D {
       eye.blush.material.opacity = clamp(0.36 + happy * 0.40 + melt * 0.26 + (isThreat ? 0.24 : 0) + (isHugTail ? 0.28 : 0), 0.24, 0.90);
     }
 
-    const mouthActive = (listenBlend * level > 0.15) || state.mouthExtra > 0.15 || happy > 0.45 || state.laugh > 0.2 || isMunch || isThreat;
+    const mouthActive = (listenBlend * level > 0.48) || state.mouthExtra > 0.15 || happy > 0.45 || state.laugh > 0.2 || isMunch || isThreat || isRollSway || isPawCheer;
     this.tongue.visible = mouthActive;
     const chewBob = isMunch ? Math.abs(Math.sin(trickTime * 15)) * 0.025 : 0;
     this.tongue.position.y = -0.114 - chewBob - Math.min(0.022, (state.mouthExtra || 0) * 0.03);
@@ -716,6 +724,18 @@ export class RedPanda3D {
     b.poseCollar(this.collarGroup);
     this.pendantPivot.rotation.z = this.pendantSwing.step(clamp(-dragVx * 0.06 + musicBeat * 0.14 + threatWiggle * 0.16, -0.55, 0.55), dt);
 
+    const wantMouseShift = mousing && privacy < 0.5 && !dragging;
+    const wantDeskShift = (wantMouseShift || Boolean(pawKeyActive && (pawKeyActive[0] || pawKeyActive[1]))) && privacy < 0.5 && !dragging;
+    this.mouseShift = approach(this.mouseShift, wantMouseShift ? 1 : 0, 8, dt);
+    this.deskShift = approach(this.deskShift, wantDeskShift ? 1 : 0, 8, dt);
+    this.pandaRoot.position.x = this.mouseShift * 0.20 - rollWave * 0.20;
+    this.pandaRoot.position.y = cheerHop + listenDone * 0.08;
+    this.pandaRoot.position.z = this.deskShift * 0.12 - (isRollSway ? 0.06 * tenv : 0) + (privacy < 0.5 && !dragging ? listenBlend * 0.05 : 0);
+    this.pandaRoot.rotation.z = isRollSway ? rollWave * 0.28 : 0;
+    this.shadow.position.set(this.pandaRoot.position.x, 0.004, this.pandaRoot.position.z);
+    this.shadow.scale.setScalar(clamp(1.0 - Math.max(0, this.pandaRoot.position.y) * 0.65, 0.66, 1.12));
+    this.pandaRoot.updateMatrixWorld(true);
+
     // Arms & paws
     const tmpTarget = this.tmpVec;
     for (let i = 0; i < 2; i++) {
@@ -726,8 +746,10 @@ export class RedPanda3D {
       const useMouse = i === 1 && mousing && mouseTopWorld && privacy < 0.5 && !dragging;
       const useKey = Boolean(pawKeyActive && pawKeyActive[i]) && privacy < 0.5 && !dragging && !useMouse;
       const swatting = i === 1 && chaseSwat > 0.02 && chasePawTarget && privacy < 0.5 && !dragging;
-      const trickPawActive = isThreat || isHugTail || (isMunch && i === 1) || (isWipe && i === 1);
-      const wantTuck = !useMouse && !useKey && !swatting && !trickPawActive && privacy < 0.5 && !dragging && !(byeWave > 0.1 && i === 1) && !(listenBlend > 0.35 && i === 1);
+      const trickPawActive = isThreat || isHugTail || isRollSway || isPawCheer || (isMunch && i === 1) || (isWipe && i === 1);
+      const listening = (listenBlend > 0.25 || listenDone > 0.2) && privacy < 0.5 && !dragging;
+      const restLeftForMouse = i === 0 && mousing && !useKey && privacy < 0.5 && !dragging && !swatting && !trickPawActive && byeWave < 0.1 && !listening;
+      const wantTuck = !useMouse && !useKey && !restLeftForMouse && !swatting && !trickPawActive && privacy < 0.5 && !dragging && !(byeWave > 0.1 && i === 1) && !listening;
       this.pawTuck[i] = approach(this.pawTuck[i], wantTuck ? 1 : 0, wantTuck ? 7 : 18, dt);
 
       if (privacy > 0.5) {
@@ -738,12 +760,17 @@ export class RedPanda3D {
         this.pandaRoot.worldToLocal(tmpTarget.copy(chasePawTarget));
         sp.target.lerpVectors(new THREE.Vector3(0.56, 0.90, 0.45), tmpTarget, chaseSwat);
       } else if (isWipe && i === 1) {
-        sp.target.set(0.10 + Math.sin(tu * Math.PI * 2) * 0.15, MOCHI_HEAD_CY + 0.12, 0.58);
+        sp.target.set(0.08 + Math.sin(tu * Math.PI * 2) * 0.18, MOCHI_HEAD_CY + 0.24, 0.64);
       } else if (isThreat) {
         const upAmt = sig > 0.05 ? sig : tenv;
         sp.target.set(s * (0.76 + threatWiggle * s * 0.06), 1.48 + upAmt * 0.40 + Math.sin((sig > 0.05 ? sigT : trickTime) * 14 + i) * 0.06, 0.42);
       } else if (isHugTail) {
-        sp.target.set(s * 0.24, 0.62 + Math.sin(trickTime * 6) * 0.02, 0.72);
+        sp.target.set(s * 0.26, 0.62 + Math.sin(trickTime * 6) * 0.02, 0.76);
+      } else if (isRollSway) {
+        sp.target.set(s * 0.28, 0.56, 0.64);
+      } else if (isPawCheer) {
+        const pump = Math.max(0, Math.sin(trickTime * 10 + i * Math.PI)) * tenv;
+        sp.target.set(s * 0.64, 1.12 + pump * 0.48, 0.46);
       } else if (isMunch && i === 1) {
         sp.target.set(0.18, 1.38 + Math.sin(trickTime * 15) * 0.04, 0.58);
       } else if (byeWave > 0.1 && i === 1) {
@@ -756,23 +783,27 @@ export class RedPanda3D {
       } else if (useKey && pawTargets && pawTargets[i]) {
         this.pandaRoot.worldToLocal(tmpTarget.copy(pawTargets[i]));
         sp.target.set(tmpTarget.x, tmpTarget.y + (state.eating ? 0.03 : 0.068), tmpTarget.z);
-      } else if (listenBlend > 0.35 && i === 1 && micHoldWorld) {
-        this.pandaRoot.worldToLocal(tmpTarget.copy(micHoldWorld));
-        sp.target.copy(tmpTarget);
+      } else if (restLeftForMouse) {
+        sp.target.set(-0.40, 0.30, 0.58);
+      } else if (listening) {
+        if (listenDone > 0.25) sp.target.set(s * 0.58, 1.18, 0.46);
+        else sp.target.set(s * 0.28, 0.76 + level * 0.07 + listenLoud * 0.24, 0.62);
       } else {
         sp.target.set(s * (0.58 + happy * 0.06), 0.56 + breath * 0.015 + Math.abs(happy * Math.sin(now * 10)) * 0.10, 0.38);
       }
 
-      if (!useMouse && !useKey && !privacy && !dragging && !swatting && !trickPawActive && byeWave < 0.1 && listenBlend < 0.1) {
+      if (!useMouse && !useKey && !restLeftForMouse && !privacy && !dragging && !swatting && !trickPawActive && byeWave < 0.1 && !listening) {
         b.restPaw(sp.target, s, now);
       }
       const pawLocal = sp.step(dt);
-      const shoulder = new THREE.Vector3(s * 0.44 + lean * 0.20, 0.96 - squash * 0.06, 0.08);
+      const shoulder = new THREE.Vector3(s * 0.40 + lean * 0.18, 0.68 - squash * 0.06, 0.22);
       shoulder.x += state.lift * (s * 0.09 + state.swing * 0.14);
-      shoulder.y -= state.lift * 0.08 + b.drop * 0.72;
-      const tip = this.tmpVec.subVectors(pawLocal, shoulder).normalize().multiplyScalar(0.05).add(pawLocal);
-      const c1 = new THREE.Vector3().lerpVectors(shoulder, tip, 0.40).add(new THREE.Vector3(s * 0.12, 0.04, 0.10));
-      const c2 = new THREE.Vector3().lerpVectors(shoulder, tip, 0.76).add(new THREE.Vector3(s * 0.05, 0.01, 0.05));
+      shoulder.y -= state.lift * 0.08 + b.drop * 0.62;
+      const tip = this.tmpVec.subVectors(pawLocal, shoulder).normalize().multiplyScalar(0.04).add(pawLocal);
+      const armLen = shoulder.distanceTo(pawLocal);
+      const lenSlim = clamp(0.60 / Math.max(0.46, armLen), 0.88, 1.0);
+      const c1 = new THREE.Vector3().lerpVectors(shoulder, tip, 0.40).add(new THREE.Vector3(s * 0.06, 0.02, 0.07));
+      const c2 = new THREE.Vector3().lerpVectors(shoulder, tip, 0.75).add(new THREE.Vector3(s * 0.025, 0.0, 0.03));
 
       this.arms[i].update(
         (u, out) => {
@@ -785,14 +816,16 @@ export class RedPanda3D {
             m2 * m * shoulder.z + 3 * m2 * u * c1.z + 3 * m * u2 * c2.z + u2 * u * tip.z,
           );
         },
-        (u) => mix(0.148, 0.092, u),
+        (u) => mix(0.142, 0.110, u) * lenSlim,
       );
       this.pawPads[i].position.copy(pawLocal);
+      const depthComp = clamp(1.0 - Math.max(0, pawLocal.z - 0.54) * 0.16, 0.88, 1.0);
+      this.pawPads[i].scale.set(0.126 * depthComp, 0.102 * depthComp, 0.118 * depthComp);
 
       if (i === 1) {
         this.snackLeaf.visible = isMunch && tenv > 0.15;
         if (this.snackLeaf.visible) {
-          this.snackLeaf.position.set(pawLocal.x - 0.16, pawLocal.y + 0.08, pawLocal.z + 0.06);
+          this.snackLeaf.position.set(pawLocal.x - 0.15, pawLocal.y + 0.12, pawLocal.z + 0.12);
           this.snackLeaf.rotation.set(0.1, 0.18, 0.48 + Math.sin(trickTime * 15) * 0.14);
         }
       }

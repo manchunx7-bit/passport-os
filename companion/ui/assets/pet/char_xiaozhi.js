@@ -489,7 +489,7 @@ export class XiaozhiBot3D {
   }
 
   getMouthWorld(out = new THREE.Vector3()) {
-    out.set(this.gazeX * 0.018, -0.05, 0.56);
+    out.set(this.gazeX * 0.018, -0.05, 0.68);
     this.bodyPivot.localToWorld(out);
     return out;
   }
@@ -499,7 +499,7 @@ export class XiaozhiBot3D {
     const W = 512;
     const H = 440;
     const {
-      mode, level, listenBlend, blink, happy, angry, curious, dizzy, dizzyPhase, boop, privacy, hwMode,
+      mode, level, listenBlend, listenPause = 0, listenLoud = 0, listenDone = 0, blink, happy, angry, curious, dizzy, dizzyPhase, boop, privacy, hwMode,
       trick = '', trickTime = -1, trickDur = 0, melt = 0,
     } = state;
     const tu = trick && trickTime >= 0 && trickDur > 0 ? clamp(trickTime / trickDur, 0, 1) : -1;
@@ -508,6 +508,8 @@ export class XiaozhiBot3D {
     const isRebootWink = isReboot && tu >= 0.54;
     const isDJ = trick === 'dj' && tu >= 0;
     const isSpin = trick === 'spin360' && tu >= 0;
+    const isRadar = trick === 'radar_scan' && tu >= 0;
+    const isDisco = trick === 'party_disco' && tu >= 0;
 
     ctx.fillStyle = '#0E121A';
     ctx.fillRect(0, 0, W, H);
@@ -533,7 +535,7 @@ export class XiaozhiBot3D {
 
     // Soft glowing rosy cheek blush + twin sparkle highlights
     {
-      const glow = (happy > 0.25 || melt > 0.25 || isSpin || isRebootWink || sigHeart > 0.25 || listenBlend > 0.25 || curious > 0.3) ? 0.68 : 0.36;
+      const glow = (happy > 0.25 || melt > 0.25 || isSpin || isDisco || isRadar || isRebootWink || sigHeart > 0.25 || listenBlend > 0.25 || curious > 0.3) ? 0.68 : 0.36;
       for (const bx of [104, 408]) {
         const bg2 = ctx.createRadialGradient(bx, 232, 2, bx, 232, 42);
         bg2.addColorStop(0, `rgba(244, 114, 182, ${glow})`);
@@ -754,6 +756,62 @@ export class XiaozhiBot3D {
       const beat = 1 + 0.09 * Math.sin(now * 9.5);
       drawHeart(lx, ey, beat);
       drawHeart(rx, ey, beat);
+    } else if (isDisco) {
+      const drawStarEye = (cx, cy, s, col) => {
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.scale(s, s);
+        ctx.fillStyle = col;
+        ctx.shadowColor = col;
+        ctx.shadowBlur = 22;
+        ctx.beginPath();
+        for (let i = 0; i < 10; i++) {
+          const a = (i * Math.PI) / 5 - Math.PI / 2;
+          const r = i % 2 === 0 ? 46 : 20;
+          const px = Math.cos(a) * r;
+          const py = Math.sin(a) * r;
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      };
+      const beat = 1 + 0.14 * Math.abs(Math.sin(trickTime * 13));
+      const hueL = `hsl(${Math.floor((now * 240) % 360)}, 95%, 68%)`;
+      const hueR = `hsl(${Math.floor((now * 240 + 120) % 360)}, 95%, 68%)`;
+      drawStarEye(lx, ey, beat, hueL);
+      drawStarEye(rx, ey, beat, hueR);
+    } else if (isRadar) {
+      drawRoundedEye(lx, ey, 94, 120, '#2DD4BF', -1);
+      drawRoundedEye(rx, ey, 94, 120, '#2DD4BF', 1);
+      ctx.save();
+      ctx.strokeStyle = '#5EEAD4';
+      ctx.shadowColor = '#2DD4BF';
+      ctx.shadowBlur = 14;
+      ctx.lineWidth = 5;
+      // 4 HUD reticle corner brackets
+      for (const [bx, by, sx, sy] of [[86, 86, 1, 1], [426, 86, -1, 1], [86, 260, 1, -1], [426, 260, -1, -1]]) {
+        ctx.beginPath();
+        ctx.moveTo(bx + sx * 30, by);
+        ctx.lineTo(bx, by);
+        ctx.lineTo(bx, by + sy * 30);
+        ctx.stroke();
+      }
+      const scanY = 80 + (0.5 + 0.5 * Math.sin(trickTime * 5.2)) * 220;
+      const sg = ctx.createLinearGradient(0, scanY - 22, 0, scanY + 22);
+      sg.addColorStop(0, 'rgba(94, 234, 212, 0)');
+      sg.addColorStop(0.5, 'rgba(94, 234, 212, 0.85)');
+      sg.addColorStop(1, 'rgba(94, 234, 212, 0)');
+      ctx.fillStyle = sg;
+      ctx.fillRect(72, scanY - 22, 368, 44);
+      ctx.strokeStyle = '#CCFBF1';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.moveTo(72, scanY);
+      ctx.lineTo(440, scanY);
+      ctx.stroke();
+      ctx.restore();
     } else if ((hwMode === 'media' || isDJ) && happy < 0.3 && angry < 0.3) {
       ctx.save();
       ctx.shadowColor = '#38BDF8';
@@ -772,7 +830,7 @@ export class XiaozhiBot3D {
       ctx.lineTo(rx - 56, ey - 8);
       ctx.stroke();
       ctx.restore();
-    } else if (happy > 0.3 || isSpin) {
+    } else if (happy > 0.3 || isSpin || listenDone > 0.25) {
       ctx.save();
       ctx.strokeStyle = eyeCol;
       ctx.shadowColor = eyeCol;
@@ -797,8 +855,8 @@ export class XiaozhiBot3D {
       ctx.fillRect(lx - 38, ey, 76, 9);
       ctx.fillRect(rx - 38, ey, 76, 9);
     } else {
-      const ew = curious > 0.3 ? 96 : listenBlend > 0.3 ? 92 : 90;
-      const eh = curious > 0.3 ? 124 : listenBlend > 0.3 ? 120 : 114;
+      const ew = (curious > 0.3 || listenPause > 0.3 || listenLoud > 0.3) ? 98 : listenBlend > 0.3 ? 92 : 90;
+      const eh = (curious > 0.3 || listenPause > 0.3 || listenLoud > 0.3) ? 126 : listenBlend > 0.3 ? 120 : 114;
       ctx.save();
       if (angry > 0.25) {
         const top = ey - eh / 2;
@@ -872,19 +930,35 @@ export class XiaozhiBot3D {
       const dist = Math.abs(i - 6) / 6;
       const env = listenBlend > 0.1
         ? level * (1.0 - dist * 0.45) * (0.65 + 0.35 * Math.sin(now * 16 + i * 1.15))
-        : (hwMode === 'media' || isDJ || isSpin)
-          ? (0.35 + 0.58 * (0.5 + 0.5 * Math.sin(now * 11 + i * 0.9))) * (1 - dist * 0.35)
+        : (hwMode === 'media' || isDJ || isSpin || isDisco)
+          ? (0.35 + 0.58 * (0.5 + 0.5 * Math.sin(now * (isDisco ? 18 : 11) + i * 0.9))) * (1 - dist * 0.35)
           : 0.10 + 0.04 * Math.sin(now * 2.5 + i * 0.5);
       this.bars[i] = approach(this.bars[i], clamp(env, 0.08, 1.0), 18, 0.033);
       const bh = 7 + this.bars[i] * 54;
-      const col = i < 4 ? eqA : i < 9 ? eqB : eqC;
+      const col = isDisco ? `hsl(${Math.floor((now * 280 + i * 26) % 360)}, 95%, 65%)`
+        : listenLoud > 0.35 ? (i < 4 ? '#F59E0B' : i < 9 ? '#FB7185' : '#F59E0B')
+        : (i < 4 ? eqA : i < 9 ? eqB : eqC);
       ctx.fillStyle = col;
-      ctx.globalAlpha = (listenBlend > 0.1 || hwMode === 'media' || isDJ || isSpin) ? 0.94 : 0.42;
+      ctx.globalAlpha = (listenBlend > 0.1 || hwMode === 'media' || isDJ || isSpin || isDisco) ? 0.94 : 0.42;
       ctx.beginPath();
       ctx.roundRect(bx0 + i * (barW + barGap), byBot - bh, barW, bh, 7);
       ctx.fill();
     }
     ctx.globalAlpha = 1;
+
+    // Tiny pulsing REC dot when actively listening
+    if (listenBlend > 0.25 && privacy < 0.5 && dizzy < 0.3 && !isReboot && !isDisco && !isRadar) {
+      const pulse = 0.55 + 0.45 * Math.sin(now * 7.5);
+      ctx.save();
+      ctx.fillStyle = listenLoud > 0.35 ? '#F59E0B' : '#FF5C7C';
+      ctx.shadowColor = ctx.fillStyle;
+      ctx.shadowBlur = 12 * pulse;
+      ctx.globalAlpha = pulse;
+      ctx.beginPath();
+      ctx.arc(402, 86, 14, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
 
     this.screenTex.needsUpdate = true;
   }
@@ -909,7 +983,7 @@ export class XiaozhiBot3D {
 
   update(state, dt, now) {
     const {
-      mode, level, typingBlend, listenBlend, mousing, mouseTopWorld,
+      mode, level, typingBlend, listenBlend, listenPause = 0, listenLoud = 0, listenDone = 0, mousing, mouseTopWorld,
       lookX, lookY, happy, angry, curious, dizzy, boop,
       privacy, dragging, dragVx, byeWave, hwMode, pawTargets, pawKeyActive,
       trick = '', trickTime = -1, trickDur = 0, typingCombo = 0, melt = 0,
@@ -927,19 +1001,24 @@ export class XiaozhiBot3D {
     const isSpin = trick === 'spin360' && tu >= 0;
     const isDJ = trick === 'dj' && tu >= 0;
     const isReboot = trick === 'reboot' && tu >= 0;
+    const isRadar = trick === 'radar_scan' && tu >= 0;
+    const isDisco = trick === 'party_disco' && tu >= 0;
     const isWipe = trick === 'typing_wipe' && tu >= 0;
     const spinY = isSpin ? smoothstep(0.08, 0.92, tu) * Math.PI * 2 : 0;
     const spinLift = isSpin ? Math.sin(tu * Math.PI) * 0.24 : 0;
     const djBob = isDJ ? Math.abs(Math.sin(trickTime * 11)) * 0.055 * tenv : 0;
+    const discoBob = isDisco ? Math.abs(Math.sin(trickTime * 13)) * 0.075 * tenv : 0;
 
     const hoverBob = (mode === 'sleep' ? 0.008 : 0.016) * Math.sin(now * 2.5);
     const musicBeat = hwMode === 'media' ? Math.sin(now * 6.4) : 0;
-    const targetLean = (listenBlend * -0.10) + (typingBlend * 0.07) + typingCombo * 0.06 + (mousing ? -0.12 : 0) + clamp(-dragVx * 0.03, -0.25, 0.25);
-    const targetTilt = state.behavior.tilt - state.nuzzle * 0.26 + (listenBlend * 0.08) + (curious * 0.12) + (musicBeat * 0.07)
+    const targetLean = (listenBlend * -0.05) + (typingBlend * 0.07) + typingCombo * 0.06 + (mousing ? -0.12 : 0) + clamp(-dragVx * 0.03, -0.25, 0.25);
+    const targetTilt = state.behavior.tilt - state.nuzzle * 0.26 + (listenBlend * 0.09 + listenPause * 0.14) + (curious * 0.12) + (musicBeat * 0.07)
       + clamp(-dragVx * 0.04, -0.32, 0.32) + (dizzy * Math.sin(now * 8.5) * 0.14) + sig * Math.sin(sigT * 5.0) * 0.10
       + (isDJ ? Math.sin(trickTime * 5.5) * 0.13 * tenv : 0)
+      + (isDisco ? Math.sin(trickTime * 6.5) * 0.18 * tenv : 0)
+      + (isRadar ? Math.sin(trickTime * 3.6) * 0.14 * tenv : 0)
       + (isReboot && tu < 0.54 ? 0.26 * smoothstep(0, 0.16, tu) : 0);
-    const targetSquash = (boop * 0.08) + melt * 0.09 + djBob * 0.8 - sigHop * 0.08;
+    const targetSquash = (boop * 0.08) + melt * 0.09 + djBob * 0.8 + discoBob * 0.7 - sigHop * 0.08;
 
     const keySide = this.keyAge[0] < this.keyAge[1] ? -1 : 1;
     this.gazeX = approach(this.gazeX, clamp(lookX + typingBlend * keySide * 0.18, -1, 1), 14, dt);
@@ -953,7 +1032,8 @@ export class XiaozhiBot3D {
     const hpS = this.headPropSpring.step(0, dt);
     const podBounce = this.podSpring.step(0, dt);
 
-    this.bodyPivot.position.set(lean * 0.32, 0.88 + hoverBob + sigHop * 0.08 + spinLift - djBob * 0.45 - melt * 0.04 - Math.abs(nod) * 0.08 + (boop * -0.06), typingBlend * 0.06);
+    this.bodyPivot.position.set(lean * 0.32, 0.88 + hoverBob + sigHop * 0.08 + spinLift + discoBob * 0.65 + listenDone * 0.08 - djBob * 0.45 - melt * 0.04 - Math.abs(nod) * 0.08 + (boop * -0.06), typingBlend * 0.06 + listenBlend * 0.04);
+    this.shadow.scale.setScalar(clamp(1.0 - (spinLift + sigHop * 0.08 + discoBob * 0.65) * 0.65, 0.68, 1.05));
     this.bodyPivot.rotation.set(
       typingBlend * 0.09 - listenBlend * 0.04 + nod * 0.32,
       lookX * 0.18 + state.behavior.turn + spinY,
@@ -972,11 +1052,19 @@ export class XiaozhiBot3D {
       this.earGlowMat.color.set('#FBBF24');
       this.podGlowMat.color.set('#FBBF24');
       this.palmLedMat.color.set('#FBBF24');
-    } else if (hwMode === 'media' || isSpin || isDJ) {
-      const pulse = 0.5 + 0.5 * Math.sin(now * 6.5);
-      this.earGlowMat.color.setHSL((now * 0.45 + pulse * 0.15) % 1.0, 0.95, 0.64);
-      this.podGlowMat.color.setHSL((now * 0.45 + pulse * 0.15) % 1.0, 0.95, 0.64);
-      this.palmLedMat.color.setHSL((now * 0.45 + pulse * 0.15) % 1.0, 0.95, 0.64);
+    } else if (isRadar) {
+      this.earGlowMat.color.set('#2DD4BF');
+      this.podGlowMat.color.set('#2DD4BF');
+      this.palmLedMat.color.set('#2DD4BF');
+    } else if (hwMode === 'media' || isSpin || isDJ || isDisco) {
+      const pulse = 0.5 + 0.5 * Math.sin(now * (isDisco ? 12.0 : 6.5));
+      this.earGlowMat.color.setHSL((now * (isDisco ? 1.1 : 0.45) + pulse * 0.15) % 1.0, 0.95, 0.64);
+      this.podGlowMat.color.setHSL((now * (isDisco ? 1.1 : 0.45) + pulse * 0.15) % 1.0, 0.95, 0.64);
+      this.palmLedMat.color.setHSL((now * (isDisco ? 1.1 : 0.45) + pulse * 0.15) % 1.0, 0.95, 0.64);
+    } else if (listenBlend > 0.2 && listenLoud > 0.35) {
+      this.earGlowMat.color.set('#FBBF24');
+      this.podGlowMat.color.set('#FBBF24');
+      this.palmLedMat.color.set('#FBBF24');
     } else if (listenBlend > 0.2) {
       this.earGlowMat.color.set('#34D399');
       this.podGlowMat.color.set('#34D399');
@@ -1040,14 +1128,22 @@ export class XiaozhiBot3D {
         this.botRoot.worldToLocal(goal.copy(chasePawTarget));
         goal.lerpVectors(new THREE.Vector3(0.54, 0.86, 0.52), goal.clone(), chaseSwat);
       } else if (isWipe && i === 1) {
-        goal.set(0.10 + Math.sin(tu * Math.PI * 2) * 0.15, 1.32, 0.62);
+        goal.set(0.32 + Math.sin(tu * Math.PI * 2) * 0.18, 1.46, 0.72);
       } else if (isSpin) {
         const ang = spinY + (s < 0 ? Math.PI : 0);
         const rad = 0.78 + 0.12 * Math.sin(tu * Math.PI);
         goal.set(Math.cos(ang) * rad, 0.65 + spinLift, -Math.sin(ang) * rad + 0.20);
       } else if (isDJ) {
-        if (i === 0) goal.set(-0.74, 0.92, 0.18);
-        else goal.set(0.44, 0.52 + Math.sin(trickTime * 14) * 0.11 * tenv, 0.68);
+        if (i === 0) goal.set(-0.78, 1.02, 0.24);
+        else goal.set(0.54, 0.68 + Math.sin(trickTime * 14) * 0.14 * tenv, 0.66);
+      } else if (isReboot && tu < 0.54) {
+        goal.set(s * 0.68, 0.64 + Math.sin(trickTime * 4 + i) * 0.04 * tenv, 0.48);
+      } else if (isRadar) {
+        if (i === 0) goal.set(-0.66, 0.96, 0.44);
+        else goal.set(0.42 + Math.sin(trickTime * 5.2) * 0.26 * tenv, 0.72, 0.64);
+      } else if (isDisco) {
+        const pump = Math.max(0, Math.sin(trickTime * 13 + i * Math.PI)) * tenv;
+        goal.set(s * 0.68, 0.76 + pump * 0.58, 0.46);
       } else if (sig > 0.15) {
         // Signature "比个心": raise both hands warmly beside cheeks!
         goal.set(s * 0.56, 0.95 + Math.sin(sigT * 8) * 0.05, 0.58);
@@ -1070,8 +1166,9 @@ export class XiaozhiBot3D {
           const lift = smoothstep(0, 0.048, age) * (1 - smoothstep(0.048, 0.14, age));
           goal.y = contactY + lift * 0.085;
         }
-      } else if (listenBlend > 0.35) {
-        goal.set(s * 0.66, 0.62 + Math.sin(now * 7 + i) * 0.045 * (0.4 + level), 0.50);
+      } else if (listenBlend > 0.25 || listenDone > 0.2) {
+        if (listenDone > 0.25) goal.set(s * 0.68, 1.04, 0.48);
+        else goal.set(s * 0.66, 0.68 + level * 0.24 + Math.sin(now * 7 + i) * 0.04 * (0.4 + level), 0.50);
       } else {
         goal.set(s * 0.60, 0.42 + Math.sin(now * 2.8 + i * 0.7) * 0.020, 0.48);
       }

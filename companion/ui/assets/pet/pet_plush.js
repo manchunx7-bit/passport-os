@@ -210,6 +210,65 @@ export function createPlushPawGeo() {
   return geo;
 }
 
+const _WING_DOWN = new THREE.Vector3(0, -1, 0);
+const _WING_DIR = new THREE.Vector3();
+
+/**
+ * Closed plump sculpted paddle wing/stub geometry along local -Y (embedded root at y=+0.06, blunt rounded tip at y=-length).
+ * Bakes both `along` (0..1) and `rest` attributes so it renders seamlessly with PlushFurSystem('ARM') or ShaderMaterial.
+ */
+export function createPlushWingGeo(length = 0.56, width = 0.25, thickness = 0.16, segsY = 20, radialSegs = 20) {
+  const positions = [];
+  const along = [];
+  const indices = [];
+  const cols = radialSegs + 1;
+
+  for (let iy = 0; iy <= segsY; iy++) {
+    const u = iy / segsY;
+    const y = mix(0.06, -length, u);
+    const capRoot = u < 0.14 ? Math.sqrt(Math.max(0.02, 1 - ((0.14 - u) / 0.14) ** 2)) : 1.0;
+    const capTip = u > 0.70 ? Math.sqrt(Math.max(0.0, 1 - ((u - 0.70) / 0.30) ** 2)) : 1.0;
+    const bell = 0.78 + 0.26 * Math.sin(u * Math.PI * 0.92);
+    const rx = (thickness * 0.5) * bell * capRoot * capTip;
+    const rz = (width * 0.5) * bell * capRoot * capTip;
+    for (let ix = 0; ix <= radialSegs; ix++) {
+      const a = (ix / radialSegs) * Math.PI * 2;
+      positions.push(Math.cos(a) * rx, y, Math.sin(a) * rz);
+      along.push(u);
+    }
+  }
+  for (let iy = 0; iy < segsY; iy++) {
+    for (let ix = 0; ix < radialSegs; ix++) {
+      const a = iy * cols + ix;
+      const b = a + 1;
+      const c = (iy + 1) * cols + ix;
+      const d = c + 1;
+      indices.push(a, b, c, b, d, c);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('along', new THREE.Float32BufferAttribute(along, 1));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  geo.setAttribute('rest', geo.attributes.position.clone());
+  return geo;
+}
+
+/** Orient and scale a sculpted plush wing/stub from `shoulder` toward `target` with volume preservation. */
+export function posePlushWing(mesh, shoulder, target, baseLen, minStretch = 0.84, maxStretch = 1.24, roll = 0) {
+  mesh.position.copy(shoulder);
+  _WING_DIR.subVectors(target, shoulder);
+  const dist = _WING_DIR.length();
+  if (dist > 1e-4) _WING_DIR.divideScalar(dist);
+  else _WING_DIR.copy(_WING_DOWN);
+  mesh.quaternion.setFromUnitVectors(_WING_DOWN, _WING_DIR);
+  if (roll) mesh.rotateY(roll);
+  const sy = clamp(dist / Math.max(0.1, baseLen), minStretch, maxStretch);
+  const sw = clamp(1 / Math.sqrt(sy), 0.92, 1.08);
+  mesh.scale.set(sw, sy, sw);
+}
+
 export function createContactShadow(w = 2.08, h = 1.66, opacity = 0.72) {
   const shadow = new THREE.Mesh(
     new THREE.PlaneGeometry(w, h),

@@ -92,7 +92,7 @@ export class PetBehavior {
     if (!allowIdle || idle > 43) {
       this.loafing = false;
       this.caughtAt = -Infinity;
-    } else if (this.loafing && idle < 0.5) {
+    } else if (this.loafing && idle < 2.0) {
       this.loafing = false;
       this.caughtAt = now + delay;
       this.nextBreak = now + 48;

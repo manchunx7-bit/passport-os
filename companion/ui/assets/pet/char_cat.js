@@ -248,7 +248,7 @@ export class RongrongCat3D {
     };
 
     this.shadow = createContactShadow(2.10, 1.70, 0.74);
-    this.catRoot.add(this.shadow);
+    this.root.add(this.shadow);
 
     // Keep the coat on the opaque surface so markings end at the silhouette.
     const { bodyGeo, bodyRest, bodyNormalRest, radiusAtY, surfaceZ } = buildMochiPearBody(CAT_CHIBI_PTS, MOCHI_Z_SCALE);
@@ -504,6 +504,8 @@ export class RongrongCat3D {
     ];
     this.pawPressAmt = [0, 0];
     this.pawTuck = [1, 1];
+    this.mouseShift = 0;
+    this.deskShift = 0;
     for (const s of [-1, 1]) {
       const armTube = new TaperTube3D(22, 20, this.furSystem.createMaterial('ARM', s), 0);
       const pawBall = new THREE.Mesh(hindGeo, pawMat);
@@ -645,6 +647,9 @@ export class RongrongCat3D {
       level,
       typingBlend,
       listenBlend,
+      listenPause = 0,
+      listenLoud = 0,
+      listenDone = 0,
       mousing,
       mouseTopWorld,
       lookX,
@@ -689,19 +694,29 @@ export class RongrongCat3D {
     const isGroom = trick === 'groom' && tu >= 0;
     const isStretch = trick === 'stretch' && tu >= 0;
     const isKnead = trick === 'knead' && tu >= 0;
+    const isPawClap = trick === 'paw_clap' && tu >= 0;
+    const isPounce = trick === 'pounce_wiggle' && tu >= 0;
     const isWipe = trick === 'typing_wipe' && tu >= 0;
     const stretchDown = isStretch ? smoothstep(0, 0.16, tu) * (1 - smoothstep(0.50, 0.64, tu)) : 0;
     const stretchUp = isStretch && tu >= 0.52 ? smoothstep(0.52, 0.68, tu) * (1 - smoothstep(0.88, 1.0, tu)) : 0;
+    const pounceCrouch = isPounce ? smoothstep(0, 0.16, tu) * (1 - smoothstep(0.52, 0.62, tu)) : 0;
+    const pounceHop = isPounce && tu >= 0.56 ? Math.sin(clamp((tu - 0.56) / 0.34, 0, 1) * Math.PI) : 0;
+    const pounceWiggle = isPounce && tu < 0.58 ? Math.sin(trickTime * 22) * pounceCrouch : 0;
+    const clapWave = isPawClap ? Math.sin(trickTime * 11) * tenv : 0;
 
-    const targetLean = (listenBlend * 0.11) + (typingBlend * 0.06) + typingCombo * 0.07 + (mousing ? -0.14 : 0)
-      + clamp(-dragVx * 0.04, -0.32, 0.32) - stretchDown * 0.06;
-    const targetTilt = -state.nuzzle * 0.24 + state.stroke * Math.sin(now * 5) * 0.09 + (listenBlend * -0.07)
-      + (curious * 0.14) + (mousing ? 0.05 : 0) + (musicBeat * 0.06) + clamp(-dragVx * 0.03, -0.28, 0.28)
+    const targetLean = (listenBlend * 0.06) + (typingBlend * 0.06) + typingCombo * 0.07 + (mousing ? 0.15 : 0)
+      + clamp(-dragVx * 0.04, -0.32, 0.32) - stretchDown * 0.06 + pounceWiggle * 0.14;
+    const targetTilt = -state.nuzzle * 0.24 + state.stroke * Math.sin(now * 5) * 0.09 + (listenBlend * -0.14 - listenPause * 0.12)
+      + (curious * 0.14) + (mousing ? -0.05 : 0) + (musicBeat * 0.06) + clamp(-dragVx * 0.03, -0.28, 0.28)
       + (dizzy * Math.sin(now * 8.5) * 0.12) - sig * 0.12 + (isGroom ? tenv * 0.15 : 0)
-      + (isKnead ? Math.sin(trickTime * 3.8) * 0.07 * tenv : 0);
+      + (isKnead ? Math.sin(trickTime * 3.8) * 0.07 * tenv : 0)
+      + (isPawClap ? Math.sin(trickTime * 5.5) * 0.14 * tenv : 0)
+      + pounceWiggle * 0.12;
     const targetSquash = state.landing * 0.17 + state.stroke * 0.06 + melt * 0.10 + (mode === 'sleep' ? 0.10 : 0)
-      + (boop * 0.10) + (puff * -0.05) + (breath * 0.015) - sig * 0.04
-      + stretchDown * 0.15 - stretchUp * 0.13 + (isKnead ? Math.sin(trickTime * 7.5) * 0.03 * tenv : 0);
+      + (boop * 0.10) + (puff * -0.05) + (breath * 0.015) - sig * 0.04 - listenLoud * 0.06 - listenDone * 0.08
+      + stretchDown * 0.15 - stretchUp * 0.13 + (isKnead ? Math.sin(trickTime * 7.5) * 0.03 * tenv : 0)
+      + (isPawClap ? Math.abs(clapWave) * 0.06 : 0)
+      + pounceCrouch * 0.18 - pounceHop * 0.13;
 
     const lean = clamp(this.leanSpring.step(targetLean, dt), -0.32, 0.32);
     const tilt = clamp(this.tiltSpring.step(targetTilt, dt), -0.36, 0.36);
@@ -751,7 +766,7 @@ export class RongrongCat3D {
     });
 
     // Ears
-    const targetPerk = clamp(-state.stroke * 0.5 - state.lift * 0.4 + listenBlend * (0.35 + 0.65 * level) + curious * 0.50 + sig * 0.35 - (hwMode === 'low_battery' ? 0.38 : 0), -0.45, 0.95);
+    const targetPerk = clamp(-state.stroke * 0.5 - state.lift * 0.4 + listenBlend * (0.45 + 0.55 * level) - listenLoud * 0.35 + curious * 0.50 + sig * 0.35 - (hwMode === 'low_battery' ? 0.38 : 0), -0.45, 0.95);
     this.earPerk = approach(this.earPerk, targetPerk, 10, dt);
     if (Math.random() < dt * 0.35 && mode !== 'sleep') this.earTwitch = 1.0;
     this.earTwitch = approach(this.earTwitch, 0, 12, dt);
@@ -765,29 +780,30 @@ export class RongrongCat3D {
 
     // Eyes
     const isSleep = mode === 'sleep';
-    const showArcHappy = (happy > 0.45 || sig > 0.35 || isGroom || isKnead) && dizzy < 0.2;
+    const showArcHappy = (happy > 0.45 || sig > 0.35 || isGroom || isKnead || isPawClap || listenDone > 0.25) && dizzy < 0.2;
     const showArcClosed = (isSleep || b.doze > 0.56 || privacy > 0.5 || blink > 0.72) && !showArcHappy && dizzy < 0.2;
 
-    this.uniforms.uLift.value = Math.max(state.lift, b.surprise, b.flinch * 0.72);
+    this.uniforms.uLift.value = Math.max(state.lift, b.surprise, b.flinch * 0.72, pounceHop * 0.7, listenLoud * 0.65);
     this.uniforms.uLook.value.set(clamp(lookX + b.gaze, -1, 1), clamp(lookY - b.loaf, -1, 1));
     this.uniforms.uAngry.value = angry;
     this.uniforms.uSleepy.value = isSleep ? 0.72 : hwMode === 'low_battery' ? 0.45 : b.doze;
-    this.uniforms.uCurious.value = Math.max(curious, sig * 0.45);
+    this.uniforms.uCurious.value = Math.max(curious, sig * 0.45, isPounce ? 1.0 : 0, listenPause * 0.9, listenLoud * 0.85);
     this.uniforms.uDizzy.value = dizzy;
     this.uniforms.uDizzyPhase.value = dizzyPhase;
     this.uniforms.uCrossEye.value = boop;
 
     for (const eye of this.eyes) {
-      const eyeWink = eye.s < 0 && wink && dizzy < 0.2 && !showArcClosed;
-      const happyThis = (happy > 0.45 && dizzy < 0.2) || eyeWink || isGroom || isKnead || (b.request > 0.4 && eye.s < 0);
+      const clapWink = isPawClap && eye.s < 0 && Math.sin(trickTime * 5.5) > 0.25 && dizzy < 0.2 && !showArcClosed;
+      const eyeWink = ((eye.s < 0 && wink) || clapWink) && dizzy < 0.2 && !showArcClosed;
+      const happyThis = (happy > 0.45 && dizzy < 0.2) || eyeWink || isGroom || isKnead || (isPawClap && !clapWink) || (b.request > 0.4 && eye.s < 0);
       eye.mesh.visible = !happyThis && !showArcClosed;
       eye.happyArc.visible = happyThis;
       eye.closedArc.visible = showArcClosed;
-      eye.blush.material.opacity = clamp(0.42 + happy * 0.42 + melt * 0.25 + sig * 0.30 + listenBlend * 0.14 + (isKnead || isGroom ? 0.32 : 0), 0.32, 0.90);
+      eye.blush.material.opacity = clamp(0.42 + happy * 0.42 + melt * 0.25 + sig * 0.30 + listenBlend * 0.14 + (isKnead || isGroom || isPawClap ? 0.32 : 0), 0.32, 0.90);
     }
 
     // Mouth
-    const mouthOpen = clamp(Math.max(level * 1.15 * listenBlend, state.mouthExtra || 0, stretchUp * 0.85), 0, 1);
+    const mouthOpen = clamp(Math.max(level * 0.36 * listenBlend, state.mouthExtra || 0, stretchUp * 0.85), 0, 1);
     this.startledMouth.visible = state.lift > 0.35 && privacy < 0.5;
     if (this.startledMouth.visible) {
       this.openMouthGroup.visible = false;
@@ -811,6 +827,17 @@ export class RongrongCat3D {
     b.poseCollar(this.collarGroup);
     this.pendantPivot.rotation.z = this.pendantSwing.step(clamp(-dragVx * 0.06 + musicBeat * 0.14, -0.55, 0.55), dt);
 
+    const wantMouseShift = mousing && privacy < 0.5 && !dragging;
+    const wantDeskShift = (wantMouseShift || Boolean(pawKeyActive && (pawKeyActive[0] || pawKeyActive[1]))) && privacy < 0.5 && !dragging;
+    this.mouseShift = approach(this.mouseShift, wantMouseShift ? 1 : 0, 8, dt);
+    this.deskShift = approach(this.deskShift, wantDeskShift ? 1 : 0, 8, dt);
+    this.catRoot.position.x = this.mouseShift * 0.20;
+    this.catRoot.position.y = pounceHop * 0.24 + listenDone * 0.08;
+    this.catRoot.position.z = this.deskShift * 0.12 + (privacy < 0.5 && !dragging ? listenBlend * 0.05 : 0);
+    this.shadow.position.set(this.catRoot.position.x, 0.004, this.catRoot.position.z);
+    this.shadow.scale.setScalar(clamp(1.0 - Math.max(0, this.catRoot.position.y) * 0.65, 0.66, 1.12));
+    this.catRoot.updateMatrixWorld(true);
+
     // Arms & Paws
     const tmpTarget = this.tmpVec;
     for (let i = 0; i < 2; i++) {
@@ -822,8 +849,10 @@ export class RongrongCat3D {
       const useKey = Boolean(pawKeyActive && pawKeyActive[i]) && privacy < 0.5 && !dragging && !useMouse;
       const waving = (byeWave > 0.1 || sig > 0.1) && i === 1 && !useKey && !useMouse && privacy < 0.5 && !dragging;
       const swatting = i === 1 && chaseSwat > 0.02 && chasePawTarget && privacy < 0.5 && !dragging;
-      const trickPawActive = isStretch || isKnead || (i === 1 && (isGroom || isWipe));
-      const wantTuck = !useMouse && !useKey && !waving && !swatting && !trickPawActive && privacy < 0.5 && !dragging && !(listenBlend > 0.35 && i === 1);
+      const trickPawActive = isStretch || isKnead || isPawClap || isPounce || (i === 1 && (isGroom || isWipe));
+      const listening = (listenBlend > 0.25 || listenDone > 0.2) && privacy < 0.5 && !dragging;
+      const restLeftForMouse = i === 0 && mousing && !useKey && privacy < 0.5 && !dragging && !swatting && !trickPawActive && sig < 0.05 && byeWave < 0.1 && !listening;
+      const wantTuck = !useMouse && !useKey && !restLeftForMouse && !waving && !swatting && !trickPawActive && privacy < 0.5 && !dragging && !listening;
       this.pawTuck[i] = approach(this.pawTuck[i], wantTuck ? 1 : 0, wantTuck ? 7 : 18, dt);
       const tuck = this.pawTuck[i];
 
@@ -836,17 +865,27 @@ export class RongrongCat3D {
         sp.target.lerpVectors(new THREE.Vector3(0.42, 0.90, 0.52), tmpTarget, chaseSwat);
       } else if (isGroom && i === 1) {
         sp.target.set(
-          0.32 + Math.sin(trickTime * 11) * 0.065 * tenv,
-          CAT_HEAD_CY - 0.01 + Math.cos(trickTime * 11) * 0.055 * tenv,
-          0.58,
+          0.24 + Math.sin(trickTime * 11) * 0.055 * tenv,
+          CAT_HEAD_CY - 0.04 + Math.cos(trickTime * 11) * 0.05 * tenv,
+          0.56,
         );
       } else if (isWipe && i === 1) {
-        sp.target.set(0.10 + Math.sin(tu * Math.PI * 2) * 0.16, CAT_HEAD_CY + 0.16, 0.56);
+        sp.target.set(0.08 + Math.sin(tu * Math.PI * 2) * 0.18, CAT_HEAD_CY + 0.24, 0.64);
       } else if (isStretch) {
-        sp.target.set(s * 0.32, 0.12 + stretchUp * 0.24, 0.90 * stretchDown + 0.59 * (1 - stretchDown));
+        sp.target.set(s * 0.34, 0.40 + stretchUp * 0.28, 0.66 * stretchDown + 0.59 * (1 - stretchDown));
       } else if (isKnead) {
         const push = Math.sin(trickTime * 7.5 + i * Math.PI);
         sp.target.set(s * 0.24, 0.30 + push * 0.09 * tenv, 0.72 + Math.max(0, push) * 0.08 * tenv);
+      } else if (isPawClap) {
+        const lift = Math.max(0, Math.sin(trickTime * 11 + i * Math.PI)) * tenv;
+        const clap = Math.sin(trickTime * 11) * tenv;
+        sp.target.set(s * (0.28 + 0.08 * Math.abs(clap)), 0.86 + lift * 0.28, 0.56);
+      } else if (isPounce) {
+        if (tu < 0.58) {
+          sp.target.set(s * 0.44 + pounceWiggle * 0.05, 0.24, 0.72);
+        } else {
+          sp.target.set(s * 0.42, 0.82 + pounceHop * 0.34, 0.66);
+        }
       } else if (waving) {
         const waveOsc = sig > 0.1 ? Math.sin(sigT * 10.5) * 0.13 * sig : Math.sin(now * 12) * 0.12;
         sp.target.set(0.66, CAT_HEAD_CY + 0.06 + waveOsc, 0.42);
@@ -858,33 +897,33 @@ export class RongrongCat3D {
       } else if (useKey && pawTargets && pawTargets[i]) {
         this.catRoot.worldToLocal(tmpTarget.copy(pawTargets[i]));
         sp.target.set(tmpTarget.x, tmpTarget.y + (state.eating ? 0.03 : 0.085), tmpTarget.z);
-      } else if (listenBlend > 0.35 && i === 1 && micHoldWorld) {
-        this.catRoot.worldToLocal(tmpTarget.copy(micHoldWorld));
-        sp.target.copy(tmpTarget);
+      } else if (restLeftForMouse) {
+        sp.target.set(-0.34, 0.28, 0.62);
+      } else if (listening && i === 1) {
+        if (listenDone > 0.25) sp.target.set(0.64, CAT_HEAD_CY + 0.10, 0.42);
+        else sp.target.set(0.52, CAT_HEAD_CY + 0.08 + level * 0.07 + listenLoud * 0.05, 0.44);
+      } else if (listening && i === 0) {
+        sp.target.set(-0.26, 0.66 + level * 0.04, 0.56);
       } else {
         sp.target.set(s * 0.34, 0.34 - (isSleep ? 0.055 : 0) + breath * 0.009, 0.59);
       }
 
-      if (!useMouse && !useKey && !privacy && !dragging && !swatting && !trickPawActive && sig < 0.05 && byeWave < 0.1 && listenBlend < 0.1) {
+      if (!useMouse && !useKey && !restLeftForMouse && !privacy && !dragging && !swatting && !trickPawActive && sig < 0.05 && byeWave < 0.1 && !listening) {
         b.restPaw(sp.target, s, now);
       }
       const pawLocal = sp.step(dt);
-      const shoulder = new THREE.Vector3(s * 0.29 + lean * 0.20, 0.80 - squash * 0.08, 0.10);
+      const shoulder = new THREE.Vector3(s * 0.34 + lean * 0.18, 0.64 - squash * 0.06, 0.22);
       shoulder.x += state.lift * (s * 0.09 + state.swing * 0.14);
-      shoulder.y -= state.lift * 0.08 + b.drop * 0.72;
+      shoulder.y -= state.lift * 0.08 + b.drop * 0.62;
       const flare = (1 - tuck * 0.85) * (1 - state.lift);
-      const c1 = new THREE.Vector3().lerpVectors(shoulder, pawLocal, 0.36).add(
-        new THREE.Vector3(s * (0.14 + 0.10 * flare), -0.05, 0.18),
+      const c1 = new THREE.Vector3().lerpVectors(shoulder, pawLocal, 0.40).add(
+        new THREE.Vector3(s * (0.06 + 0.03 * flare), 0.02 * (1 - state.lift), 0.08),
       );
-      const c2 = new THREE.Vector3().lerpVectors(shoulder, pawLocal, 0.70).add(
-        new THREE.Vector3(s * 0.06 * flare, -0.025, 0.08),
+      const c2 = new THREE.Vector3().lerpVectors(shoulder, pawLocal, 0.74).add(
+        new THREE.Vector3(s * 0.025, -0.01, 0.04),
       );
-
-      // Route the arm out through the side of the chest before bending to the paw.
-      c1.x += s * (0.085 - 0.12 * state.lift);
-      c1.y += 0.1 * (1 - state.lift);
-      c1.z += 0.14 * (1 - state.lift);
-      c2.x += s * 0.075 * (1 - state.lift);
+      const armLen = shoulder.distanceTo(pawLocal);
+      const lenSlim = clamp(0.60 / Math.max(0.46, armLen), 0.88, 1.0);
       this.arms[i].update(
         (u, out) => {
           const m = 1 - u;
@@ -896,17 +935,19 @@ export class RongrongCat3D {
             m2 * m * shoulder.z + 3 * m2 * u * c1.z + 3 * m * u2 * c2.z + u2 * u * pawLocal.z,
           );
         },
-        (u) => mix(0.172, 0.088, smoothstep(0.16, 1, u)),
+        (u) => mix(0.140, 0.110, smoothstep(0.10, 0.92, u)) * lenSlim,
       );
       this.paws[i].position.copy(pawLocal);
-      this.paws[i].scale.set(privacy ? 0.165 : 0.136, privacy ? 0.118 : 0.094, 0.132);
+      const depthComp = clamp(1.0 - Math.max(0, pawLocal.z - 0.58) * 0.16, 0.88, 1.0);
+      this.paws[i].scale.set((privacy ? 0.165 : 0.132) * depthComp, (privacy ? 0.118 : 0.094) * depthComp, 0.128 * depthComp);
       this.paws[i].rotation.y = Math.atan2(pawLocal.x - c2.x, Math.max(0.1, pawLocal.z - c2.z)) * 0.42;
     }
 
     // Tail
-    const tailFreq = 2.6 + (listenBlend * level * 3.2) + (happy * 3.2) + (sig * 3.5) + typingCombo * 3.2 + (hwMode === 'media' ? 2.6 : 0);
+    const tailFreq = 2.6 + (listenBlend * level * 3.2) + (happy * 3.2) + (sig * 3.5) + (isPawClap ? 4.5 : 0) + typingCombo * 3.2 + (hwMode === 'media' ? 2.6 : 0);
     this.tailPhase += dt * tailFreq * (1 - b.loaf * 0.72);
-    const sway = Math.sin(this.tailPhase) * (0.22 + happy * 0.22 + sig * 0.18 + level * 0.16 + typingCombo * 0.12 + (hwMode === 'media' ? 0.14 : 0));
+    const sway = Math.sin(this.tailPhase) * (0.22 + happy * 0.22 + sig * 0.18 + level * 0.16 + typingCombo * 0.12 + (hwMode === 'media' ? 0.14 : 0))
+      + pounceWiggle * 0.48;
     const curl = Math.cos(this.tailPhase * 0.65) * 0.14;
     const t0 = new THREE.Vector3(0.36, 0.22, -0.32);
     const t1 = new THREE.Vector3(0.72 + sway * 0.16, 0.24, -0.32);
