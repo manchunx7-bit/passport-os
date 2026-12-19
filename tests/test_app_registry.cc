@@ -89,7 +89,11 @@ void launcher_ui_refresh_apps(){}
 static passport_app_id_t launcher_selected=APP_ID_COUNT;
 void launcher_ui_select(passport_app_id_t id){launcher_selected=id;}
 void launcher_ui_show(){start();} void launcher_ui_hide(){stop();}
-void launcher_ui_on_key(uint8_t,app_btn_event_t){++keys;}
+static int drawer_steps;
+void launcher_ui_on_key(uint8_t btn,app_btn_event_t event){
+ ++keys;
+ if(event==BTN_EVT_CLICK)drawer_steps+=(btn==BSP_BTN_DOWN)-(btn==BSP_BTN_UP);
+}
 bool wifi_setup_can_leave(){return mock_setup;}
 bool boot_chime_busy(){return mock_chime;}
 static bool feedback_ready=true;
@@ -282,6 +286,24 @@ int main(){
  app_registry_switch_to(APP_ID_MUSE);assert(app_registry_get_active()==APP_ID_MUSE&&mock_restarts==0);
  // Returning to the drawer selects the card of the app just left.
  app_registry_switch_to(APP_ID_LAUNCHER);assert(launcher_selected==APP_ID_MUSE);
+ const int nav_feedback=feedback_count;
+ for(int i=0;i<12;++i){
+  app_registry_dispatch_key(BSP_BTN_UP,BTN_EVT_PRESS,15);
+  assert(drawer_steps==-i-1);
+  app_registry_dispatch_key(BSP_BTN_UP,BTN_EVT_CLICK,15);
+  app_registry_dispatch_key(BSP_BTN_UP,BTN_EVT_RELEASE,2900);
+  assert(drawer_steps==-i-1 && feedback_count==nav_feedback+i+1);
+ }
+ app_registry_dispatch_key(BSP_BTN_DOWN,BTN_EVT_PRESS,1060);
+ app_registry_dispatch_key(BSP_BTN_DOWN,BTN_EVT_LONG,1060);
+ app_registry_dispatch_key(BSP_BTN_DOWN,BTN_EVT_LONG_UP,1060);
+ app_registry_dispatch_key(BSP_BTN_DOWN,BTN_EVT_RELEASE,2900);
+ app_registry_dispatch_key(BSP_BTN_DOWN,BTN_EVT_CLICK,1060);
+ assert(drawer_steps==-10 && feedback_count==nav_feedback+14);
+ app_registry_dispatch_key(BSP_BTN_UP,BTN_EVT_PRESS,15);
+ app_registry_switch_to(APP_ID_HOME);app_registry_switch_to(APP_ID_LAUNCHER);
+ app_registry_dispatch_key(BSP_BTN_UP,BTN_EVT_CLICK,15);
+ assert(drawer_steps==-12);
  app_registry_switch_to(APP_ID_HOME);app_registry_switch_to(APP_ID_XIAOZHI);
  app_registry_switch_to(APP_ID_HOME);app_registry_switch_to(APP_ID_RADIO);
  assert(app_registry_get_active()==APP_ID_RADIO&&mock_restarts==0);

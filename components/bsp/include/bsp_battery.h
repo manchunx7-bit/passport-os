@@ -1,6 +1,6 @@
 // components/bsp/include/bsp_battery.h
 // CellWise CW2017 电量计:I2C 0x63,与 ES8311 共用总线。
-// 原厂万锂 500 mAh 电芯，使用官方 profile2，SOC 直接来自 CW2017。
+// 原厂万锂 500 mAh 电芯，使用官方 profile2。
 #pragma once
 
 #include "esp_err.h"
@@ -13,8 +13,8 @@ extern "C" {
 // 芯片不应答时返回 ESP_ERR_NOT_FOUND —— 上层可据此在 UI 上标记该项不可用。
 esp_err_t bsp_battery_init(void);
 
-// Cached gauge readings, refreshed every 10s by the system monitor. Invalid or
-// contradictory readings return -1; voltage is never converted into a fake SOC.
+// Display SOC from the validated CW2017 cache. Values through 80% are
+// unchanged, 96% and above display as full. Invalid readings return -1.
 int bsp_battery_soc(void);
 void bsp_battery_poll(void);
 

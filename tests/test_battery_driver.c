@@ -47,9 +47,14 @@ int main(void){
  drop_profile=1;profile_writes=0;
  assert(bsp_battery_init()==ESP_OK); // still attached after SOC readiness timeout
  assert(profile_writes==96 && regs[11]==0x94 && regs[0x10]==0x5a && regs[0x5f]==0xb7);
- for(int level=96;level<=100;++level){
-  sample(level,4190);bsp_battery_poll();assert(bsp_battery_soc()==level);
+ const int upper[]={80,81,83,84,85,86,88,89,90,91,93,94,95,96,98,99};
+ unsigned prior_writes=writes;
+ for(int level=0;level<=100;++level){
+  sample(level,level==0?3300:4140);bsp_battery_poll();
+  assert(regs[4]==level && writes==prior_writes);
+  assert(bsp_battery_soc()==(level<80?level:level>=96?100:upper[level-80]));
  }
+ sample(96,4130);bsp_battery_poll();assert(bsp_battery_soc()==100 && bsp_battery_mv()==4130);
  sample(0,4100);bsp_battery_poll();
  assert(regs[8]==7 && (regs[11]&128));
  assert(bsp_battery_soc()==-1 && bsp_battery_mv()==4100);

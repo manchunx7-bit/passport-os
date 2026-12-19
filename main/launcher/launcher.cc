@@ -522,18 +522,17 @@ void update_card_content() {
     ui_pixel_label_set_text(s_next, next ? app_chinese_name(next->id) : "");
 }
 
-// Selection follows physical UP/DOWN: only the icon settles, text stays readable.
-// One 140ms animation, reset to the same resting position even on rapid repeats.
+// Only OK needs a cue while single/double click is being resolved.
 void icon_y_anim(void *obj, int32_t v) { lv_obj_set_y((lv_obj_t *)obj, v); }
 
-void card_nudge(int dir) {
+void card_nudge() {
     if (!s_icon) return;
     lv_anim_delete(s_icon, icon_y_anim);
     lv_anim_t b;
     lv_anim_init(&b);
     lv_anim_set_var(&b, s_icon);
     lv_anim_set_exec_cb(&b, icon_y_anim);
-    lv_anim_set_values(&b, 18 - 6 * dir, 18);
+    lv_anim_set_values(&b, 24, 18);
     lv_anim_set_duration(&b, 140);
     lv_anim_set_path_cb(&b, lv_anim_path_ease_out);
     lv_anim_start(&b);
@@ -671,11 +670,9 @@ void launcher_ui_update_status(void) {
 }
 
 void launcher_ui_on_key(uint8_t btn, app_btn_event_t event) {
-    if (event == BTN_EVT_PRESS && s_icon) {
-        // The ADC has debounced the press. Give feedback while OK single/double
-        // and navigation short/long are still being resolved.
+    if (btn == BSP_BTN_OK && event == BTN_EVT_PRESS && s_icon) {
         bsp_lvgl_lock(-1);
-        card_nudge(btn == BSP_BTN_UP ? 1 : -1);
+        card_nudge();
         bsp_lvgl_unlock();
         return;
     }
@@ -683,15 +680,8 @@ void launcher_ui_on_key(uint8_t btn, app_btn_event_t event) {
     const size_t count = app_registry_get_count();
     if (!count) return;
 
-    if (btn == BSP_BTN_UP && event == BTN_EVT_CLICK) {
-        // Previous app: a short vertical icon cue, with text kept still.
-        s_selected_index = (s_selected_index + count - 1) % count;
-        bsp_lvgl_lock(-1);
-        update_card_content();
-        bsp_lvgl_unlock();
-    } else if (btn == BSP_BTN_DOWN && event == BTN_EVT_CLICK) {
-        // Next app: reverse the same short cue.
-        s_selected_index = (s_selected_index + 1) % count;
+    if ((btn == BSP_BTN_UP || btn == BSP_BTN_DOWN) && event == BTN_EVT_CLICK) {
+        s_selected_index = (s_selected_index + (btn == BSP_BTN_UP ? count - 1 : 1)) % count;
         bsp_lvgl_lock(-1);
         update_card_content();
         bsp_lvgl_unlock();

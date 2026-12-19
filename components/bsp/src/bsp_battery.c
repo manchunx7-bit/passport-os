@@ -284,9 +284,16 @@ done:
     xSemaphoreGive(s_poll_lock);
 }
 
-int bsp_battery_soc(void) { return s_soc; }
+// Some units terminate charging at a reported 96-97%. Scale only the upper
+// display range, leaving the validated cache and low-battery thresholds intact.
+int bsp_battery_soc(void) {
+    const int raw = s_soc;
+    if (raw <= 80) return raw;
+    if (raw >= 96) return 100;
+    return 80 + ((raw - 80) * 20 + 8) / 16;
+}
 int bsp_battery_mv(void) { return s_mv; }
 void bsp_battery_log_status(void) {
-    ESP_LOGI(TAG, "Battery: raw_soc=%d display_soc=%d voltage_mv=%d config=0x%02X alert=0x%02X recovery=%d",
-        s_raw_soc, s_soc, s_mv, s_config, s_alert, s_recovery_attempted);
+    ESP_LOGI(TAG, "Battery: raw_soc=%d display_soc=%d voltage_mv=%d config=0x%02X alert=0x%02X recovery=%d display_full=96",
+        s_raw_soc, bsp_battery_soc(), s_mv, s_config, s_alert, s_recovery_attempted);
 }

@@ -230,6 +230,7 @@ uint8_t idle_level(int64_t now) {
 
 // 长按 OK 强制返回标志
 bool s_ok_long_triggered = false;
+int s_drawer_pressed = -1;
 
 // Keep the last image in the panel while releasing the old LVGL tree. This
 // empty screen exists only to keep LVGL's active pointer valid; never draw it.
@@ -611,6 +612,7 @@ void app_registry_switch_to(passport_app_id_t id) {
     if (id == APP_ID_WIFI && s_active_id != APP_ID_WIFI)
         s_setup_back_target = s_active_id == APP_ID_SETTINGS ? APP_ID_SETTINGS : APP_ID_HOME;
     const passport_app_id_t previous = s_active_id;
+    s_drawer_pressed = -1;
     s_active_id = id;
     // manager 未初始化时只记忆档位,StartStation 后自动生效(见 wifi_manager)
     WifiManager::GetInstance().SetPowerSaveLevel(power_save_level_for(id));
@@ -830,6 +832,18 @@ void app_registry_dispatch_key(uint8_t btn, app_btn_event_t event, uint16_t mv) 
     // it while the input task waits for its cooperative shutdown.
     if (s_pending_target.load() != APP_ID_COUNT) return;
 
+    // Drawer arrows have no long-press action. Navigate on the debounced
+    // press and consume its trailing click, keeping standalone clicks usable.
+    if (source == APP_ID_LAUNCHER && (btn == BSP_BTN_UP || btn == BSP_BTN_DOWN)) {
+        if (event == BTN_EVT_PRESS) {
+            s_drawer_pressed = btn;
+            event = BTN_EVT_CLICK;
+        } else {
+            const bool handled = s_drawer_pressed == btn;
+            s_drawer_pressed = -1;
+            if (handled && event == BTN_EVT_CLICK) return;
+        }
+    }
     const bool click = (btn == BSP_BTN_UP || btn == BSP_BTN_DOWN || btn == BSP_BTN_OK) && event == BTN_EVT_CLICK;
     const auto kind = btn == BSP_BTN_OK ? UI_SFX_CONFIRM : UI_SFX_NAV;
     // Home can defer navigation while its weather worker closes. Acknowledge
