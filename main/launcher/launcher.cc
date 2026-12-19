@@ -522,18 +522,18 @@ void update_card_content() {
     ui_pixel_label_set_text(s_next, next ? app_chinese_name(next->id) : "");
 }
 
-// Only OK needs a cue while single/double click is being resolved.
+// Restart on the new card, without queuing animations behind rapid presses.
 void icon_y_anim(void *obj, int32_t v) { lv_obj_set_y((lv_obj_t *)obj, v); }
 
-void card_nudge() {
+void card_nudge(int offset, uint32_t duration) {
     if (!s_icon) return;
     lv_anim_delete(s_icon, icon_y_anim);
     lv_anim_t b;
     lv_anim_init(&b);
     lv_anim_set_var(&b, s_icon);
     lv_anim_set_exec_cb(&b, icon_y_anim);
-    lv_anim_set_values(&b, 24, 18);
-    lv_anim_set_duration(&b, 140);
+    lv_anim_set_values(&b, 18 + offset, 18);
+    lv_anim_set_duration(&b, duration);
     lv_anim_set_path_cb(&b, lv_anim_path_ease_out);
     lv_anim_start(&b);
 }
@@ -672,7 +672,7 @@ void launcher_ui_update_status(void) {
 void launcher_ui_on_key(uint8_t btn, app_btn_event_t event) {
     if (btn == BSP_BTN_OK && event == BTN_EVT_PRESS && s_icon) {
         bsp_lvgl_lock(-1);
-        card_nudge();
+        card_nudge(6, 140);
         bsp_lvgl_unlock();
         return;
     }
@@ -682,9 +682,8 @@ void launcher_ui_on_key(uint8_t btn, app_btn_event_t event) {
 
     if ((btn == BSP_BTN_UP || btn == BSP_BTN_DOWN) && event == BTN_EVT_CLICK) {
         s_selected_index = (s_selected_index + (btn == BSP_BTN_UP ? count - 1 : 1)) % count;
-        bsp_lvgl_lock(-1);
         update_card_content();
-        bsp_lvgl_unlock();
+        card_nudge(btn == BSP_BTN_UP ? -6 : 6, 170);
     } else if (btn == BSP_BTN_OK) {
         const passport_app_t *app = app_registry_get_by_index(s_selected_index);
         if (app) {

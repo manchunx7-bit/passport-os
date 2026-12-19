@@ -239,6 +239,12 @@ std::atomic<bool> s_building_target{false};
 uint32_t s_handoff_count = 0;
 uint32_t s_handoff_flushes = 0;
 uint32_t s_panel_flushes = 0;
+// Protected by the LVGL lock. Keep the oldest input if several share a frame.
+struct DrawerTiming {
+    int64_t pending_us = 0;
+    unsigned steps = 0, frames = 0, max_flush_ms = 0, max_frame_ms = 0;
+    bool flushing = false;
+} s_drawer_timing;
 // One-shot timing of the first visible frame after each switch (serial log).
 std::atomic<int64_t> s_switch_started_us{0};
 std::atomic<int> s_first_frame_stage{0}; // 0 idle, 1 waiting first flush, 2 waiting refresh end
@@ -271,6 +277,12 @@ void display_refresh_guard(lv_event_t *event) {
         resume_target_refresh(display);
     } else if (code == LV_EVENT_FLUSH_START) {
         ++s_panel_flushes;
+        auto &d = s_drawer_timing;
+        if (d.pending_us && !d.flushing) {
+            d.flushing = true;
+            const unsigned ms = (esp_timer_get_time() - d.pending_us) / 1000;
+            if (ms > d.max_flush_ms) d.max_flush_ms = ms;
+        }
         if (s_handoff_screen && lv_screen_active() == s_handoff_screen) {
             ++s_handoff_flushes;
             ESP_LOGE(TAG, "Unexpected empty handoff flush");
@@ -279,7 +291,15 @@ void display_refresh_guard(lv_event_t *event) {
             ESP_LOGI(TAG, "First target flush: +%lld ms",
                      (long long)((esp_timer_get_time() - s_switch_started_us) / 1000));
         }
-    } else if (code == LV_EVENT_REFR_READY && s_first_frame_stage == 2) {
+    } else if (code == LV_EVENT_REFR_READY && s_drawer_timing.flushing) {
+        auto &d = s_drawer_timing;
+        const unsigned ms = (esp_timer_get_time() - d.pending_us) / 1000;
+        if (ms > d.max_frame_ms) d.max_frame_ms = ms;
+        ++d.frames;
+        d.pending_us = 0;
+        d.flushing = false;
+    }
+    if (code == LV_EVENT_REFR_READY && s_first_frame_stage == 2) {
         s_first_frame_stage = 0;
         ESP_LOGI(TAG, "First target frame drawn: +%lld ms",
                  (long long)((esp_timer_get_time() - s_switch_started_us) / 1000));
@@ -291,6 +311,8 @@ bool begin_screen_handoff() {
     lv_obj_t *screen = lv_obj_create(nullptr);
     if (screen) {
         s_building_target = true;
+        s_drawer_timing.pending_us = 0;
+        s_drawer_timing.flushing = false;
         auto *old_handoff = s_handoff_screen;
         s_handoff_screen = screen;
         lv_obj_set_style_bg_color(screen, lv_color_hex(UI_BG), 0);
@@ -723,12 +745,14 @@ void app_registry_complete_setup(void) {
 }
 
 void app_registry_dispatch_key(uint8_t btn, app_btn_event_t event, uint16_t mv) {
+    const int64_t dispatch_us = esp_timer_get_time();
     // Hold the same lifecycle lock as stop/start while calling app->on_key.
     // Recursive because a key handler may itself request an app switch.
     SwitchGuard guard;
     if (!guard.try_take()) return;
     int64_t now = esp_timer_get_time();
-    ESP_LOGI(TAG, "Dispatch Key: btn=%d, evt=%d, mv=%u, cur_active=%d", btn, event, mv, (int)s_active_id.load());
+    if (s_active_id != APP_ID_LAUNCHER || btn == BSP_BTN_OK)
+        ESP_LOGI(TAG, "Dispatch Key: btn=%d, evt=%d, mv=%u, cur_active=%d", btn, event, mv, (int)s_active_id.load());
 
     // DOUBLE is already resolved from two physical short presses. It may
     // include the waking press and must not be swallowed with its tail.
@@ -846,6 +870,17 @@ void app_registry_dispatch_key(uint8_t btn, app_btn_event_t event, uint16_t mv) 
     }
     const bool click = (btn == BSP_BTN_UP || btn == BSP_BTN_DOWN || btn == BSP_BTN_OK) && event == BTN_EVT_CLICK;
     const auto kind = btn == BSP_BTN_OK ? UI_SFX_CONFIRM : UI_SFX_NAV;
+    if (source == APP_ID_LAUNCHER && click && kind == UI_SFX_NAV) {
+        if (!bsp_lvgl_lock(-1)) return;
+        auto &d = s_drawer_timing;
+        if (!d.pending_us) d.pending_us = dispatch_us;
+        ++d.steps;
+        launcher_ui_on_key(btn, event);
+        resume_target_refresh(lv_display_get_default());
+        bsp_lvgl_unlock();
+        feedback(kind);
+        return;
+    }
     // Home can defer navigation while its weather worker closes. Acknowledge
     // the gesture now; settings must first apply mute and the feedback toggle.
     if (click && source != APP_ID_SETTINGS) feedback(kind);
@@ -968,6 +1003,10 @@ bool app_registry_background_idle(void) {
 
 void app_registry_log_display_state(void) {
     if (!bsp_lvgl_lock(200)) return;
+    ESP_LOGI(TAG, "Drawer: steps=%u frames=%u max_flush_ms=%u max_frame_ms=%u",
+             s_drawer_timing.steps, s_drawer_timing.frames,
+             s_drawer_timing.max_flush_ms, s_drawer_timing.max_frame_ms);
+    if (!s_drawer_timing.pending_us) s_drawer_timing = {};
     ESP_LOGI(TAG, "Display: handoffs=%u placeholder_flushes=%u panel_flushes=%u waiting=%d",
         (unsigned)s_handoff_count, (unsigned)s_handoff_flushes, (unsigned)s_panel_flushes,
         s_handoff_screen && lv_screen_active() == s_handoff_screen);

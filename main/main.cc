@@ -51,7 +51,9 @@ struct KeyMessage {
     uint8_t button;
     app_btn_event_t event;
     uint16_t mv;
+    uint32_t queued_us = static_cast<uint32_t>(esp_timer_get_time());
 };
+static uint32_t s_max_drawer_queue_us;
 
 static constexpr uint8_t kSerialCommand = 0xff;
 static constexpr uint8_t kCompanionWake = 0xfd;
@@ -154,7 +156,7 @@ static void button_task(void *arg) {
         if (samples >= 3 && candidate != stable) {
             const int previous = stable;
             stable = candidate;
-            ESP_LOGI(TAG, "Key Transition: stable=%d (prev=%d), mv=%u", stable, previous, last_mv);
+            ESP_LOGD(TAG, "Key Transition: stable=%d (prev=%d), mv=%u", stable, previous, last_mv);
             if (stable >= 0) {
                 // 按下瞬间 (PRESS)
                 pressed_at = xTaskGetTickCount();
@@ -242,7 +244,23 @@ static void input_task(void *arg) {
                                             pdMS_TO_TICKS(fast ? 20 : prompt ? 100 : 500)) == pdTRUE;
         const bool network_wake = received && msg.button == kCompanionWake;
         if (received && !network_wake) {
-            dispatch_input_message(msg);
+            // Drain a short burst in FIFO order before polling network services.
+            // Never pull a control command or another application's key forward.
+            for (int i = 0; ; ++i) {
+                const bool arrow = msg.button == BSP_BTN_UP || msg.button == BSP_BTN_DOWN;
+                const bool serial_arrow = msg.button == kSerialCommand &&
+                    (msg.mv == '[' || msg.mv == 'u' || msg.mv == 'd');
+                const bool drawer = app_registry_get_active() == APP_ID_LAUNCHER;
+                if (drawer && (arrow || serial_arrow)) {
+                    const uint32_t us = static_cast<uint32_t>(esp_timer_get_time()) - msg.queued_us;
+                    if (us > s_max_drawer_queue_us) s_max_drawer_queue_us = us;
+                }
+                dispatch_input_message(msg);
+                if (!drawer || !arrow || i == 3 || app_registry_get_active() != APP_ID_LAUNCHER ||
+                    xQueuePeek(s_key_queue, &msg, 0) != pdTRUE ||
+                    (msg.button != BSP_BTN_UP && msg.button != BSP_BTN_DOWN) ||
+                    xQueueReceive(s_key_queue, &msg, 0) != pdTRUE) break;
+            }
         }
         device_control::poll();
         app_registry_process_pending_switch();
@@ -340,6 +358,8 @@ static void handle_serial_command(int c) {
         bsp_battery_poll();
         bsp_battery_log_status();
         app_registry_log_display_state();
+        ESP_LOGI(TAG, "Drawer queue: max_us=%u", (unsigned)s_max_drawer_queue_us);
+        s_max_drawer_queue_us = 0;
         ui_sfx_log_diagnostics();
         bsp_memory_dump();
         bsp_memory_dump_recent_failures();

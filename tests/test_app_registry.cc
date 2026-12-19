@@ -287,6 +287,7 @@ int main(){
  // Returning to the drawer selects the card of the app just left.
  app_registry_switch_to(APP_ID_LAUNCHER);assert(launcher_selected==APP_ID_MUSE);
  const int nav_feedback=feedback_count;
+ s_drawer_timing = {};
  for(int i=0;i<12;++i){
   app_registry_dispatch_key(BSP_BTN_UP,BTN_EVT_PRESS,15);
   assert(drawer_steps==-i-1);
@@ -300,6 +301,13 @@ int main(){
  app_registry_dispatch_key(BSP_BTN_DOWN,BTN_EVT_RELEASE,2900);
  app_registry_dispatch_key(BSP_BTN_DOWN,BTN_EVT_CLICK,1060);
  assert(drawer_steps==-10 && feedback_count==nav_feedback+14);
+ assert(s_drawer_timing.steps==14 && s_drawer_timing.pending_us==mock_now);
+ lv_event_t flush{LV_EVENT_FLUSH_START,&mock_display}, ready{LV_EVENT_REFR_READY,&mock_display};
+ mock_now+=5000;display_refresh_guard(&flush);
+ mock_now+=3000;display_refresh_guard(&flush);
+ mock_now+=9000;display_refresh_guard(&ready);
+ assert(s_drawer_timing.max_flush_ms==5 && s_drawer_timing.max_frame_ms==17);
+ assert(s_drawer_timing.frames==1 && !s_drawer_timing.pending_us);
  app_registry_dispatch_key(BSP_BTN_UP,BTN_EVT_PRESS,15);
  app_registry_switch_to(APP_ID_HOME);app_registry_switch_to(APP_ID_LAUNCHER);
  app_registry_dispatch_key(BSP_BTN_UP,BTN_EVT_CLICK,15);
