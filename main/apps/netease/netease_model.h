@@ -8,6 +8,7 @@
 #include "apps/netease/netease_lyrics.h"
 #include "apps/netease/netease_player.h"
 #include "apps/netease/qq_menu.h"
+#include "apps/netease/qq_scan.h"
 #include "audio_workspace.h"
 
 #include <cstddef>
@@ -41,7 +42,11 @@ struct Model {
     char message[64];
     bool can_retry;
     // Login page.
-    char qr_url[176];
+    bool mobile_qq;
+    union {
+        char qr_url[176];
+        qq_scan::Image qq_qr;
+    };
     char login_status[48];
     bool logged_in;
     char nickname[32];

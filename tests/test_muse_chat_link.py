@@ -114,9 +114,18 @@ static bool muse_link_req_send(int64_t id,const void *data,size_t len,bool end,i
     if(id==requests[1].id) { assert(end && len==2 && !memcmp(data,"{}",2)); operation(4); }
     else {
         assert(id==requests[0].id);
-        if(end) operation(5);
+        if(end) {
+            if(len && ((const char*)data)[0]=='{') {
+                assert(strstr(data,"display.draw_url"));
+                assert(strstr(data,"不生成新图"));
+                assert(strstr(data,"原始大图") && strstr(data,"240x320") && strstr(data,"4500") && strstr(data,"fit2.py") && !strstr(data,"192x256"));
+            }
+            operation(5);
+        }
         else if(len>20 && ((const char*)data)[0]=='{') {
-            assert(strstr(data,"\"output_modality\":\"text\"")); operation(2);
+            assert(strstr(data,"\"output_modality\":\"text\""));
+            assert(strstr(data,"\"node_id\":\"homelink-abcdef\""));
+            assert(strstr(data,"\"device\":\"mcu-wearable\"")); operation(2);
         }
     }
     return true;
@@ -276,6 +285,23 @@ static void denied_and_ack(void) {
     assert(s_turn.phase==T_REPLY && s_turn.reconnecting);
     now+=SYNC_TIMEOUT_US+1; pump();
     assert(s_turn.phase==T_IDLE && strstr(s_turn.error,"SYNC INTERRUPTED"));
+    begin(); release(); note_ack(); pump();
+    s_turn.replied=true; s_turn.t_reply=now;
+    strcpy(s_turn.text,"画好了，一只窗台上的奶牛猫，歪着头看着你呢");
+    assert(!muse_chat_picture_due());
+    now+=1199999;
+    assert(!muse_chat_picture_due());
+    now+=2;
+    assert(muse_chat_picture_due());
+    muse_chat_picture_received();
+    assert(!muse_chat_picture_due());
+    s_turn.replied=false;
+    now+=REPLY_TIMEOUT_US+1; pump();
+    assert(s_turn.phase==T_REPLY && !s_turn.error[0]);
+    muse_chat_request_picture();
+    assert(s_turn.phase==T_ACK && !s_turn.picture_received && s_turn.fetching_picture);
+    note_ack(); pump();
+    assert(s_turn.phase==T_REPLY);
     begin(); release(); note_ack(); now+=REPLY_TIMEOUT_US+1; pump();
     assert(s_turn.phase==T_IDLE && strstr(s_turn.error,"NO REPLY"));
     begin(); release(); note_ack(); final("retry","note","Recovered"); assert_replied("Recovered");
@@ -345,8 +371,11 @@ static void large_whole_rows(void) {
     before=allocation_attempts; feed(RX_SUB,200,last,strlen(last),true);
     assert(allocation_attempts==before); assert_replied("Last row");
 }
+const char *muse_chat_node_id(void) { return "homelink-abcdef"; }
 static void text_modality(void) {
-    cJSON *text=cJSON_Parse(MUSE_HATCH_NOTE_HEAD MUSE_HATCH_NOTE_TAIL);
+    char body[CHUNK_BYTES];
+    snprintf(body,sizeof body,MUSE_HATCH_NOTE_HEAD MUSE_HATCH_NOTE_TAIL,muse_chat_node_id());
+    cJSON *text=cJSON_Parse(body);
     assert(text);
     assert(!strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(text,"output_modality")),"text"));
     cJSON_Delete(text);
@@ -514,11 +543,9 @@ int main(int argc,char **argv) {
         c = Path(cls.tmp.name) / 'chat.c'
         c.write_text(code, encoding='utf-8')
         cls.binary = c.with_suffix('')
-        cjson = Path(os.environ.get('IDF_PATH') or '/opt/esp-idf') / 'components/json/cJSON'
-        if not (cjson / 'cJSON.c').is_file():
-            cjson = ROOT / 'tests/vendor/cjson'
+        cjson = Path(os.environ.get('IDF_PATH', '/opt/esp-idf')) / 'components/json/cJSON'
         compiled = subprocess.run([
-            os.environ.get('CC', 'cc'), '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-Wno-deprecated-declarations',
+            os.environ.get('CC', 'cc'), '-std=gnu11', '-Wall', '-Wextra', '-Werror',
             '-I', str(cjson), '-I', str(ROOT / 'tests/muse_mocks'), '-I', str(ROOT / 'components/passport_muse/sdk'),
             '-fsanitize=address,undefined', str(c), str(ROOT / 'components/passport_muse/voice_helpers.c'), str(cjson / 'cJSON.c'), '-o', str(cls.binary)
         ], capture_output=True, text=True)

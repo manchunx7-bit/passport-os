@@ -2,12 +2,81 @@
 #include <cassert>
 #include <string>
 using namespace qq_direct;
+static void test_login() {
+    using namespace qq_scan;
+    assert(status("ptuiCB('66','0','','0','...')") == 66);
+    assert(status("ptuiCB('67','0',") == 67);
+    assert(status("ptuiCB('65','0',") == 65);
+    assert(status("ptuiCB('68','0',") == 68);
+    assert(status("ptuiCB('0','0',") == 0);
+    char link[1280];
+    std::string prefix = "https://ssl.ptlogin2.graph.qq.com/check_sig?";
+    std::string target = prefix + "uin=123&service=ptqrlogin&ptsigx=" + std::string(520,'X') +
+                         "&s_url=https%3A%2F%2Fgraph.qq.com%2Foauth2.0%2Flogin_jump";
+    std::string cb = "ptuiCB('0','0','" + target + "','0','test');";
+    assert(confirmation(cb.c_str(), link) && link == target);
+    char small[512];
+    assert(!confirmation(cb.c_str(), small));
+    assert(!confirmation("ptuiCB('0','0','https://ssl.ptlogin2.graph.qq.com.invalid/check_sig?uin=1','')",link));
+    assert(!confirmation("ptuiCB('0','0','https://ssl.ptlogin2.graph.qq.com/check_sig?uin=x\r\nHost: a','')",link));
+    assert(!confirmation("ptuiCB('66','0','https://ssl.ptlogin2.graph.qq.com/check_sig?uin=x','')",link));
+    assert(status("ptuiCB('','0',") < 0 && status("ptuiCB('0x','0',") < 0);
+    assert(hash33("abc") == 108966 && hash33("abc", 5381) == 193485963);
+    Headers h;
+    assert(h.cookie("qrsig=A-*b_; Secure; HttpOnly", true) && !strcmp(h.sig, "A-*b_"));
+    assert(!h.cookie("qrsig=x\r\ny", true));
+    assert(!h.cookie(("qrsig=" + std::string(200, 'a')).c_str(), true));
+    assert(h.cookie("p_uin=o123; domain=graph.qq.com", false));
+    assert(h.cookie("unused=value, value; HttpOnly", false));
+    assert(h.cookie(("extra=" + std::string(900,'x')).c_str(), false));
+    assert(h.cookie("p_skey=; Max-Age=0", false));
+    assert(h.cookie("p_skey=xyz; HttpOnly", false) && !strcmp(h.skey, "xyz"));
+    assert(!strcmp(h.cookies, "p_uin=o123; p_skey=xyz"));
+    strcpy(h.state, "random");
+    assert(!h.redirect("https://example.com/?state=random&code=ok"));
+    assert(!h.redirect("https://y.qq.com/portal/wx_redirect.html?state=bad&code=ok"));
+    assert(!h.redirect("https://y.qq.com/portal/wx_redirect.html?state=random&code=bad%0A"));
+    assert(h.redirect("https://y.qq.com/portal/wx_redirect.html?login_type=1&surl=https://y.qq.com/&code=test&state=random#"));
+    assert(!strcmp(h.code, "test"));
+    char uid[21], sig[193];
+    const char *query = "pttype=1&uin=123456&ptsigx=test123&ptlang=2052";
+    assert(param(query, "uin", uid, true) && !strcmp(uid, "123456"));
+    assert(param(query, "ptsigx", sig) && !strcmp(sig, "test123"));
+    assert(!param("uin=2b", "uin", uid, true));
+    assert(!param("notuin=123", "uin", uid, true));
+    uint8_t png[58]{};
+    memcpy(png, "\x89PNG\r\n\x1a\n\0\0\0\rIHDR", 16);
+    png[19] = png[23] = 37;
+    png[24] = png[36] = 1;
+    memcpy(png + 37, "IDAT", 4);
+    memcpy(png + 50, "IEND", 4);
+    Image image{};
+    auto inflate = [](const uint8_t *, size_t len, uint8_t *rows, size_t size) {
+        assert(size == 222 && len == 1);
+        for (int i = 0; i < 37; ++i) memset(rows + 6*i + 1, 255, 5);
+        rows[2 * 6 + 1] = 0xdf;
+        return true;
+    };
+    assert(decode(png, sizeof png, image, inflate) && image.side == 37 && image.dark(2, 2));
+    uint8_t canvas[136 * 20];
+    image.paint(canvas, 20, 136);
+    for (int y = 0; y < 136; ++y)
+        for (int x = 0; x < 160; ++x)
+            assert(bool(canvas[y * 20 + x/8] & (128 >> (x%8))) == (x>=18 && x<21 && y>=18 && y<21));
+    for (size_t n = 0; n < sizeof png; ++n) assert(!decode(png, n, image, inflate));
+    png[36] = 255;
+    assert(!decode(png, sizeof png, image, inflate));
+    png[19] = png[23] = 46;
+    png[36] = 1;
+    assert(!decode(png, sizeof png, image, inflate));
+}
 static bool parse(Response &r, const std::string &data) {
     netease::JsonScanner s(Response::field,&r);
     for (char c : data) if (!s.feed(&c,1)) return false;
     return s.complete();
 }
 int main() {
+    test_login();
     Page p{};
     Response r;
     r.page=&p;

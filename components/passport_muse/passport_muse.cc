@@ -14,6 +14,7 @@ extern "C" {
 #include "proxy_route.h"
 }
 #include "noise_control.h"
+#include "muse_picture.h"
 #include "wifi_manager.h"
 #include "bsp_audio.h"
 #include "bsp_memory.h"
@@ -41,6 +42,7 @@ std::atomic<bool> s_connected_event{false};
 std::atomic<bool> s_prepare_event{false};
 std::atomic<const char *> s_connect_detail{"正在重新连接"};
 std::atomic<bool> s_repair{false};
+std::atomic<bool> s_picture_requested{false};
 std::atomic<bool> s_paired{false};
 std::atomic<uint32_t> s_pairing_prompt_generation{0};
 std::atomic<unsigned> s_callbacks{0};
@@ -157,11 +159,6 @@ void agent_name(const char *name) {
     portENTER_CRITICAL(&s_lock);
     muse_hatch_tail_words(name, s_view.name, sizeof(s_view.name));
     portEXIT_CRITICAL(&s_lock);
-}
-cJSON *command(const char *, cJSON *, const char *, noise_ctrl_session_generation_t) {
-    cJSON *out = cJSON_CreateObject();
-    if (out) cJSON_AddStringToObject(out, "error", "Passport OS does not execute remote device commands");
-    return out;
 }
 void send_json(cJSON *obj, uint32_t generation) {
     char *json = cJSON_PrintUnformatted(obj);
@@ -384,6 +381,7 @@ void worker(void *) {
             if (recording) { recording = false; bsp_audio_deinit(); }
             s_pressed = false; previous_press = false;
             muse_hatch_suspend();
+            muse_picture::reset();
             bsp_memory_phase("muse.tls");
             noise_ctrl_prepared();
         }
@@ -408,6 +406,7 @@ void worker(void *) {
             muse_hatch_turn_cancel();
             if (recording) { recording = false; bsp_audio_deinit(); }
             noise_ctrl_disconnect();
+            muse_picture::reset();
             while (s_callbacks && !s_exit) vTaskDelay(pdMS_TO_TICKS(10));
             ble_server_full_shutdown(); link_pairing_reset();
             muse_hatch_stop();
@@ -488,6 +487,12 @@ void worker(void *) {
             if (current.stage == PASSPORT_MUSE_READY) retry_delay = 10000000;
         }
         bool pressed = s_pressed;
+        if ((s_picture_requested.exchange(false) || muse_chat_picture_due()) && !pressed && !recording &&
+            !s_cancel && muse_hatch_ready()) {
+            answer("");
+            view(PASSPORT_MUSE_WORKING, "正在取图");
+            muse_chat_request_picture();
+        }
         if (s_cancel.exchange(false)) {
             pressed = false; s_pressed = false;
             muse_hatch_turn_cancel();
@@ -564,7 +569,15 @@ void worker(void *) {
             WifiManager::GetInstance().SetPowerSaveLevel(WifiPowerSaveLevel::BALANCED);
             capture_wifi = false;
         }
-        if (!recording) vTaskDelay(pdMS_TO_TICKS(30));
+        if (!recording) {
+            if (muse_picture::poll()) {
+                muse_chat_picture_received();
+                passport_muse_snapshot_t current; passport_muse_snapshot(&current);
+                if (current.stage == PASSPORT_MUSE_WORKING || current.turn_error)
+                    view(current.reply_is_answer ? PASSPORT_MUSE_REPLY : PASSPORT_MUSE_READY, "收到图片");
+            }
+            vTaskDelay(pdMS_TO_TICKS(30));
+        }
     }
     muse_hatch_turn_cancel();
     if (recording) bsp_audio_deinit();
@@ -578,8 +591,13 @@ void worker(void *) {
 }
 } // namespace
 
+bool muse_picture::interrupted() {
+    return s_exit || s_pressed || s_cancel || s_repair || !noise_ctrl_is_connected();
+}
+
 extern "C" bool muse_wifi_connected(void) { return WifiManager::GetInstance().IsConnected(); }
 extern "C" bool muse_link_hatch_linked(void) { return s_paired; }
+extern "C" const char *muse_chat_node_id(void) { return s_node; }
 extern "C" bool muse_link_req_ready(void) { return noise_ctrl_is_connected(); }
 extern "C" int64_t muse_link_req_open(const char *v, const char *p, const char *const *h, bool e, muse_link_req_cb cb, void *ctx) {
     return noise_ctrl_req_open(v, p, h, e, cb, ctx);
@@ -639,7 +657,7 @@ extern "C" esp_err_t passport_muse_start(void) {
     config_get_str("sdk_token", s_sdk_token, sizeof(s_sdk_token));
     if (!noise_ctrl_initialized()) {
         noise_ctrl_init(s_node, "Passport OS", status);
-        noise_ctrl_set_agent_name_cb(agent_name); noise_ctrl_set_command_cb(command);
+        noise_ctrl_set_agent_name_cb(agent_name); noise_ctrl_set_command_cb(muse_picture::command);
     }
     if (!noise_ctrl_initialized()) { view(PASSPORT_MUSE_ERROR, "内存不足，请返回重试"); return ESP_ERR_NO_MEM; }
     TaskHandle_t task = nullptr;
@@ -657,8 +675,10 @@ extern "C" esp_err_t passport_muse_start(void) {
 extern "C" bool passport_muse_stop(void) {
     s_exit = true;
     muse_proxy_cancel();
+    s_picture_requested = false;
     // The owner exits cooperatively; never kill a task holding codec/TLS locks.
     while (s_worker_running.load()) vTaskDelay(pdMS_TO_TICKS(10));
+    muse_picture::reset();
     // worker() has disconnected and joined Home Link, so callbacks can no
     // longer reference the per-session chat scratch area.
     muse_hatch_stop();
@@ -667,6 +687,7 @@ extern "C" bool passport_muse_stop(void) {
     return !ble_server_is_started();
 }
 extern "C" void passport_muse_key(bool pressed, bool cancel) { s_pressed = pressed; if (cancel) s_cancel = true; }
+extern "C" void passport_muse_request_picture(void) { s_picture_requested = true; }
 extern "C" void passport_muse_confirm(void) {
     if (s_active && !s_worker_running) { passport_muse_stop(); passport_muse_start(); }
     else s_confirm = true;

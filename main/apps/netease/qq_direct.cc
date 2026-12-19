@@ -9,13 +9,15 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "mbedtls/platform_util.h"
+#include "miniz.h"
 #include "nvs.h"
 #include <ctime>
 #include <memory>
+#include <strings.h>
 namespace qq_direct {
 namespace {
 constexpr char kNamespace[] = "qq_music";
-constexpr char kAccount[] = "wx_v1";
+constexpr char kAccount[] = "wx_v1"; // Both providers return the same music account. Keep existing NVS data.
 struct Account {
     char uid[24]{}, key[256]{}, encrypted[128]{};
     ~Account() { mbedtls_platform_zeroize(this, sizeof(*this)); }
@@ -64,6 +66,7 @@ struct Session {
         if (client)
             esp_http_client_cleanup(client);
         mbedtls_platform_zeroize(buf, sizeof buf);
+        mbedtls_platform_zeroize(url, sizeof url);
         mbedtls_platform_zeroize(post, sizeof post);
         mbedtls_platform_zeroize(cookie, sizeof cookie);
     }
@@ -72,8 +75,25 @@ inline bool token(const char *s, size_t len) {
     return len && strspn(s, "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-") == len;
 }
 // Search is a plain-HTTP GET whose JSON is scanned like Catalog.
-enum Step { Create, Poll, Exchange, Catalog, Search };
-static bool request(Session &x, Step step, bool (*cancel)()) {
+enum Step { Create, Poll, Exchange, Catalog, Search, QqCreate, QqPoll, QqCheck, QqAuthorize };
+struct QqLogin {
+    qq_scan::Headers headers;
+    qq_scan::Image image{};
+    Step step{};
+    int http = 0;
+    bool valid = true;
+    ~QqLogin() { mbedtls_platform_zeroize(this, sizeof *this); }
+    static esp_err_t event(esp_http_client_event_t *e) {
+        if (e->event_id != HTTP_EVENT_ON_HEADER || !e->header_key || !e->header_value) return ESP_OK;
+        auto &q = *static_cast<QqLogin *>(e->user_data);
+        if ((q.step == QqCreate || q.step == QqCheck) && !strcasecmp(e->header_key, "Set-Cookie"))
+            q.valid &= q.headers.cookie(e->header_value, q.step == QqCreate);
+        if (q.step == QqAuthorize && !strcasecmp(e->header_key, "Location"))
+            q.valid &= q.headers.redirect(e->header_value);
+        return ESP_OK;
+    }
+};
+static bool request(Session &x, Step step, bool (*cancel)(), QqLogin *qq = nullptr, size_t *bytes = nullptr) {
     if (cancel() || heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) < 20 * 1024 ||
         esp_get_free_heap_size() < 44 * 1024)
         return false;
@@ -83,12 +103,19 @@ static bool request(Session &x, Step step, bool (*cancel)()) {
     auto c = reuse ? x.client : nullptr;
     if (!c) {
         esp_http_client_config_t cfg{};
-        cfg.url = x.url;
+        // The provider's original check_sig URL can exceed the regular 512-byte URL buffer.
+        cfg.url = step == QqCheck ? x.post : x.url;
         cfg.disable_auto_redirect = true;
         cfg.crt_bundle_attach = esp_crt_bundle_attach;
         cfg.timeout_ms = 5000;
         cfg.buffer_size = 1024;
-        cfg.buffer_size_tx = 1024;
+        cfg.buffer_size_tx = step == QqAuthorize || step == QqCheck ? 1536 : 1024;
+        if (qq) {
+            qq->step = step;
+            qq->http = 0;
+            cfg.event_handler = QqLogin::event;
+            cfg.user_data = qq;
+        }
         c = esp_http_client_init(&cfg);
         if (!c)
             return false;
@@ -100,10 +127,22 @@ static bool request(Session &x, Step step, bool (*cancel)()) {
     } else if (esp_http_client_set_url(c, x.url) != ESP_OK) {
         return false;
     }
-    esp_http_client_set_header(c, "Referer",
-                               step >= Exchange ? "https://y.qq.com/" : "https://open.weixin.qq.com/");
+    const char *referer = step == QqAuthorize ? "https://graph.qq.com/" :
+                          qq ? "https://xui.ptlogin2.qq.com/" :
+                          step >= Exchange ? "https://y.qq.com/" : "https://open.weixin.qq.com/";
+    esp_http_client_set_header(c, "Referer", referer);
     int len = 0;
-    if (step == Exchange || step == Catalog) {
+    if (step == QqPoll || step == QqAuthorize) {
+        if (esp_http_client_set_header(c, "Cookie", step == QqPoll ? x.cookie : qq->headers.cookies) != ESP_OK) {
+            esp_http_client_cleanup(c);
+            return false;
+        }
+        if (step == QqAuthorize) {
+            esp_http_client_set_method(c, HTTP_METHOD_POST);
+            esp_http_client_set_header(c, "Content-Type", "application/x-www-form-urlencoded");
+            len = strlen(x.post);
+        }
+    } else if (step == Exchange || step == Catalog) {
         esp_http_client_set_method(c, HTTP_METHOD_POST);
         esp_http_client_set_header(c, "Content-Type", "application/json");
         if (step != Catalog || !x.cookie[0]) {
@@ -136,6 +175,12 @@ static bool request(Session &x, Step step, bool (*cancel)()) {
             size = esp_http_client_fetch_headers(c);
         } while (size == -ESP_ERR_HTTP_EAGAIN && active());
         status = esp_http_client_get_status_code(c);
+        if (step == QqCheck || step == QqAuthorize) {
+            qq->http = status;
+            ok = size >= 0 && (status == 302 || status == 303 || (step == QqCheck && status == 200)) &&
+                 qq->valid && (step == QqCheck ? qq->headers.skey[0] : qq->headers.code[0]);
+            break;
+        }
         if (size < 0 || status != 200)
             break;
         while (active() && total < 512 * 1024) {
@@ -192,18 +237,20 @@ static bool request(Session &x, Step step, bool (*cancel)()) {
         esp_http_client_cleanup(c);
     if (scan)
         ok = ok && scanner.complete();
+    if (bytes) *bytes = total;
+    if (qq) ok = ok && qq->valid;
     ESP_LOGI("qq_direct", "step=%d status=%d ok=%d bytes=%u heap=%u stack=%u", int(step), status, ok,
              unsigned(total), unsigned(esp_get_free_heap_size()), unsigned(uxTaskGetStackHighWaterMark(nullptr)));
     return ok;
 }
-static bool exchange(Session &x, const char *code, bool (*cancel)()) {
+static bool exchange(Session &x, const char *code, bool (*cancel)(), bool mobile_qq = false) {
     if (strlen(code) > 128 || !token(code, strlen(code)))
         return false;
     strcpy(x.url, kService);
-    snprintf(
-        x.post, sizeof x.post,
-        R"({"comm":{"ct":24,"cv":4747474,"platform":"yqq.json","chid":"0","uin":"0","g_tk":5381,"g_tk_new_20200303":5381,"format":"json","inCharset":"utf-8","outCharset":"utf-8","notice":0,"need_new_code":1,"tmeLoginType":1},"req_0":{"module":"music.login.LoginServer","method":"Login","param":{"code":"%s","strAppid":"wx48db31d50e334801"}}})",
-        code);
+    snprintf(x.post, sizeof x.post,
+        R"({"comm":{"ct":24,"cv":4747474,"platform":"yqq.json","chid":"0","uin":"0","g_tk":5381,"g_tk_new_20200303":5381,"format":"json","inCharset":"utf-8","outCharset":"utf-8","notice":0,"need_new_code":1,"tmeLoginType":%d},"req_0":{"module":"%s","method":"%s","param":{"code":"%s"%s}}})",
+        mobile_qq ? 2 : 1, mobile_qq ? "QQConnectLogin.LoginServer" : "music.login.LoginServer",
+        mobile_qq ? "QQLogin" : "Login", code, mobile_qq ? "" : R"(,"strAppid":"wx48db31d50e334801")");
     if (cancel() || !request(x, Exchange, cancel))
         return false;
     std::unique_ptr<cJSON, decltype(&cJSON_Delete)> root(cJSON_Parse(x.buf), cJSON_Delete);
@@ -231,6 +278,81 @@ static bool exchange(Session &x, const char *code, bool (*cancel)()) {
         mbedtls_platform_zeroize(key->valuestring, strlen(key->valuestring));
     return valid;
 }
+
+bool inflate_qr(const uint8_t *data, size_t size, uint8_t *rows, size_t expected) {
+    std::unique_ptr<tinfl_decompressor> d(new (std::nothrow) tinfl_decompressor);
+    if (!d) return false;
+    tinfl_init(d.get());
+    size_t n = expected;
+    return tinfl_decompress(d.get(), data, &size, rows, rows, &n,
+                            TINFL_FLAG_PARSE_ZLIB_HEADER | TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF) ==
+               TINFL_STATUS_DONE && n == expected;
+}
+
+const char *authorize_qq(Session &x, QqLogin &q, Cancelled cancel) {
+    if (!qq_scan::confirmation(x.buf, x.post)) return "QQ 确认链接无效";
+    if (!request(x, QqCheck, cancel, &q)) {
+        ESP_LOGW("qq_direct", "check http=%d valid=%d session=%d", q.http, q.valid, q.headers.skey[0] != 0);
+        if (q.http <= 0) return "QQ 确认连接失败";
+        if (q.http >= 400) return "QQ 未接受登录确认";
+        return q.valid ? "QQ 未返回登录信息" : "QQ 登录信息异常";
+    }
+    auto &h = q.headers;
+    snprintf(h.state, sizeof h.state, "%08x%08x%08x%08x", unsigned(esp_random()), unsigned(esp_random()),
+             unsigned(esp_random()), unsigned(esp_random()));
+    strcpy(x.url, "https://graph.qq.com/oauth2.0/authorize");
+    snprintf(x.post, sizeof x.post,
+        "response_type=code&client_id=100497308&redirect_uri=https%%3A%%2F%%2Fy.qq.com%%2Fportal%%2F"
+        "wx_redirect.html%%3Flogin_type%%3D1%%26surl%%3Dhttps%%3A%%2F%%2Fy.qq.com%%2F"
+        "&scope=get_user_info%%2Cget_app_friends&state=%s&switch=&from_ptlogin=1&src=1&update_auth=1"
+        "&openapi=1010_1030&g_tk=%u&auth_time=%lld&ui=%08x-%04x-4%03x-8%03x-%04x%08x",
+        h.state, qq_scan::hash33(h.skey, 5381), static_cast<long long>(time(nullptr)) * 1000,
+        unsigned(esp_random()), unsigned(esp_random() & 65535), unsigned(esp_random() & 4095),
+        unsigned(esp_random() & 4095), unsigned(esp_random() & 65535), unsigned(esp_random()));
+    if (!request(x, QqAuthorize, cancel, &q)) return "QQ 授权失败";
+    return exchange(x, h.code, cancel, true) ? nullptr : "QQ 音乐登录失败";
+}
+
+const char *login_qq(Session &x, Cancelled cancel, Update update) {
+    std::unique_ptr<QqLogin> q(new (std::nothrow) QqLogin);
+    if (!q) return "内存不足";
+    snprintf(x.url, sizeof x.url,
+        "https://ssl.ptlogin2.qq.com/ptqrshow?appid=716027609&e=2&l=M&s=1&d=72&v=4&daid=383"
+        "&pt_3rd_aid=100497308&t=0.%u", unsigned(esp_random()));
+    size_t n;
+    if (!request(x, QqCreate, cancel, q.get(), &n) || !q->headers.sig[0])
+        return "QQ 取码失败";
+    if (!qq_scan::decode(reinterpret_cast<const uint8_t *>(x.buf), n, q->image, inflate_qr))
+        return "QQ 二维码无效";
+    update(nullptr, &q->image, false);
+    snprintf(x.cookie, sizeof x.cookie, "qrsig=%s", q->headers.sig);
+    const unsigned token = qq_scan::hash33(q->headers.sig);
+    const auto end = esp_timer_get_time() + 180000000;
+    unsigned failures = 0;
+    while (!cancel() && esp_timer_get_time() < end) {
+        for (int i = 0; i < 15 && !cancel(); ++i) vTaskDelay(pdMS_TO_TICKS(100));
+        snprintf(x.url, sizeof x.url,
+            "https://ssl.ptlogin2.qq.com/ptqrlogin?u1=https%%3A%%2F%%2Fgraph.qq.com%%2Foauth2.0%%2Flogin_jump"
+            "&ptqrtoken=%u&ptredirect=0&h=1&t=1&g=1&from_ui=1&ptlang=2052&action=0-0-%lld"
+            "&js_ver=20102616&js_type=1&pt_uistyle=40&aid=716027609&daid=383&pt_3rd_aid=100497308&has_onekey=1",
+            token, static_cast<long long>(time(nullptr)) * 1000);
+        if (!request(x, QqPoll, cancel, q.get())) {
+            if (++failures >= 5) return "QQ 连接失败";
+            continue;
+        }
+        failures = 0;
+        const int state = qq_scan::status(x.buf);
+        switch (state) {
+        case 0: return authorize_qq(x, *q, cancel);
+        case 65: return "二维码已过期";
+        case 66:
+        case 67: update(nullptr, &q->image, state == 67); break;
+        case 68: return "QQ 已取消";
+        default: return "QQ 未授权";
+        }
+    }
+    return "二维码已过期";
+}
 } // namespace
 bool signed_in() {
     Account a;
@@ -239,10 +361,11 @@ bool signed_in() {
 bool logout() {
     return save(nullptr);
 }
-const char *login(Cancelled cancel, Update update) {
+const char *login(bool mobile_qq, Cancelled cancel, Update update) {
     std::unique_ptr<Session> x(new (std::nothrow) Session);
     if (!x)
         return "内存不足";
+    if (mobile_qq) return login_qq(*x, cancel, update);
     strcpy(x->url,
            "https://open.weixin.qq.com/connect/"
            "qrconnect?appid=wx48db31d50e334801&redirect_uri=https%3A%2F%2Fy.qq.com%2Fportal%2Fwx_redirect.html%"
@@ -253,7 +376,7 @@ const char *login(Cancelled cancel, Update update) {
         return "微信取码失败";
     char link[100];
     snprintf(link, sizeof link, "https://open.weixin.qq.com/connect/confirm?uuid=%s", x->id);
-    update(link, false);
+    update(link, nullptr, false);
     ESP_LOGI("qq_direct", "QR ready");
     auto end = esp_timer_get_time() + 180000000;
     bool scanned = false;
@@ -292,7 +415,7 @@ const char *login(Cancelled cancel, Update update) {
             return "微信未授权";
         if (state == 404)
             scanned = true;
-        update(link, scanned);
+        update(link, nullptr, scanned);
         for (int i = 0; i < 6 && !cancel(); i++)
             vTaskDelay(pdMS_TO_TICKS(100));
     }

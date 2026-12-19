@@ -1292,17 +1292,20 @@ void qq_play_requested() {
 
 // Reuse the music worker and the existing QR view. Back invalidates late replies.
 void qq_login(uint16_t generation) {
+    bool mobile_qq;
     {
         Guard g;
         if (!g.ok || model().qq_menu.generation != generation || model().page_id != Page::Login) return;
+        mobile_qq = model().mobile_qq;
         s_browse_cancel.store(false);
     }
-    const char *error = qq_direct::login(browse_cancelled, [](const char *link, bool scanned) {
+    const char *error = qq_direct::login(mobile_qq, browse_cancelled, [](const char *link, const qq_scan::Image *image, bool scanned) {
         Guard g;
         if (!g.ok || browse_cancelled() || model().page_id != Page::Login) return;
         Model &m = model();
-        std::snprintf(m.qr_url, sizeof(m.qr_url), "%s", link);
-        std::snprintf(m.login_status, sizeof(m.login_status), "%s", scanned ? "已扫码，请在微信确认" : "等待微信扫码");
+        if (image) m.qq_qr = *image;
+        else std::snprintf(m.qr_url, sizeof(m.qr_url), "%s", link);
+        std::snprintf(m.login_status, sizeof(m.login_status), "%s", scanned ? "已扫码，请在手机上确认" : "等待扫码");
         app_registry_keep_awake();
     });
     Guard g;
@@ -1328,7 +1331,7 @@ void music_task(void *) {
         if (s_intent && model().logged_in) qq_play_requested();  // voice wins over a staged Studio track
         else if (model().qq_url[0]) play_qq_session();
         else if (!model().logged_in) qq_login(0);
-        // A voice request made while logged out runs once the WeChat login succeeds.
+        // A voice request made while logged out runs once either login succeeds.
         if (s_intent && model().logged_in) qq_play_requested();
     } else {
         const UBaseType_t priority = uxTaskPriorityGet(nullptr);
@@ -1346,7 +1349,10 @@ void music_task(void *) {
         s_interrupt.store(false, std::memory_order_release);
         if (!model().qq) dispatch(c);
         else if (c.cmd == Cmd::OpenList) qq_catalog_command(c.arg);
-        else if (c.cmd == Cmd::Login) qq_login(c.arg);
+        else if (c.cmd == Cmd::Login) {
+            qq_login(c.arg);
+            if (s_intent && model().logged_in) qq_play_requested();
+        }
     }
     s_task_running.store(false, std::memory_order_release);
     xSemaphoreGive(s_stopped);
@@ -1515,7 +1521,8 @@ void qq_request_login(Model &m) {
     s_browse_cancel.store(true);
     xQueueReset(s_queue);
     m.page_id = Page::Login;
-    m.qr_url[0] = 0;
+    if (m.mobile_qq) m.qq_qr = {};
+    else m.qr_url[0] = 0;
     m.can_retry = false;
     std::snprintf(m.login_status, sizeof(m.login_status), "正在获取登录码");
     post(Cmd::Login, ++m.qq_menu.generation, true);
@@ -1637,7 +1644,10 @@ void app_on_key(uint8_t btn, app_btn_event_t event, uint16_t) {
     switch (m.page_id) {
     case Page::Message:
         if (m.qq) {
-            if (click && btn == BSP_BTN_OK && m.qq_menu.confirm_logout) {
+            if (click && (btn == BSP_BTN_UP || btn == BSP_BTN_DOWN) && m.can_retry && s_retry == Cmd::Login) {
+                m.mobile_qq = !m.mobile_qq;
+                qq_request_login(m);
+            } else if (click && btn == BSP_BTN_OK && m.qq_menu.confirm_logout) {
                 if (qq_direct::logout()) {
                     m.logged_in = false;
                     m.qq_menu = QqMenu{};
@@ -1660,7 +1670,10 @@ void app_on_key(uint8_t btn, app_btn_event_t event, uint16_t) {
         }
         break;
     case Page::Login:
-        if (click && btn == BSP_BTN_OK) {
+        if (m.qq && click && (btn == BSP_BTN_UP || btn == BSP_BTN_DOWN)) {
+            m.mobile_qq = !m.mobile_qq;
+            qq_request_login(m);
+        } else if (click && btn == BSP_BTN_OK) {
             if (m.qq) qq_back(m);
             else post(Cmd::SkipLogin);
         }

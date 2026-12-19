@@ -53,7 +53,7 @@ static const char *TAG = "muse_chat_link";
 #define TEXT_MAX 1024                   /* reply text kept for the captions */
 #define EV_TEXT 72
 #define SEND_WAIT_MS 200               /* the press queues the pre-roll all at once */
-#define REPLY_TIMEOUT_US 60000000
+#define REPLY_TIMEOUT_US 150000000
 #define SYNC_RETRY_US 2000000
 #define SYNC_TIMEOUT_US 60000000
 #define CHAIN_MAX 4                    /* recent assistant parents, plus the ACK IDs */
@@ -130,7 +130,7 @@ typedef struct {
     uint32_t seen_hash[2];
     int64_t t_end, t_reply, t_retry, t_disconnected;
     bool reconnecting;
-    bool heard, replied;
+    bool heard, replied, picture_received, fetching_picture;
     bool after_note;
     char error[EV_TEXT];                /* why the turn failed, repeated at the release */
     char text[TEXT_MAX];
@@ -627,7 +627,7 @@ static void pump(void)
     }
     /* There is no task-complete signal in a short reply. Keep subscribing until
      * a new voice turn, explicit cancellation, or leaving the application. */
-    if (!s_turn.replied && now - s_turn.t_end > REPLY_TIMEOUT_US) {
+    if (!s_turn.replied && !s_turn.picture_received && now - s_turn.t_end > REPLY_TIMEOUT_US) {
         fail(receive_oom ? "REPLY OUT OF MEMORY" : skipped_big ? "REPLY EVENT TOO LARGE" : early_evicted ? "REPLY BUFFER LIMIT - TRY AGAIN" : "NO REPLY FROM MUSE");
     }
 }
@@ -750,8 +750,12 @@ void muse_hatch_turn_begin(void)
         fail("OUT OF MEMORY");
         return;
     }
-    if (!request(RX_NOTE, "POST", "/chat/stream", true, false)
-        || !muse_link_req_send(s_stream[RX_NOTE], MUSE_HATCH_NOTE_HEAD, sizeof(MUSE_HATCH_NOTE_HEAD) - 1, false, SEND_WAIT_MS)) {
+    // Use the same locally generated homelink-xxxxxx ID as link.register.
+    const char *node = muse_chat_node_id();
+    int head = snprintf(s_turn.chunk, CHUNK_BYTES, MUSE_HATCH_NOTE_HEAD, node);
+    if (!node[0] || head <= 0 || head >= CHUNK_BYTES ||
+        !request(RX_NOTE, "POST", "/chat/stream", true, false)
+        || !muse_link_req_send(s_stream[RX_NOTE], s_turn.chunk, head, false, SEND_WAIT_MS)) {
         send_fail("CAN'T REACH MUSE");
         return;
     }
@@ -804,6 +808,51 @@ void muse_hatch_turn_end(void)
     s_turn.chunk = NULL;
     s_turn.t_end = esp_timer_get_time();
     s_turn.phase = T_ACK;
+}
+
+bool muse_chat_picture_due(void)
+{
+    if (!s_turn_mem || !s_mem || s_turn.phase != T_REPLY || !s_turn.replied ||
+        s_turn.fetching_picture || s_turn.picture_received || s_turn.reconnecting ||
+        esp_timer_get_time() - s_turn.t_reply < 1200000) return false;
+    const char *t = s_turn.text;
+    return !strncmp(t, "画好了", strlen("画好了")) ||
+           !strncmp(t, "给你画好了", strlen("给你画好了")) ||
+           !strncmp(t, "我画好了", strlen("我画好了")) ||
+           !strncmp(t, "图片已生成", strlen("图片已生成")) ||
+           !strncmp(t, "图已生成", strlen("图已生成"));
+}
+
+void muse_chat_request_picture(void)
+{
+    if (!muse_hatch_ready()) return;
+    end_turn();
+    xQueueReset(s_events);
+    memset(&s_turn, 0, sizeof(s_turn));
+    s_turn.fetching_picture = true;
+    char body[640];
+    int n = snprintf(body, sizeof(body),
+        "{\"node_id\":\"%s\",\"output_modality\":\"text\",\"message\":\""
+        "把最近一张图片显示在本机，不生成新图。对最近一张图的原始大图运行 python3 ~/passport/fit2.py，"
+        "不存在就先按 display.draw_url 说明创建（240x320、不超过4500字节，不复用缩略图）。"
+        "把输出的那一整行原样完整复制为 url 调用 display.draw_url，不要外链、不要上传。\"}",
+        muse_chat_node_id());
+    if (n <= 0 || (size_t)n >= sizeof(body) ||
+        !request(RX_SUB, "POST", "/chat/subscribe", true, false) ||
+        !muse_link_req_send(s_stream[RX_SUB], "{}", 2, true, SEND_WAIT_MS) ||
+        !request(RX_NOTE, "POST", "/chat/stream", true, false) ||
+        !muse_link_req_send(s_stream[RX_NOTE], body, n, true, SEND_WAIT_MS)) {
+        send_fail("CAN'T REACH MUSE");
+        return;
+    }
+    s_turn.t_end = esp_timer_get_time();
+    s_turn.phase = T_ACK;
+}
+
+void muse_chat_picture_received(void)
+{
+    if (s_turn_mem && (s_turn.phase == T_REPLY || s_turn.phase == T_ACK))
+        s_turn.picture_received = true;
 }
 
 void muse_hatch_turn_cancel(void)

@@ -1,5 +1,5 @@
 idf_component_register(
-    SRCS "passport_muse.cc" "config_store.c" "compat.c" "voice_helpers.c"
+    SRCS "passport_muse.cc" "muse_picture.cc" "config_store.c" "compat.c" "voice_helpers.c"
          "sdk/ble_server.c" "sdk/link_pairing.c" "sdk/muse_pairing_memory.cpp"
          "sdk/pairing_signer_policy.c" "sdk/pairing_transcript.c"
          "sdk/vm_api.c" "sdk/noise_control.cpp" "sdk/stack_monitor.c" "sdk/http_proxy.c"
@@ -40,6 +40,6 @@ if(NOT MUSE_DEFAULT_PROXY_PORT MATCHES "^[0-9]+$")
 endif()
 configure_file("sdk/muse_proxy_defaults.h.in" "muse_proxy_defaults.h" @ONLY)
 target_compile_definitions(${COMPONENT_LIB} PRIVATE
-    CONFIG_MUSE_ENABLED=1 CONFIG_HOMEHUB_TUNNEL=0
+    CONFIG_MUSE_ENABLED=1 CONFIG_HOMEHUB_TUNNEL=0 PASSPORT_MUSE_IMAGES=1
     CONFIG_HOMEHUB_SHOW_AGENT_NAME=1 CONFIG_HOMEHUB_DISPLAY_COMMANDS=0
     CONFIG_HOMEHUB_PAIRING_AUTH_EPOCH=0)

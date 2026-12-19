@@ -38,6 +38,7 @@ esp_err_t passport_muse_start(void);
 bool passport_muse_stop(void);
 void passport_muse_key(bool pressed, bool cancel);
 void passport_muse_confirm(void);
+void passport_muse_request_picture(void);
 // Explicit long-DOWN recovery. Clears only Muse account pairing, preserving
 // SDK token, system Wi-Fi and the user's profile.
 void passport_muse_repair(void);

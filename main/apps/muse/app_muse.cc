@@ -7,6 +7,12 @@
 #include "ui_pixel.h"
 #include "wifi_manager.h"
 #include "muse_avatar_frames.h"
+#include "picture_decoder.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "src/libs/tjpgd/tjpgd.h"
+#include "src/misc/cache/instance/lv_image_cache.h"
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
 
@@ -26,6 +32,53 @@ int s_frame, s_layout, s_from_size, s_from_y, s_from_status, s_size, s_y, s_stat
 uint16_t s_level;
 uint32_t s_repair_armed_until;
 static const lv_image_colorkey_t kTransparent = {{0,0,0},{0,0,0}};
+
+// Only compressed bytes survive the transfer. All LVGL references and the
+// three-entry history are protected by the display lock.
+lv_image_dsc_t pictures[3]{};
+unsigned picture_count, picture_at, picture_bytes;
+lv_obj_t *viewer, *photo, *hint;
+uint32_t hint_until, notice_until;
+const char *notice;
+
+void dismiss() {
+    if (viewer) lv_obj_delete(viewer);
+    muse_view::detach();
+    viewer = photo = hint = nullptr;
+}
+void discard_oldest() {
+    auto &item = pictures[--picture_count];
+    lv_image_cache_drop(&item);
+    picture_bytes -= item.data_size;
+    std::free(const_cast<uint8_t *>(item.data));
+    item = {};
+}
+void show(unsigned index) {
+    if (!viewer) {
+        viewer = lv_obj_create(s_screen);
+        lv_obj_remove_style_all(viewer);
+        lv_obj_set_size(viewer, 240, 320);
+        lv_obj_set_style_bg_color(viewer, lv_color_black(), 0);
+        lv_obj_set_style_bg_opa(viewer, LV_OPA_COVER, 0);
+        photo = lv_image_create(viewer);
+        hint = ui_pixel_label(viewer, "", &buddy_font_16, UI_TEXT);
+        lv_obj_set_style_bg_color(hint, lv_color_black(), 0);
+        lv_obj_set_style_bg_opa(hint, LV_OPA_COVER, 0);
+        lv_obj_align(hint, LV_ALIGN_BOTTOM_MID, 0, -5);
+    }
+    picture_at = index;
+    if (muse_view::reader || esp_get_free_heap_size() >= sizeof(muse_view::Reader) + 14*1024)
+        muse_view::attach(&pictures[index]);
+    lv_image_set_src(photo, &pictures[index]);
+    lv_obj_center(photo);
+    char text[72];
+    snprintf(text, sizeof text, "%u/%u  %s确定返回", picture_count-index, picture_count,
+             picture_count > 1 ? "上下切换  " : "");
+    ui_pixel_label_set_text(hint, text);
+    lv_obj_remove_flag(hint, LV_OBJ_FLAG_HIDDEN);
+    hint_until = lv_tick_get() + 1800;
+    app_registry_keep_awake();
+}
 
 lv_obj_t *label(const char *text, int y, int height, uint32_t color) {
     auto *o = ui_pixel_label(s_screen, text, &buddy_font_16, color);
@@ -107,6 +160,10 @@ int avatar_frame(const passport_muse_snapshot_t &state, uint32_t now) {
 void refresh() {
     if (!s_screen || !app_registry_screen_is_on()) return;
     uint32_t now = lv_tick_get();
+    if (viewer) {
+        if ((int32_t)(now - hint_until) >= 0) visible(hint, false);
+        return;
+    }
     passport_muse_snapshot_t state; passport_muse_snapshot(&state);
     bool changed = !s_started || state.stage != s_stage;
     if (changed) { s_stage = state.stage; s_stage_at = now; s_clock_at = now - 1000; s_level = 0; }
@@ -177,6 +234,17 @@ void refresh() {
         }
         ui_pixel_label_set_text(s_detail, detail); s_clock_at = now;
     }
+    if (state.stage == PASSPORT_MUSE_READY || state.stage == PASSPORT_MUSE_REPLY)
+        action = picture_count ? "下键看图 · 长按下取图" :
+                 showing_reply && s_page_count > 1 ? "确定翻页 · 下键取图" : "上键说话 · 下键取图";
+    if (state.stage == PASSPORT_MUSE_WORKING && !strcmp(state.detail, "正在取图")) status = "正在接收图片";
+    else if (state.stage == PASSPORT_MUSE_WORKING && !state.reply_is_answer &&
+             (strstr(state.reply, "画一") || strstr(state.reply, "帮我画") ||
+              strstr(state.reply, "生成图片") || strstr(state.reply, "绘制")))
+        status = "正在绘制";
+    if (notice && (int32_t)(notice_until-now) > 0 && !strcmp(notice, "正在收图"))
+        status = "正在接收图片";
+    if (notice && (int32_t)(notice_until-now) > 0) action = notice;
     ui_pixel_label_set_text(s_action, action);
     int layout = showing_reply ? 2 : guidance ? 1 : 0;
     if (!s_started) {
@@ -250,6 +318,21 @@ void stop() {
     }
 }
 void key(uint8_t button, app_btn_event_t event, uint16_t) {
+    if (bsp_lvgl_lock(-1)) {
+        bool handled = viewer != nullptr;
+        if (handled && event == BTN_EVT_CLICK) {
+            if (button == BSP_BTN_OK) dismiss();
+            else if (button == BSP_BTN_UP) show((picture_at + 1) % picture_count);
+            else if (button == BSP_BTN_DOWN) show((picture_at + picture_count - 1) % picture_count);
+        } else if (!handled && button == BSP_BTN_DOWN && (event == BTN_EVT_CLICK || event == BTN_EVT_LONG) &&
+                   (s_stage == PASSPORT_MUSE_READY || s_stage == PASSPORT_MUSE_REPLY)) {
+            if (picture_count && event == BTN_EVT_CLICK) show(0);
+            else passport_muse_request_picture();
+            handled = true;
+        }
+        bsp_lvgl_unlock();
+        if (handled) return;
+    }
     if (button == BSP_BTN_UP) {
         if (event == BTN_EVT_PRESS) passport_muse_key(true, false);
         if (event == BTN_EVT_RELEASE) passport_muse_key(false, false);
@@ -278,6 +361,89 @@ void key(uint8_t button, app_btn_event_t event, uint16_t) {
         } else passport_muse_confirm();
     }
 }
+}
+// Run a bounded decode on the Muse worker before acknowledging the command.
+// The LVGL memory decoder then renders individual MCU blocks as needed.
+extern const char muse_picture_damaged[];  // defined by passport_muse
+const char *muse_show_picture(const uint8_t *data, size_t length, unsigned w, unsigned h) {
+    struct Reader { const uint8_t *data; size_t remaining; } src{data, length};
+    auto input = [](JDEC *jd, uint8_t *dest, size_t count) -> size_t {
+        auto *r = static_cast<Reader *>(jd->device);
+        if (count > r->remaining) count = r->remaining;
+        if (dest) memcpy(dest, r->data, count);
+        r->data += count;
+        r->remaining -= count;
+        return count;
+    };
+    auto check = [](JDEC *, void *, JRECT *) -> int { return 1; };
+    static constexpr char low_memory[] =
+        "Device memory low; run python3 ~/passport/fit2.py IMAGE 3500 and send that once, still 240x320";
+    auto *work = std::malloc(4096);
+    if (!work) return low_memory;
+    JDEC decoder{};
+    JRESULT rc = jd_prepare(&decoder, input, work, 4096, &src);
+    if (rc == JDR_OK && (decoder.width != w || decoder.height != h)) rc = JDR_FMT1;
+    if (rc == JDR_OK) rc = jd_decomp(&decoder, check, 0);
+    std::free(work);
+    // Headers already passed, so a failure here is almost always base64 that
+    // was mistyped inside the entropy-coded data.
+    if (rc != JDR_OK) {
+        ESP_LOGW("muse_picture", "JPEG decode failed: rc=%d bytes=%u", int(rc), unsigned(length));
+        return muse_picture_damaged;
+    }
+    if (!bsp_lvgl_lock(500)) return "Display busy; retry once";
+    if (!s_screen || !s_timer) {
+        bsp_lvgl_unlock();
+        return "Muse screen closed; do not resend";
+    }
+    // Make room before copying: an old and a new full-screen JPEG may not
+    // both fit, and the newly requested picture matters more.
+    dismiss();
+    while (picture_count >= 3 || picture_bytes + length > 12 * 1024) discard_oldest();
+    auto *copy = esp_get_free_heap_size() < length + 18 * 1024 ? nullptr :
+                 static_cast<uint8_t *>(std::malloc(length));
+    if (!copy) {
+        bsp_lvgl_unlock();
+        return low_memory;
+    }
+    memcpy(copy, data, length);
+    for (unsigned i = picture_count; i; --i) {
+        lv_image_cache_drop(&pictures[i-1]);
+        pictures[i] = pictures[i-1];
+    }
+    auto &item = pictures[0];
+    item = {};
+    item.header.magic = LV_IMAGE_HEADER_MAGIC;
+    item.header.cf = LV_COLOR_FORMAT_RAW;
+    item.header.w = w;
+    item.header.h = h;
+    item.data = copy;
+    item.data_size = length;
+    picture_count++;
+    picture_bytes += length;
+    notice = nullptr;
+    show(0);
+    app_registry_request_wake();
+    bsp_lvgl_unlock();
+    return nullptr;
+}
+void muse_picture_notice(const char *message) {
+    if (!bsp_lvgl_lock(200)) return;
+    notice = message;
+    notice_until = lv_tick_get() + 4000;
+    bsp_lvgl_unlock();
+}
+void muse_close_picture() {
+    if (!bsp_lvgl_lock(-1)) return;
+    dismiss();
+    bsp_lvgl_unlock();
+}
+void muse_clear_pictures() {
+    if (!bsp_lvgl_lock(-1)) return;
+    dismiss();
+    while (picture_count) discard_oldest();
+    notice = nullptr;
+    bsp_lvgl_unlock();
 }
 extern const passport_app_t g_muse_app = {
     .id = APP_ID_MUSE, .name = "Muse", .en_name = "MUSE", .desc = "语音交给你的 Muse",

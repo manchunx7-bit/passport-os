@@ -39,8 +39,14 @@ void muse_hatch_chat_connect(void);
 void muse_hatch_chat_forget(void);
 
 /* A voice note is a POST /chat/stream body: NOTE_HEAD, a base64 WAV, NOTE_TAIL. */
+const char *muse_chat_node_id(void);
+void muse_chat_picture_received(void);
+void muse_chat_request_picture(void);
+bool muse_chat_picture_due(void);
 #define MUSE_HATCH_NOTE_HEAD \
-    "{\"message\":\"\",\"output_modality\":\"text\",\"items\":[{\"type\":\"file\"," \
+    "{\"node_id\":\"%s\",\"device\":\"mcu-wearable\",\"message\":\"按语音要求回答。仅当用户要求画图或看图时，在本轮直接调用本机 display.draw_url 显示结果，" \
+    "画图时生成竖版、主体大而居中、背景简洁的扁平插画，再按 display.draw_url 说明用 ~/passport/fit2.py 处理。" \
+    "先发图再简短回复，图片数据不要写在文字里。\",\"output_modality\":\"text\",\"items\":[{\"type\":\"file\"," \
     "\"mime_type\":\"audio/wav\",\"filename\":\"voice_note.wav\",\"data_base64\":\""
 #define MUSE_HATCH_NOTE_TAIL "\"}]}"
 #define MUSE_HATCH_WAV_HEADER 44

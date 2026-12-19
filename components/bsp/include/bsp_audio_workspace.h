@@ -21,7 +21,7 @@ inline std::uint8_t *aux() { return storage + kRealtimeBytes; }
 // which the launcher's Muse heap gate accounts for. Radio is heap-tight, so
 // the slot stays.
 namespace network_buffer {
-enum class Use { None, MuseTls, RadioFifo };
+enum class Use { None, MuseTls, RadioFifo, MusePicture };
 alignas(16) inline std::uint8_t storage[9 * 1024];
 inline std::atomic<Use> owner{Use::None};
 inline bool acquire(Use use) {

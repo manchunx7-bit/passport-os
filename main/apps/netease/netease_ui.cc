@@ -1,5 +1,6 @@
 // NetEase music screens: message, QR login, playlist/track lists, player.
 #include "apps/netease/netease_ui.h"
+#include "src/misc/cache/instance/lv_image_cache.h"
 
 #include "app_fonts.h"
 #include "apps/netease/netease_lyrics.h"
@@ -60,7 +61,11 @@ struct Snapshot {
     char content[176]{};
     char status[48]{};
     char foot[64]{};
-    char rows[kVisibleRows][128]{};
+    bool mobile_qq{};
+    union {
+        char rows[kVisibleRows][128]{};
+        qq_scan::Image qq_qr;
+    };
     uint8_t row_count = 0;
     int8_t selected = -1;
     int8_t playing = -1;
@@ -214,7 +219,9 @@ void snapshot(Model &m, Snapshot &v, uint32_t now) {
         return;
     }
     if (m.page_id == Page::Login) {
-        std::snprintf(v.content, sizeof(v.content), "%s", m.qr_url);
+        v.mobile_qq = m.qq && m.mobile_qq;
+        if (v.mobile_qq) v.qq_qr = m.qq_qr;
+        else std::snprintf(v.content, sizeof(v.content), "%s", m.qr_url);
         std::snprintf(v.status, sizeof(v.status), "%s", m.login_status);
         return;
     }
@@ -235,7 +242,7 @@ void snapshot(Model &m, Snapshot &v, uint32_t now) {
         if (menu.page) {
             std::snprintf(v.subtitle, sizeof(v.subtitle), "%s · 第 %u 页", menu.title(), unsigned(menu.page));
         } else {
-            std::snprintf(v.subtitle, sizeof(v.subtitle), "%s", menu.choosing_filter ? menu.title() : m.logged_in ? "音乐首页 · 微信已登录" : "音乐首页");
+            std::snprintf(v.subtitle, sizeof(v.subtitle), "%s", menu.choosing_filter ? menu.title() : m.logged_in ? "音乐首页 · 已登录" : "音乐首页");
         }
         if (total == 0) {
             v.row_count = 1;
@@ -250,7 +257,7 @@ void snapshot(Model &m, Snapshot &v, uint32_t now) {
             } else if (!menu.page) {
                 std::snprintf(v.rows[r], sizeof(v.rows[r]), "%s", index == kQqCategoryCount
                               ? (m.logged_in ? "退出登录" : "扫码登录") : kQqCategories[index].label);
-                // Personal lists say up front that they need the WeChat login.
+                // Personal lists say up front that they need a login.
                 if (index < kQqCategoryCount && !m.logged_in && qq_personal(kQqCategories[index].kind))
                     std::strncat(v.rows[r], " · 登录", sizeof(v.rows[r]) - std::strlen(v.rows[r]) - 1);
             } else if (index < menu.rows.count) {
@@ -356,10 +363,19 @@ void render_meter() {
     if (changed) lv_obj_invalidate(s_meter);
 }
 
+void drop_qr();
+
 void render_login(const Snapshot &v) {
+    if (v.qq) ui_pixel_label_set_text(s_login_hint, v.mobile_qq ? "用手机 QQ 扫码登录" : "用微信扫码登录 QQ 音乐");
     uint32_t hash = 2166136261u;
-    for (const char *p = v.content; *p; ++p) hash = (hash ^ static_cast<uint8_t>(*p)) * 16777619u;
-    if (v.content[0] && (!s_qr || hash != s_qr_hash)) {
+    const bool ready = v.mobile_qq ? v.qq_qr.side != 0 : v.content[0] != 0;
+    if (v.mobile_qq) {
+        for (uint8_t byte : v.qq_qr.rows) hash = (hash ^ byte) * 16777619u;
+    } else {
+        for (const char *p = v.content; *p; ++p) hash = (hash ^ static_cast<uint8_t>(*p)) * 16777619u;
+    }
+    if (!ready) drop_qr();
+    else if (!s_qr || hash != s_qr_hash) {
         if (!s_qr) {
             s_qr = lv_qrcode_create(s_login_group);
             lv_qrcode_set_size(s_qr, 136);
@@ -371,10 +387,21 @@ void render_login(const Snapshot &v) {
             // group offset that text()/box() also subtract.
             lv_obj_set_pos(s_qr, (240 - 136) / 2, (v.qq ? 31 : 36) - 27);
         }
-        if (lv_qrcode_update(s_qr, v.content, std::strlen(v.content)) == LV_RESULT_OK) s_qr_hash = hash;
+        if (v.mobile_qq) {
+            auto *buf = lv_canvas_get_draw_buf(s_qr);
+            if (buf && buf->header.cf == LV_COLOR_FORMAT_I1 && buf->header.w == 136 && buf->header.h == 136) {
+                lv_canvas_set_palette(s_qr, 0, lv_color_to_32(lv_color_hex(0xffffff), LV_OPA_COVER));
+                lv_canvas_set_palette(s_qr, 1, lv_color_to_32(lv_color_hex(0), LV_OPA_COVER));
+                v.qq_qr.paint(buf->data + 8, buf->header.stride, buf->header.w); // skip two palette entries
+                lv_image_cache_drop(buf);
+                lv_obj_invalidate(s_qr);
+                s_qr_hash = hash;
+            }
+        } else if (lv_qrcode_update(s_qr, v.content, std::strlen(v.content)) == LV_RESULT_OK) s_qr_hash = hash;
     }
     ui_pixel_label_set_text(s_login_status, v.status);
-    footer(v.qq ? "确定跳过，浏览歌曲" : "确定跳过，先听排行榜", "长按确定返回");
+    if (v.qq) footer(v.mobile_qq ? "上下切换到微信扫码" : "上下切换到 QQ 扫码", "确定跳过 · 长按确定返回");
+    else footer("确定跳过，先听排行榜", "长按确定返回");
 }
 
 void drop_qr() {

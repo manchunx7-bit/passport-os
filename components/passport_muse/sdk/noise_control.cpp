@@ -1332,7 +1332,35 @@ static char *build_register_json(void) {
         cJSON_GetObjectItem(commands, "device.discover"), "timeout_ms", 90000);
 #endif
 
-#if CONFIG_HOMEHUB_DISPLAY_COMMANDS
+#if defined(PASSPORT_MUSE_IMAGES)
+    cJSON *image = cJSON_CreateObject();
+    cJSON_AddItemToObject(image, "url", string_param(
+        "Prefer data:image/jpeg;base64,... over this Link. Alternatively a public "
+        "direct HTTP(S) URL, default port, no redirects."));
+    // A saved script keeps the agent from rewriting or improvising the recipe.
+    // Native 240x320 is never upscaled on the device, so never go smaller.
+    // The agent copies the base64 into the call by hand, which dominates the
+    // time and corrupts large payloads (8 KB failed; 6 KB and below arrived).
+    // Bump the script name whenever the recipe changes.
+    add_command(commands, "display.draw_url",
+                "Show a picture on the 240x320 colour screen. Run python3 ~/passport/fit2.py IMAGE "
+                "with the original full-resolution file, never a thumbnail. If the script is "
+                "missing, first save exactly this as ~/passport/fit2.py:\n"
+                "import sys,io,base64\n"
+                "from PIL import Image\n"
+                "L=int(sys.argv[2]) if len(sys.argv)>2 else 4500\n"
+                "im=Image.open(sys.argv[1]).convert('RGB');im.thumbnail((240,320),Image.LANCZOS)\n"
+                "lo,hi,d=5,95,None\n"
+                "while lo<=hi:\n"
+                " q=(lo+hi)//2;b=io.BytesIO();im.save(b,'JPEG',quality=q,optimize=True)\n"
+                " if b.tell()<=L:d,lo=b.getvalue(),q+1\n"
+                " else:hi=q-1\n"
+                "print('data:image/jpeg;base64,'+base64.b64encode(d or b.getvalue()).decode())\n"
+                "Pass its single output line as url, copied exactly and completely. "
+                "Never shrink below 240x320.",
+                image, nullptr);
+    add_command(commands, "display.show_animation", "Return to chat.", nullptr, nullptr);
+#elif CONFIG_HOMEHUB_DISPLAY_COMMANDS
     int disp_w, disp_h;
     if (led_status_display_info(&disp_w, &disp_h)) {
         // The agent prepares images from this, so it states the bit depth

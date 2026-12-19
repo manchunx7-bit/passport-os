@@ -3,6 +3,7 @@
 #include "netease_json.h"
 #include "netease_lyrics.h"
 #include "qq_catalog.h"
+#include "qq_scan.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -202,8 +203,8 @@ struct Response {
 
 bool signed_in();
 bool logout();
-using Update = void (*)(const char *link, bool scanned);
-const char *login(Cancelled cancel, Update update);
+using Update = void (*)(const char *link, const qq_scan::Image *image, bool scanned);
+const char *login(bool mobile_qq, Cancelled cancel, Update update);
 const char *fetch(Kind kind, const char *id, unsigned page, Page &out, Cancelled cancel);
 // Lyrics, when given, ride on the song detail request; they are left empty if unavailable.
 // duration (optional) receives the song length in seconds, 0 if unknown.

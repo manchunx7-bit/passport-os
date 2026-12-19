@@ -17,7 +17,7 @@ inline constexpr QqCategory kQqCategories[] = {
     {"猜你喜欢", qq_catalog::Kind::Guess}
 };
 inline constexpr unsigned kQqCategoryCount = sizeof(kQqCategories) / sizeof(kQqCategories[0]);
-// Lists that need the WeChat login.
+// Lists that need a QQ Music login.
 inline bool qq_personal(qq_catalog::Kind kind) {
     return kind == qq_catalog::Kind::Favorites || kind == qq_catalog::Kind::Playlists ||
            kind == qq_catalog::Kind::Guess;
