@@ -8,6 +8,7 @@
  */
 
 import * as THREE from '../vendor/three.module.min.js';
+import { buildBotAntenna, buildBotHalo, buildSakuraFlower } from './pet_plush.js';
 import { Spring1D, Spring3D, approach, clamp, makeSoftShadowTexture, mix, smoothstep } from './pet_props.js';
 
 const PALM_RADIUS_Y = 0.115;
@@ -60,43 +61,75 @@ function makeCatEarPodGeo() {
 export const XIAOZHI_SKIN_PRESETS = {
   cyber: {
     shell: '#1D2430',
+    shellEmissive: '#0B121E',
     bezel: '#344154',
     pod: '#273140',
     foot: '#262E3C',
     hand: '#2E3A4D',
     accent: '#34E8B0',
     eye: '#34E8B0',
+    eyeTop: '#107E68',
+    eyeBottom: '#A6FFE0',
     earGlow: '#38BDF8',
+    bgGlow: 'rgba(52, 232, 176, 0.14)',
+    eqCols: ['#34D399', '#38BDF8', '#A78BFA'],
+    starEye: false,
+    lashFlick: false,
+    prop: 'earRings',
   },
   snow: {
     shell: '#F2F5FA',
+    shellEmissive: '#000000',
     bezel: '#D4DFEE',
     pod: '#E2E9F4',
     foot: '#C7D3E6',
     hand: '#E8EFF8',
     accent: '#38BDF8',
-    eye: '#38BDF8',
+    eye: '#4CC9FF',
+    eyeTop: '#1A76C8',
+    eyeBottom: '#BFF2FF',
     earGlow: '#60A5FA',
+    bgGlow: 'rgba(96, 165, 250, 0.15)',
+    eqCols: ['#60A5FA', '#38BDF8', '#BAE6FD'],
+    starEye: true,
+    lashFlick: false,
+    prop: 'halo',
   },
   amber: {
     shell: '#241E1B',
+    shellEmissive: '#160E09',
     bezel: '#4A3C32',
     pod: '#362B25',
     foot: '#2E2520',
     hand: '#3E3129',
     accent: '#FFB84D',
     eye: '#FFB84D',
+    eyeTop: '#A85C0E',
+    eyeBottom: '#FFF0A8',
     earGlow: '#FF8A3D',
+    bgGlow: 'rgba(255, 184, 77, 0.14)',
+    eqCols: ['#F59E0B', '#FBBF24', '#FDE68A'],
+    starEye: false,
+    lashFlick: false,
+    prop: 'antenna',
   },
   sakura: {
     shell: '#F7DCE7',
+    shellEmissive: '#000000',
     bezel: '#E7B9CB',
     pod: '#EFC6D6',
     foot: '#DFB2C3',
     hand: '#F1C8D8',
     accent: '#FF6B9D',
-    eye: '#FF6B9D',
+    eye: '#FF7EB0',
+    eyeTop: '#A82658',
+    eyeBottom: '#FFD4E6',
     earGlow: '#F472B6',
+    bgGlow: 'rgba(244, 114, 182, 0.15)',
+    eqCols: ['#F472B6', '#FB7185', '#FDE047'],
+    starEye: true,
+    lashFlick: true,
+    prop: 'sakura',
   },
 };
 
@@ -127,7 +160,7 @@ export class XiaozhiBot3D {
     this.botRoot.add(this.bodyPivot);
 
     // Stubby rounded ceramic feet
-    this.footMat = new THREE.MeshStandardMaterial({ color: this._skin.foot, roughness: 0.36, metalness: 0.14 });
+    this.footMat = new THREE.MeshStandardMaterial({ color: this._skin.foot, roughness: 0.28, metalness: 0.14 });
     this.feet = [];
     for (const s of [-1, 1]) {
       const foot = new THREE.Mesh(new THREE.CapsuleGeometry(0.108, 0.10, 8, 16), this.footMat);
@@ -146,8 +179,10 @@ export class XiaozhiBot3D {
     const bodyGeo = makeRoundedChassisGeo(1.16, 1.14, 0.76, 0.36, 0.13);
     this.bodyMat = new THREE.MeshStandardMaterial({
       color: this._skin.shell,
-      roughness: 0.34,
+      roughness: 0.24,
       metalness: 0.12,
+      emissive: new THREE.Color(this._skin.shellEmissive),
+      emissiveIntensity: 0.35,
     });
     this.chassisMesh = new THREE.Mesh(bodyGeo, this.bodyMat);
     this.bodyPivot.add(this.chassisMesh);
@@ -157,17 +192,23 @@ export class XiaozhiBot3D {
     const bezelGeo = makeRoundedChassisGeo(1.08, 0.92, 0.08, 0.28, 0.045);
     this.bezelMat = new THREE.MeshStandardMaterial({
       color: this._skin.bezel,
-      roughness: 0.28,
+      roughness: 0.24,
       metalness: 0.42,
     });
     const bezel = new THREE.Mesh(bezelGeo, this.bezelMat);
     bezel.position.set(0, 0.01, 0.45);
     this.bodyPivot.add(bezel);
 
-    // Cute rounded cat-ear acoustic pods on top!
+    // Cute rounded cat-ear acoustic pods on top + cyber/sakura ear accents!
     this.earPodsTop = [];
     const catEarGeo = makeCatEarPodGeo();
-    this.earShellMat = new THREE.MeshStandardMaterial({ color: this._skin.shell, roughness: 0.34, metalness: 0.12 });
+    this.earShellMat = new THREE.MeshStandardMaterial({
+      color: this._skin.shell,
+      roughness: 0.24,
+      metalness: 0.12,
+      emissive: new THREE.Color(this._skin.shellEmissive),
+      emissiveIntensity: 0.35,
+    });
     this.earGlowMat = new THREE.MeshBasicMaterial({ color: this._skin.earGlow });
     const innerEarShape = new THREE.Shape();
     innerEarShape.moveTo(-0.072, 0.0);
@@ -188,6 +229,49 @@ export class XiaozhiBot3D {
       this.earPodsTop.push({ group: ear, s });
       this._regHit(outer, 'head');
     }
+
+    // Signature per-finish 3D hardware accents + clickable spring hitboxes
+    const invMat = new THREE.MeshBasicMaterial({ visible: false });
+
+    this.earRingsGroup = new THREE.Group();
+    const cuffMat = new THREE.MeshBasicMaterial({ color: '#38BDF8' });
+    for (const [cy, cr] of [[0.01, 0.072], [0.09, 0.060]]) {
+      const cuff = new THREE.Mesh(new THREE.TorusGeometry(cr, 0.015, 8, 22), cuffMat);
+      cuff.position.set(0.112, cy, 0.042);
+      cuff.rotation.set(0.32, 0.28, -0.42);
+      this.earRingsGroup.add(cuff);
+    }
+    const ringsHit = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 8), invMat);
+    ringsHit.position.set(0.11, 0.05, 0.04);
+    this.earRingsGroup.add(ringsHit);
+    this._regHit(ringsHit, 'head_prop');
+    this.earPodsTop[1].group.add(this.earRingsGroup);
+
+    this.sakuraGroup = buildSakuraFlower();
+    this.sakuraGroup.position.set(0.032, 0.045, 0.115);
+    this.sakuraGroup.rotation.set(0.05, 0.25, -0.22);
+    this.sakuraGroup.scale.setScalar(0.92);
+    const sakuraHit = new THREE.Mesh(new THREE.SphereGeometry(0.15, 8, 8), invMat);
+    this.sakuraGroup.add(sakuraHit);
+    this._regHit(sakuraHit, 'head_prop');
+    this.earPodsTop[1].group.add(this.sakuraGroup);
+
+    this.haloGroup = buildBotHalo('#7DD3FC');
+    this.haloGroup.position.set(0, 0.94, 0.0);
+    this.haloGroup.rotation.x = 0.08;
+    const haloHit = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 8), invMat);
+    haloHit.scale.set(1.2, 0.45, 1.0);
+    this.haloGroup.add(haloHit);
+    this._regHit(haloHit, 'head_prop');
+    this.bodyPivot.add(this.haloGroup);
+
+    this.antennaGroup = buildBotAntenna('#D9A84E', '#FFB84D');
+    this.antennaGroup.position.set(0, 0.70, -0.02);
+    const antHit = new THREE.Mesh(new THREE.SphereGeometry(0.17, 8, 8), invMat);
+    antHit.position.set(0, 0.14, 0);
+    this.antennaGroup.add(antHit);
+    this._regHit(antHit, 'head_prop');
+    this.bodyPivot.add(this.antennaGroup);
 
     // Dynamic 512x440 curved visor screen
     this.screenCanvas = document.createElement('canvas');
@@ -237,7 +321,6 @@ export class XiaozhiBot3D {
     this.bodyPivot.add(glass);
 
     // Interactive hit zones
-    const invMat = new THREE.MeshBasicMaterial({ visible: false });
     const headHit = new THREE.Mesh(new THREE.SphereGeometry(0.55, 10, 8), invMat);
     headHit.position.set(0, 0.45, 0.12);
     this.bodyPivot.add(headHit);
@@ -268,7 +351,7 @@ export class XiaozhiBot3D {
       pod.add(cap, ring);
       this.bodyPivot.add(pod);
       this.sidePods.push({ group: pod, s });
-      this._regHit(cap, 'head');
+      this._regHit(cap, 'charm');
     }
 
     // Floating ceramic pill-mitt hands
@@ -285,7 +368,7 @@ export class XiaozhiBot3D {
     this.gazeX = 0;
     this.gazeY = 0;
     this.liftBlend = 0;
-    this.handMat = new THREE.MeshStandardMaterial({ color: this._skin.hand, roughness: 0.28, metalness: 0.14 });
+    this.handMat = new THREE.MeshStandardMaterial({ color: this._skin.hand, roughness: 0.22, metalness: 0.14 });
     this.palmLedMat = new THREE.MeshBasicMaterial({ color: this._skin.accent });
 
     for (let i = 0; i < 2; i++) {
@@ -312,7 +395,10 @@ export class XiaozhiBot3D {
     this.tiltSpring = new Spring1D(0, 3.5, 0.62);
     this.nodSpring = new Spring1D(0, 5.2, 0.52);
     this.squashSpring = new Spring1D(0, 4.4, 0.52);
+    this.headPropSpring = new Spring1D(0, 6.2, 0.24);
+    this.podSpring = new Spring1D(0, 6.8, 0.28);
     this.bars = new Array(13).fill(0);
+    this.setSkin('cyber');
   }
 
   setSkin(skinId) {
@@ -320,12 +406,18 @@ export class XiaozhiBot3D {
     this._skin = p;
     this._skinId = XIAOZHI_SKIN_PRESETS[skinId] ? skinId : 'cyber';
     this.bodyMat.color.set(p.shell);
+    this.bodyMat.emissive.set(p.shellEmissive);
     this.earShellMat.color.set(p.shell);
+    this.earShellMat.emissive.set(p.shellEmissive);
     this.bezelMat.color.set(p.bezel);
     this.podMat.color.set(p.pod);
     this.footMat.color.set(p.foot);
     this.handMat.color.set(p.hand);
     this.earGlowMat.color.set(p.earGlow);
+    this.earRingsGroup.visible = p.prop === 'earRings';
+    this.sakuraGroup.visible = p.prop === 'sakura';
+    this.haloGroup.visible = p.prop === 'halo';
+    this.antennaGroup.visible = p.prop === 'antenna';
   }
 
   _regHit(mesh, zone) {
@@ -377,6 +469,15 @@ export class XiaozhiBot3D {
     this.squashSpring.v = clamp(this.squashSpring.v + impulse, -1.8, 1.8);
   }
 
+  pokeHeadProp() {
+    this.headPropSpring.v = clamp(this.headPropSpring.v + (Math.random() > 0.5 ? 7.5 : -7.5), -10, 10);
+    this.triggerNod(0.24);
+  }
+
+  pokeCharm() {
+    this.podSpring.v = clamp(this.podSpring.v + (Math.random() > 0.5 ? 6.5 : -6.5), -8, 8);
+  }
+
   strikePaw(pawIdx) {
     this.keyAge[pawIdx] = 0;
   }
@@ -399,30 +500,40 @@ export class XiaozhiBot3D {
     const H = 440;
     const {
       mode, level, listenBlend, blink, happy, angry, curious, dizzy, dizzyPhase, boop, privacy, hwMode,
+      trick = '', trickTime = -1, trickDur = 0, melt = 0,
     } = state;
+    const tu = trick && trickTime >= 0 && trickDur > 0 ? clamp(trickTime / trickDur, 0, 1) : -1;
+    const isReboot = trick === 'reboot' && tu >= 0;
+    const isRebootLoad = isReboot && tu < 0.54;
+    const isRebootWink = isReboot && tu >= 0.54;
+    const isDJ = trick === 'dj' && tu >= 0;
+    const isSpin = trick === 'spin360' && tu >= 0;
 
     ctx.fillStyle = '#0E121A';
     ctx.fillRect(0, 0, W, H);
 
     const bg = ctx.createRadialGradient(256, 190, 20, 256, 190, 240);
-    bg.addColorStop(0, hwMode === 'low_battery' ? 'rgba(255, 92, 92, 0.14)' : 'rgba(56, 189, 248, 0.12)');
+    bg.addColorStop(0, hwMode === 'low_battery' ? 'rgba(255, 92, 92, 0.16)' : this._skin.bgGlow);
     bg.addColorStop(1, 'rgba(14, 18, 26, 0)');
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, W, H);
 
+    const isDefaultMood = !(angry > 0.35 || hwMode === 'low_battery' || curious > 0.35);
     const eyeCol = angry > 0.35 ? '#FF6B35'
       : hwMode === 'low_battery' ? '#FF5C5C'
       : curious > 0.35 ? '#FBBF24'
       : this._skin.eye;
+    const eyeTopCol = isDefaultMood ? this._skin.eyeTop : eyeCol;
+    const eyeBotCol = isDefaultMood ? this._skin.eyeBottom : eyeCol;
 
     const lx = 166 + this.gazeX * 26 + boop * 24;
     const rx = 346 + this.gazeX * 26 - boop * 24;
     const ey = 172 - this.gazeY * 22;
     const isSleep = mode === 'sleep';
 
-    // Soft glowing rosy cheek blush
+    // Soft glowing rosy cheek blush + twin sparkle highlights
     {
-      const glow = (happy > 0.25 || sigHeart > 0.25 || listenBlend > 0.25 || curious > 0.3) ? 0.62 : 0.30;
+      const glow = (happy > 0.25 || melt > 0.25 || isSpin || isRebootWink || sigHeart > 0.25 || listenBlend > 0.25 || curious > 0.3) ? 0.68 : 0.36;
       for (const bx of [104, 408]) {
         const bg2 = ctx.createRadialGradient(bx, 232, 2, bx, 232, 42);
         bg2.addColorStop(0, `rgba(244, 114, 182, ${glow})`);
@@ -434,32 +545,118 @@ export class XiaozhiBot3D {
       }
     }
 
-    const drawRoundedEye = (cx, cy, w, h, col) => {
+    const drawRoundedEye = (cx, cy, w, h, col, side = 1) => {
       const eh = Math.max(10, h * (1 - blink * 0.92));
       ctx.save();
       ctx.shadowColor = col;
-      ctx.shadowBlur = 14;
-      ctx.fillStyle = col;
+      ctx.shadowBlur = 16;
+      const irisGrad = ctx.createRadialGradient(
+        cx + this.gazeX * w * 0.10,
+        cy + eh * 0.24,
+        w * 0.08,
+        cx,
+        cy + eh * 0.12,
+        Math.max(w, eh) * 0.68,
+      );
+      irisGrad.addColorStop(0.0, eyeBotCol);
+      irisGrad.addColorStop(0.55, col);
+      irisGrad.addColorStop(1.0, eyeTopCol);
+      ctx.fillStyle = irisGrad;
       ctx.beginPath();
       ctx.roundRect(cx - w * 0.5, cy - eh * 0.5, w, eh, Math.min(w, eh) * 0.48);
       ctx.fill();
       ctx.restore();
+
       if (eh > 30) {
-        const px = cx + this.gazeX * w * 0.12;
-        const py = cy - this.gazeY * eh * 0.11;
-        ctx.fillStyle = '#142934';
+        // Clip interior layers to eye capsule
+        ctx.save();
         ctx.beginPath();
-        ctx.ellipse(px, py, w * 0.32, eh * 0.34, 0, 0, Math.PI * 2);
+        ctx.roundRect(cx - w * 0.5, cy - eh * 0.5, w, eh, Math.min(w, eh) * 0.48);
+        ctx.clip();
+
+        // Lower bounce crescent glow
+        const cGlow = ctx.createRadialGradient(cx, cy + eh * 0.42, 4, cx, cy + eh * 0.42, w * 0.58);
+        cGlow.addColorStop(0, 'rgba(255, 255, 255, 0.48)');
+        cGlow.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        ctx.fillStyle = cGlow;
+        ctx.fillRect(cx - w * 0.5, cy, w, eh * 0.55);
+
+        // Deep dark pupil
+        const px = cx + this.gazeX * w * 0.12;
+        const py = cy - this.gazeY * eh * 0.10;
+        ctx.fillStyle = '#101520';
+        ctx.beginPath();
+        ctx.ellipse(px, py, w * 0.27, eh * 0.29, 0, 0, Math.PI * 2);
         ctx.fill();
+
+        // Cool-blue upper cornea sky reflection over pupil
+        const sky = ctx.createLinearGradient(cx, cy - eh * 0.48, cx, cy - eh * 0.02);
+        sky.addColorStop(0, 'rgba(195, 224, 255, 0.30)');
+        sky.addColorStop(1, 'rgba(195, 224, 255, 0.0)');
+        ctx.fillStyle = sky;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy - eh * 0.26, w * 0.42, eh * 0.24, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Layer 5: multi-sparkle catchlights (soft halo + tilted oval + companion dot + lower dot/star)
+        const hx = px - w * 0.13;
+        const hy = py - eh * 0.16;
+        const hHalo = ctx.createRadialGradient(hx, hy, 2, hx, hy, 22);
+        hHalo.addColorStop(0, 'rgba(255, 255, 255, 0.42)');
+        hHalo.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        ctx.fillStyle = hHalo;
+        ctx.beginPath();
+        ctx.arc(hx, hy, 22, 0, Math.PI * 2);
+        ctx.fill();
+
         ctx.fillStyle = '#FFFFFF';
         ctx.beginPath();
-        ctx.ellipse(px - w * 0.11, py - eh * 0.17, 12, 14, 0.35, 0, Math.PI * 2);
+        ctx.ellipse(hx, hy, 10.5, 13.0, 0.42, 0, Math.PI * 2);
         ctx.fill();
-        ctx.globalAlpha = 0.72;
+
+        ctx.globalAlpha = 0.88;
         ctx.beginPath();
-        ctx.arc(px + w * 0.13, py + eh * 0.14, 4.5, 0, Math.PI * 2);
+        ctx.arc(px + w * 0.02, py - eh * 0.22, 4.2, 0, Math.PI * 2);
         ctx.fill();
+
+        const sx = px + w * 0.16;
+        const sy = py + eh * 0.16;
+        if (this._skin.starEye) {
+          ctx.save();
+          ctx.translate(sx, sy);
+          ctx.beginPath();
+          ctx.moveTo(0, -8);
+          ctx.quadraticCurveTo(1.8, -1.8, 8, 0);
+          ctx.quadraticCurveTo(1.8, 1.8, 0, 8);
+          ctx.quadraticCurveTo(-1.8, 1.8, -8, 0);
+          ctx.quadraticCurveTo(-1.8, -1.8, 0, -8);
+          ctx.fill();
+          ctx.restore();
+        } else {
+          ctx.beginPath();
+          ctx.arc(sx, sy, 5.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
         ctx.globalAlpha = 1;
+        ctx.restore();
+
+        // Delicate outer-corner glowing lash flicks on Sakura
+        if (this._skin.lashFlick) {
+          ctx.save();
+          ctx.strokeStyle = eyeCol;
+          ctx.shadowColor = eyeCol;
+          ctx.shadowBlur = 8;
+          ctx.lineWidth = 4.2;
+          ctx.lineCap = 'round';
+          const oxEdge = cx + side * (w * 0.44);
+          ctx.beginPath();
+          ctx.moveTo(oxEdge, cy - eh * 0.22);
+          ctx.quadraticCurveTo(oxEdge + side * 12, cy - eh * 0.29, oxEdge + side * 17, cy - eh * 0.34);
+          ctx.moveTo(oxEdge + side * 3, cy - eh * 0.08);
+          ctx.quadraticCurveTo(oxEdge + side * 13, cy - eh * 0.13, oxEdge + side * 17, cy - eh * 0.16);
+          ctx.stroke();
+          ctx.restore();
+        }
       }
     };
 
@@ -510,11 +707,54 @@ export class XiaozhiBot3D {
     } else if (dizzy > 0.3) {
       drawDizzyEye(lx, ey, -1);
       drawDizzyEye(rx, ey, 1);
+    } else if (state.behavior.loaf > 0.45) {
+      ctx.save();
+      ctx.fillStyle = eyeCol;
+      for (let i = 0; i < 3; i++) {
+        const phase = now * 5 - i * 1.3;
+        ctx.globalAlpha = 0.65 + 0.35 * Math.sin(phase);
+        ctx.beginPath();
+        ctx.arc(256 + (i - 1) * 64, ey - Math.sin(phase) * 16, 17, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    } else if (state.lift > 0.45 || state.behavior.surprise || state.behavior.flinch > 0.3) {
+      for (const cx of [lx, rx]) drawRoundedEye(cx, ey, 52, 54, eyeCol);
+    } else if (isRebootLoad) {
+      // Cute "?" buffering dots while rebooting
+      ctx.save();
+      ctx.fillStyle = '#FBBF24';
+      ctx.shadowColor = '#FBBF24';
+      ctx.shadowBlur = 14;
+      ctx.font = 'bold 64px "Segoe UI", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('?', 256, ey - 32);
+      for (let i = 0; i < 3; i++) {
+        const phase = trickTime * 9 - i * 1.1;
+        ctx.globalAlpha = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(phase));
+        ctx.beginPath();
+        ctx.arc(216 + i * 40, ey + 28, 12, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    } else if (isRebootWink) {
+      drawRoundedEye(lx, ey, 94, 118, eyeCol, -1);
+      ctx.save();
+      ctx.strokeStyle = eyeCol;
+      ctx.shadowColor = eyeCol;
+      ctx.shadowBlur = 18;
+      ctx.lineWidth = 14;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(rx, ey + 18, 38, 1.15 * Math.PI, 1.85 * Math.PI);
+      ctx.stroke();
+      ctx.restore();
     } else if (sigHeart > 0.25 || happy > 0.65) {
       const beat = 1 + 0.09 * Math.sin(now * 9.5);
       drawHeart(lx, ey, beat);
       drawHeart(rx, ey, beat);
-    } else if (hwMode === 'media' && happy < 0.3 && angry < 0.3) {
+    } else if ((hwMode === 'media' || isDJ) && happy < 0.3 && angry < 0.3) {
       ctx.save();
       ctx.shadowColor = '#38BDF8';
       ctx.shadowBlur = 18;
@@ -532,7 +772,7 @@ export class XiaozhiBot3D {
       ctx.lineTo(rx - 56, ey - 8);
       ctx.stroke();
       ctx.restore();
-    } else if (happy > 0.3) {
+    } else if (happy > 0.3 || isSpin) {
       ctx.save();
       ctx.strokeStyle = eyeCol;
       ctx.shadowColor = eyeCol;
@@ -546,34 +786,38 @@ export class XiaozhiBot3D {
       }
       ctx.restore();
     } else if (isSleep || hwMode === 'low_battery') {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, ey, W, H - ey);
+      ctx.clip();
       drawRoundedEye(lx, ey, 74, 88, eyeCol);
       drawRoundedEye(rx, ey, 74, 88, eyeCol);
-      ctx.fillStyle = '#0E121A';
-      ctx.fillRect(lx - 48, ey - 54, 96, 56);
-      ctx.fillRect(rx - 48, ey - 54, 96, 56);
+      ctx.restore();
       ctx.fillStyle = eyeCol;
       ctx.fillRect(lx - 38, ey, 76, 9);
       ctx.fillRect(rx - 38, ey, 76, 9);
     } else {
       const ew = curious > 0.3 ? 96 : listenBlend > 0.3 ? 92 : 90;
       const eh = curious > 0.3 ? 124 : listenBlend > 0.3 ? 120 : 114;
-      drawRoundedEye(lx, ey, ew, eh, eyeCol);
-      drawRoundedEye(rx, ey, ew, eh, eyeCol);
+      ctx.save();
       if (angry > 0.25) {
-        ctx.fillStyle = '#0E121A';
+        const top = ey - eh / 2;
+        const inner = top + 56 * angry;
         ctx.beginPath();
-        ctx.moveTo(lx - 48, ey - 58);
-        ctx.lineTo(lx + 48, ey - 58);
-        ctx.lineTo(lx + 48, ey - 58 + 56 * angry);
+        ctx.moveTo(0, top);
+        ctx.lineTo(lx - ew / 2, top);
+        ctx.lineTo(lx + ew / 2, inner);
+        ctx.lineTo(rx - ew / 2, inner);
+        ctx.lineTo(rx + ew / 2, top);
+        ctx.lineTo(W, top);
+        ctx.lineTo(W, H);
+        ctx.lineTo(0, H);
         ctx.closePath();
-        ctx.fill();
-        ctx.beginPath();
-        ctx.moveTo(rx - 48, ey - 58);
-        ctx.lineTo(rx + 48, ey - 58);
-        ctx.lineTo(rx - 48, ey - 58 + 56 * angry);
-        ctx.closePath();
-        ctx.fill();
+        ctx.clip();
       }
+      drawRoundedEye(lx, ey, ew, eh, eyeCol, -1);
+      drawRoundedEye(rx, ey, ew, eh, eyeCol, 1);
+      ctx.restore();
     }
 
     // Sweet mouth
@@ -608,8 +852,10 @@ export class XiaozhiBot3D {
     } else if (isSleep) {
       ctx.fillRect(mx - 12, my, 24, 8);
     } else {
+      // Sweet soft cat-like w smile
       ctx.beginPath();
-      ctx.arc(mx, my - 10, 24, 0.18 * Math.PI, 0.82 * Math.PI);
+      ctx.arc(mx - 12, my - 5, 13, 0.15 * Math.PI, 0.92 * Math.PI);
+      ctx.arc(mx + 12, my - 5, 13, 0.08 * Math.PI, 0.85 * Math.PI);
       ctx.stroke();
     }
     ctx.restore();
@@ -621,18 +867,19 @@ export class XiaozhiBot3D {
     const totalBarW = barCount * barW + (barCount - 1) * barGap;
     const bx0 = (W - totalBarW) * 0.5;
     const byBot = 404;
+    const [eqA, eqB, eqC] = this._skin.eqCols;
     for (let i = 0; i < barCount; i++) {
       const dist = Math.abs(i - 6) / 6;
       const env = listenBlend > 0.1
         ? level * (1.0 - dist * 0.45) * (0.65 + 0.35 * Math.sin(now * 16 + i * 1.15))
-        : hwMode === 'media'
-          ? (0.32 + 0.55 * (0.5 + 0.5 * Math.sin(now * 8 + i * 0.9))) * (1 - dist * 0.35)
+        : (hwMode === 'media' || isDJ || isSpin)
+          ? (0.35 + 0.58 * (0.5 + 0.5 * Math.sin(now * 11 + i * 0.9))) * (1 - dist * 0.35)
           : 0.10 + 0.04 * Math.sin(now * 2.5 + i * 0.5);
       this.bars[i] = approach(this.bars[i], clamp(env, 0.08, 1.0), 18, 0.033);
       const bh = 7 + this.bars[i] * 54;
-      const col = i < 4 ? '#34D399' : i < 9 ? '#38BDF8' : '#C084FC';
+      const col = i < 4 ? eqA : i < 9 ? eqB : eqC;
       ctx.fillStyle = col;
-      ctx.globalAlpha = listenBlend > 0.1 || hwMode === 'media' ? 0.92 : 0.42;
+      ctx.globalAlpha = (listenBlend > 0.1 || hwMode === 'media' || isDJ || isSpin) ? 0.94 : 0.42;
       ctx.beginPath();
       ctx.roundRect(bx0 + i * (barW + barGap), byBot - bh, barW, bh, 7);
       ctx.fill();
@@ -665,6 +912,8 @@ export class XiaozhiBot3D {
       mode, level, typingBlend, listenBlend, mousing, mouseTopWorld,
       lookX, lookY, happy, angry, curious, dizzy, boop,
       privacy, dragging, dragVx, byeWave, hwMode, pawTargets, pawKeyActive,
+      trick = '', trickTime = -1, trickDur = 0, typingCombo = 0, melt = 0,
+      chaseSwat = 0, chasePawTarget = null,
     } = state;
 
     const sigT = state.signatureTime ?? -1;
@@ -673,12 +922,24 @@ export class XiaozhiBot3D {
     const sig = canSig && sigT >= 0 ? smoothstep(0, 0.26, sigT) * (1 - smoothstep(1.65, 2.15, sigT)) : 0;
     const sigHop = sig > 0 ? Math.abs(Math.sin(sigT * 7.0)) * sig : 0;
 
+    const tu = trick && trickTime >= 0 && trickDur > 0 ? clamp(trickTime / trickDur, 0, 1) : -1;
+    const tenv = tu >= 0 ? smoothstep(0, 0.14, tu) * (1 - smoothstep(0.84, 1.0, tu)) : 0;
+    const isSpin = trick === 'spin360' && tu >= 0;
+    const isDJ = trick === 'dj' && tu >= 0;
+    const isReboot = trick === 'reboot' && tu >= 0;
+    const isWipe = trick === 'typing_wipe' && tu >= 0;
+    const spinY = isSpin ? smoothstep(0.08, 0.92, tu) * Math.PI * 2 : 0;
+    const spinLift = isSpin ? Math.sin(tu * Math.PI) * 0.24 : 0;
+    const djBob = isDJ ? Math.abs(Math.sin(trickTime * 11)) * 0.055 * tenv : 0;
+
     const hoverBob = (mode === 'sleep' ? 0.008 : 0.016) * Math.sin(now * 2.5);
     const musicBeat = hwMode === 'media' ? Math.sin(now * 6.4) : 0;
-    const targetLean = (listenBlend * -0.10) + (typingBlend * 0.07) + (mousing ? -0.12 : 0) + clamp(-dragVx * 0.03, -0.25, 0.25);
-    const targetTilt = (listenBlend * 0.08) + (curious * 0.12) + (musicBeat * 0.07)
-      + clamp(-dragVx * 0.04, -0.32, 0.32) + (dizzy * Math.sin(now * 8.5) * 0.14) + sig * Math.sin(sigT * 5.0) * 0.10;
-    const targetSquash = (boop * 0.08) - sigHop * 0.08;
+    const targetLean = (listenBlend * -0.10) + (typingBlend * 0.07) + typingCombo * 0.06 + (mousing ? -0.12 : 0) + clamp(-dragVx * 0.03, -0.25, 0.25);
+    const targetTilt = state.behavior.tilt - state.nuzzle * 0.26 + (listenBlend * 0.08) + (curious * 0.12) + (musicBeat * 0.07)
+      + clamp(-dragVx * 0.04, -0.32, 0.32) + (dizzy * Math.sin(now * 8.5) * 0.14) + sig * Math.sin(sigT * 5.0) * 0.10
+      + (isDJ ? Math.sin(trickTime * 5.5) * 0.13 * tenv : 0)
+      + (isReboot && tu < 0.54 ? 0.26 * smoothstep(0, 0.16, tu) : 0);
+    const targetSquash = (boop * 0.08) + melt * 0.09 + djBob * 0.8 - sigHop * 0.08;
 
     const keySide = this.keyAge[0] < this.keyAge[1] ? -1 : 1;
     this.gazeX = approach(this.gazeX, clamp(lookX + typingBlend * keySide * 0.18, -1, 1), 14, dt);
@@ -687,13 +948,15 @@ export class XiaozhiBot3D {
 
     const lean = clamp(this.leanSpring.step(targetLean, dt), -0.32, 0.32);
     const tilt = clamp(this.tiltSpring.step(targetTilt, dt), -0.36, 0.36);
-    const nod = clamp(this.nodSpring.step(listenBlend * level * 0.05 + musicBeat * 0.025, dt), -0.25, 0.25);
-    const squash = clamp(this.squashSpring.step(targetSquash, dt), -0.16, 0.18);
+    const nod = clamp(this.nodSpring.step(listenBlend * level * 0.05 + musicBeat * 0.025 + (isWipe ? tenv * 0.08 : 0), dt), -0.25, 0.25);
+    const squash = clamp(this.squashSpring.step(targetSquash, dt), -0.16, 0.22);
+    const hpS = this.headPropSpring.step(0, dt);
+    const podBounce = this.podSpring.step(0, dt);
 
-    this.bodyPivot.position.set(lean * 0.32, 0.88 + hoverBob + sigHop * 0.08 - Math.abs(nod) * 0.08 + (boop * -0.06), typingBlend * 0.06);
+    this.bodyPivot.position.set(lean * 0.32, 0.88 + hoverBob + sigHop * 0.08 + spinLift - djBob * 0.45 - melt * 0.04 - Math.abs(nod) * 0.08 + (boop * -0.06), typingBlend * 0.06);
     this.bodyPivot.rotation.set(
       typingBlend * 0.09 - listenBlend * 0.04 + nod * 0.32,
-      lookX * 0.18,
+      lookX * 0.18 + state.behavior.turn + spinY,
       tilt,
     );
     this.bodyPivot.scale.set(1 + squash * 0.25, 1 - squash * 0.25, 1 + squash * 0.15);
@@ -705,11 +968,15 @@ export class XiaozhiBot3D {
       this.earGlowMat.color.set('#FF6B9D');
       this.podGlowMat.color.set('#FF6B9D');
       this.palmLedMat.color.set('#FF6B9D');
-    } else if (hwMode === 'media') {
-      const pulse = 0.5 + 0.5 * Math.sin(now * 5.2);
-      this.earGlowMat.color.setHSL(0.56 + pulse * 0.22, 0.95, 0.64);
-      this.podGlowMat.color.setHSL(0.56 + pulse * 0.22, 0.95, 0.64);
-      this.palmLedMat.color.setHSL(0.56 + pulse * 0.22, 0.95, 0.64);
+    } else if (isReboot && tu < 0.54) {
+      this.earGlowMat.color.set('#FBBF24');
+      this.podGlowMat.color.set('#FBBF24');
+      this.palmLedMat.color.set('#FBBF24');
+    } else if (hwMode === 'media' || isSpin || isDJ) {
+      const pulse = 0.5 + 0.5 * Math.sin(now * 6.5);
+      this.earGlowMat.color.setHSL((now * 0.45 + pulse * 0.15) % 1.0, 0.95, 0.64);
+      this.podGlowMat.color.setHSL((now * 0.45 + pulse * 0.15) % 1.0, 0.95, 0.64);
+      this.palmLedMat.color.setHSL((now * 0.45 + pulse * 0.15) % 1.0, 0.95, 0.64);
     } else if (listenBlend > 0.2) {
       this.earGlowMat.color.set('#34D399');
       this.podGlowMat.color.set('#34D399');
@@ -720,24 +987,39 @@ export class XiaozhiBot3D {
       this.palmLedMat.color.set(this._skin.accent);
     }
 
-    // Cat-ear sensor pods animate gently
+    // Cat-ear sensor pods + crown hardware accents animate gently (auto-hide crown props when wearing headphones)
     for (const ear of this.earPodsTop) {
       const wiggle = sig * Math.sin(sigT * 12 + ear.s) * 0.12 + curious * 0.10 - angry * 0.25;
       ear.group.rotation.z = -ear.s * (0.22 - wiggle);
     }
-    const podScale = hwMode === 'media' ? 1.18 : 1.0;
+    if (this.earRingsGroup.visible) {
+      this.earRingsGroup.rotation.z = hpS * 0.10;
+    }
+    if (this.sakuraGroup.visible) {
+      this.sakuraGroup.rotation.z = -0.22 + hpS * 0.09;
+    }
+    this.haloGroup.visible = this._skin.prop === 'halo' && hwMode !== 'media';
+    if (this.haloGroup.visible) {
+      this.haloGroup.position.y = 0.94 + Math.sin(now * 3.0) * 0.025 + sigHop * 0.04 + Math.abs(hpS) * 0.014;
+      this.haloGroup.rotation.z = hpS * 0.10;
+    }
+    this.antennaGroup.visible = this._skin.prop === 'antenna' && hwMode !== 'media';
+    if (this.antennaGroup.visible) {
+      this.antennaGroup.rotation.z = tilt * 0.45 + Math.sin(now * 4.5) * 0.04 + hpS * 0.14;
+    }
+    const podScale = (hwMode === 'media' ? 1.18 : 1.0) * (1 + Math.abs(podBounce) * 0.03);
     for (const sp of this.sidePods) {
       sp.group.scale.setScalar(podScale);
     }
 
-    // Feet grounded cleanly
-    const dragAmt = this.liftBlend;
+    // Feet grounded cleanly (tuck up neatly during floating spin360!)
+    const dragAmt = Math.max(this.liftBlend, isSpin ? tenv : 0);
     for (let i = 0; i < this.feet.length; i++) {
       const f = this.feet[i];
       const ankle = this.localHand.set(f.bx, -0.62, f.bz).applyMatrix4(this.bodyPivot.matrix);
       const halfHeight = mix(Math.max(0.065, ankle.y * 0.5), f.by, dragAmt);
       const sw = Math.sin(now * 8 + i * 0.9) * 0.038 * dragAmt;
-      f.mesh.position.set(ankle.x + sw, ankle.y - halfHeight + sigHop * 0.04, ankle.z);
+      f.mesh.position.set(ankle.x + sw, ankle.y - halfHeight + sigHop * 0.04 + spinLift * 0.35, ankle.z);
       f.mesh.scale.z = halfHeight / 0.105;
       f.mesh.rotation.z = sw * 1.8;
     }
@@ -749,17 +1031,30 @@ export class XiaozhiBot3D {
       this.keyAge[i] += dt;
       const useMouse = i === 1 && mousing && mouseTopWorld && privacy < 0.5 && !dragging;
       const useKey = Boolean(pawKeyActive && pawKeyActive[i]) && privacy < 0.5 && !dragging && !useMouse;
+      const swatting = i === 1 && chaseSwat > 0.02 && chasePawTarget && privacy < 0.5 && !dragging;
       const goal = this.handGoal;
       let contactY = -Infinity;
       if (privacy > 0.5) {
         goal.set(s * 0.18, 0.14, 0.68).applyMatrix4(this.bodyPivot.matrix);
+      } else if (swatting) {
+        this.botRoot.worldToLocal(goal.copy(chasePawTarget));
+        goal.lerpVectors(new THREE.Vector3(0.54, 0.86, 0.52), goal.clone(), chaseSwat);
+      } else if (isWipe && i === 1) {
+        goal.set(0.10 + Math.sin(tu * Math.PI * 2) * 0.15, 1.32, 0.62);
+      } else if (isSpin) {
+        const ang = spinY + (s < 0 ? Math.PI : 0);
+        const rad = 0.78 + 0.12 * Math.sin(tu * Math.PI);
+        goal.set(Math.cos(ang) * rad, 0.65 + spinLift, -Math.sin(ang) * rad + 0.20);
+      } else if (isDJ) {
+        if (i === 0) goal.set(-0.74, 0.92, 0.18);
+        else goal.set(0.44, 0.52 + Math.sin(trickTime * 14) * 0.11 * tenv, 0.68);
       } else if (sig > 0.15) {
         // Signature "比个心": raise both hands warmly beside cheeks!
         goal.set(s * 0.56, 0.95 + Math.sin(sigT * 8) * 0.05, 0.58);
       } else if (byeWave > 0.1 && i === 1) {
         goal.set(0.92, 1.44 + Math.sin(now * 12) * 0.14, 0.36);
       } else if (dragging) {
-        goal.set(s * 0.82, 0.78 + Math.sin(now * 8 + i) * 0.045, 0.38);
+        goal.set(s * 0.76 + state.swing * 0.42, 0.10 + Math.sin(now * 4 + i) * 0.025, 0.38);
       } else if (useMouse) {
         this.botRoot.worldToLocal(goal.copy(mouseTopWorld));
         contactY = goal.y + PALM_RADIUS_Y;

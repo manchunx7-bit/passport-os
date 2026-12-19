@@ -1468,6 +1468,41 @@ function createParticleTexture(kind) {
     g.addColorStop(1, 'rgba(52,211,153,0)');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, 64, 64);
+  } else if (kind === 'sweat') {
+    ctx.fillStyle = '#7DD3FC';
+    ctx.beginPath();
+    ctx.moveTo(32, 8);
+    ctx.bezierCurveTo(48, 28, 49, 44, 32, 54);
+    ctx.bezierCurveTo(15, 44, 16, 28, 32, 8);
+    ctx.fill();
+    ctx.fillStyle = '#F0F9FF';
+    ctx.beginPath();
+    ctx.ellipse(27, 36, 4, 8, -0.22, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (kind === 'frost') {
+    ctx.strokeStyle = '#BAE6FD';
+    ctx.lineWidth = 4;
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(32, 32);
+      ctx.lineTo(32 + Math.cos(a) * 20, 32 + Math.sin(a) * 20);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.arc(32, 32, 5, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (kind === 'drop') {
+    ctx.fillStyle = '#A5F3FC';
+    ctx.beginPath();
+    ctx.arc(32, 34, 14, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.arc(27, 29, 5, 0, Math.PI * 2);
+    ctx.fill();
   } else {
     ctx.fillStyle = '#FFFFFF';
     ctx.beginPath();
@@ -1525,6 +1560,11 @@ export class ParticlePool3D {
         continue;
       }
       if (p.kind === 'spark') p.vy -= 1.6 * dt;
+      if (p.kind === 'drop' || p.kind === 'sweat') p.vy -= 2.4 * dt;
+      if (p.kind === 'frost') {
+        p.sprite.material.rotation += dt * 1.6;
+        p.vx *= 0.98;
+      }
       if (p.kind === 'crumb') p.vy -= 3.2 * dt;
       if (p.kind === 'glint') p.sprite.material.rotation += dt * 2.4;
       p.sprite.position.x += p.vx * dt;
@@ -1904,10 +1944,10 @@ function buildFishTreat() {
   const gold = treatMat('#E9A855');
   const body = new THREE.Mesh(new THREE.SphereGeometry(1, 28, 18), gold);
   body.scale.set(0.15, 0.072, 0.042);
-  const tail = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.09, 3, 1), gold);
+  const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.07, 0.11, 12), gold);
   tail.rotation.z = Math.PI / 2;
   tail.scale.set(1, 1, 0.45);
-  tail.position.set(0.18, 0, 0);
+  tail.position.set(0.17, 0, 0);
   const belly = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 12), treatMat('#F8D9A0'));
   belly.scale.set(0.1, 0.035, 0.03);
   belly.position.set(-0.01, -0.03, 0.016);
@@ -2012,5 +2052,84 @@ export class Treat3D {
     this.variants[this.kind].visible = false;
     this.variants[k].visible = true;
     this.kind = k;
+  }
+}
+
+export class Firefly3D {
+  constructor() {
+    this.group = new THREE.Group();
+    this.group.visible = false;
+    this.group.renderOrder = 28;
+
+    const core = new THREE.Mesh(
+      new THREE.SphereGeometry(0.036, 14, 10),
+      new THREE.MeshBasicMaterial({ color: '#FFF3A1' }),
+    );
+    const haloTex = (() => {
+      const c = document.createElement('canvas');
+      c.width = 64;
+      c.height = 64;
+      const ctx = c.getContext('2d');
+      const g = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+      g.addColorStop(0, 'rgba(255, 246, 165, 0.92)');
+      g.addColorStop(0.42, 'rgba(255, 224, 102, 0.44)');
+      g.addColorStop(1, 'rgba(255, 224, 102, 0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 64, 64);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    })();
+    const halo = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: haloTex,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+    );
+    halo.scale.setScalar(0.28);
+
+    const wingGeo = new THREE.CircleGeometry(0.038, 12);
+    wingGeo.scale(1.25, 0.72, 1);
+    const wingMat = new THREE.MeshBasicMaterial({
+      color: '#E6F7FF',
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.wings = [];
+    for (const s of [-1, 1]) {
+      const w = new THREE.Mesh(wingGeo, wingMat);
+      w.position.set(s * 0.036, 0.024, -0.008);
+      this.group.add(w);
+      this.wings.push({ mesh: w, s });
+    }
+    this.group.add(halo, core);
+    this._halo = halo;
+  }
+
+  update(t, dur, now) {
+    const u = clamp(t / Math.max(0.1, dur), 0, 1);
+    // Graceful figure-8 flight dipping cleanly to upper-right swat zone around u ≈ 0.52, then zipping up
+    const x = Math.sin(u * Math.PI * 2.2 - 0.5) * 0.68 * (1 - smoothstep(0.62, 1.0, u) * 0.20) + 0.42;
+    const swatDip = Math.exp(-Math.pow((u - 0.52) / 0.12, 2)) * 0.14;
+    const flyAway = smoothstep(0.58, 1.0, u) * 0.72;
+    const y = 1.66 + Math.sin(u * Math.PI * 4.0) * 0.14 - swatDip + flyAway;
+    const z = 0.64 + Math.cos(u * Math.PI * 2.0) * 0.08;
+    this.group.position.set(x, y, z);
+
+    const fade = smoothstep(0, 0.08, u) * (1 - smoothstep(0.86, 1.0, u));
+    this.group.scale.setScalar(Math.max(0.01, fade));
+    this._halo.material.opacity = 0.75 + 0.25 * Math.sin(now * 16);
+    const flap = Math.sin(now * 24 * Math.PI * 2) * 0.55;
+    for (const w of this.wings) {
+      w.mesh.rotation.z = w.s * (0.45 + flap);
+    }
+  }
+
+  getWorldPos(out = new THREE.Vector3()) {
+    return this.group.getWorldPosition(out);
   }
 }

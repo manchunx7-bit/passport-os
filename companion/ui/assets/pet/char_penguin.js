@@ -13,9 +13,17 @@ import {
   MOCHI_HEAD_CY,
   MOCHI_Z_SCALE,
   PlushFurSystem,
+  addHangingLeg,
+  poseFeet,
+  buildCloudMane,
+  buildGoldBell,
+  buildMiniBeret,
+  buildMiniCrown,
   buildMochiPearBody,
+  buildPearlDrop,
   buildSlimCollar,
   buildStarCharm,
+  buildStripedScarf,
   createContactShadow,
   createExpressiveEyeMaterial,
   createPlushPawGeo,
@@ -48,9 +56,9 @@ export const PENGUIN_SKIN_PRESETS = {
     hood: '#1D2F47',
     light: '#FCFDFB',
     foot: '#EEAC6A',
-    eyeTop: '#24588E',
-    eyeBottom: '#82D8EA',
-    collar: '#3E8F98',
+    eyeTop: '#2B70B6',
+    eyeBottom: '#9CEEFF',
+    collar: '#D9535F',
     star: '#F7D874',
     isDark: 0.0,
     plushAmt: 0.62,
@@ -60,8 +68,8 @@ export const PENGUIN_SKIN_PRESETS = {
     hood: '#4F718E',
     light: '#FCFDFD',
     foot: '#F0B678',
-    eyeTop: '#2B649A',
-    eyeBottom: '#93E2FA',
+    eyeTop: '#347EC4',
+    eyeBottom: '#B4F2FF',
     collar: '#5E8AB4',
     star: '#FCE48B',
     isDark: 0.0,
@@ -72,8 +80,8 @@ export const PENGUIN_SKIN_PRESETS = {
     hood: '#665E5E',
     light: '#FFFBF4',
     foot: '#EBB076',
-    eyeTop: '#6B4828',
-    eyeBottom: '#DFB66E',
+    eyeTop: '#9C6424',
+    eyeBottom: '#FFE28C',
     collar: '#A8786E',
     star: '#F5D576',
     isDark: 0.0,
@@ -84,8 +92,8 @@ export const PENGUIN_SKIN_PRESETS = {
     hood: '#141820',
     light: '#FBFBF9',
     foot: '#ECAA6A',
-    eyeTop: '#3E4898',
-    eyeBottom: '#92B8FF',
+    eyeTop: '#5264CE',
+    eyeBottom: '#B2CEFF',
     collar: '#6972A8',
     star: '#F6DA7B',
     isDark: 1.0,
@@ -110,10 +118,15 @@ export class AuroraPenguin3D {
       ...this.furSystem.uniforms,
       uEyeTop: { value: new THREE.Color(p0.eyeTop) },
       uEyeBottom: { value: new THREE.Color(p0.eyeBottom) },
-      uPupilCol: { value: new THREE.Color('#101722') },
-      uLashCol: { value: new THREE.Color('#1B2432') },
+      uEyeTopR: { value: new THREE.Color(p0.eyeTop) },
+      uEyeBottomR: { value: new THREE.Color(p0.eyeBottom) },
+      uHeterochromia: { value: 0 },
+      uLashFlick: { value: 0 },
+      uPupilCol: { value: new THREE.Color('#121824') },
+      uLashCol: { value: new THREE.Color('#243044') },
+      uLift: { value: 0 },
       uLook: { value: new THREE.Vector2(0, 0) },
-      uPupilRad: { value: new THREE.Vector2(0.50, 0.64) },
+      uPupilRad: { value: new THREE.Vector2(0.44, 0.56) },
       uAngry: { value: 0 },
       uSleepy: { value: 0 },
       uCurious: { value: 0 },
@@ -122,8 +135,8 @@ export class AuroraPenguin3D {
       uCrossEye: { value: 0 },
       uCatchlight: { value: 1.05 },
       uCatchlightStyle: { value: 3.0 },
-      uLimbalAmt: { value: 0.28 },
-      uEyeliner: { value: 0.18 },
+      uLimbalAmt: { value: 0.24 },
+      uEyeliner: { value: 0.0 },
     };
 
     this.shadow = createContactShadow(2.12, 1.72, 0.74);
@@ -141,14 +154,6 @@ export class AuroraPenguin3D {
     this.pengRoot.add(this.bodyMesh);
     this._regHit(this.bodyMesh, 'body');
 
-    this.bodyShells = [0.33, 0.67, 1.0].map((frac, idx) => {
-      const sh = new THREE.Mesh(this.bodyGeo, this.furSystem.createPlushShellMaterial('CAT_BODY', frac));
-      sh.frustumCulled = false;
-      sh.renderOrder = 2 + idx;
-      this.pengRoot.add(sh);
-      return sh;
-    });
-
     // 2) Warm honey-apricot plump webbed feet
     this.footMat = new THREE.MeshStandardMaterial({ color: p0.foot, roughness: 0.68 });
     const footGeo = createPlushPawGeo();
@@ -163,32 +168,69 @@ export class AuroraPenguin3D {
       f.rotation.y = s * 0.34;
       this.pengRoot.add(f);
       this.feet.push({ mesh: f, bx, by, bz });
+      addHangingLeg(this.pengRoot, this.furSystem.createMaterial('PAW'), this.feet[this.feet.length - 1]);
       this._regHit(f, 'body');
     }
 
-    // 3) Minimalist aurora star collar charm
+    // 3) Collar / striped scarf / cloud mane + charms (aurora star, bell, sapphire pearl)
     this.collarY = 1.23;
     const neckR = radiusAtY(this.collarY);
     this.collarGroup = new THREE.Group();
     this.collarGroup.position.y = this.collarY;
-    const { band, mat: collarMat } = buildSlimCollar(neckR, 0.84, p0.collar, 0.017);
+    const { band, mat: collarMat } = buildSlimCollar(neckR, 0.84, p0.collar, 0.018);
     this.collarMat = collarMat;
-    this.collarGroup.add(band.mesh);
+    this.collarBandMesh = band.mesh;
+    this.collarGroup.add(this.collarBandMesh);
+
+    this.scarfGroup = buildStripedScarf(neckR, 0.84, '#D9535F', '#FFF7EC');
+    this.scarfGroup.position.y = -0.024;
+    this.cloudManeGroup = buildCloudMane(neckR, 0.84);
+    this.collarGroup.add(this.scarfGroup, this.cloudManeGroup);
 
     this.pendantPivot = new THREE.Group();
     this.pendantPivot.position.set(0, -0.015, (neckR + 0.044) * 0.84);
     const { group: starGroup, starMat } = buildStarCharm(p0.star, '#C89B32');
     this.starMat = starMat;
-    this.pendantPivot.add(starGroup);
+    this.starGroup = starGroup;
+    const { group: bellGroup } = buildGoldBell('#FFD55E', { glossy: true });
+    this.bellGroup = bellGroup;
+    this.pearlGroup = buildPearlDrop();
+    this.pearlGroup.position.set(0, -0.014, 0.036);
+    this.pendantPivot.add(this.starGroup, this.bellGroup, this.pearlGroup);
     this.collarGroup.add(this.pendantPivot);
     this.pengRoot.add(this.collarGroup);
 
-    // 4) Head Mount
+    const invMat = new THREE.MeshBasicMaterial({ visible: false });
+    const charmHit = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 8), invMat);
+    charmHit.position.set(0, -0.04, 0.03);
+    this.pendantPivot.add(charmHit);
+    this._regHit(charmHit, 'charm');
+
+    // 4) Head Mount + crown beret / royal mini crown (auto-hidden under headphones)
     this.headMount = new THREE.Group();
     this.headMount.position.set(0, MOCHI_HEAD_CY, 0);
     this.pengRoot.add(this.headMount);
 
-    const invMat = new THREE.MeshBasicMaterial({ visible: false });
+    this.beretGroup = buildMiniBeret('#C87D74', '#FFF3E4');
+    this.beretGroup.position.set(0.06, 0.422, 0.02);
+    this.beretGroup.rotation.set(0.06, 0, -0.22);
+    this.beretGroup.scale.setScalar(1.24);
+    this.beretGroup.visible = false;
+    this.headMount.add(this.beretGroup);
+    const beretHit = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 8), invMat);
+    this.beretGroup.add(beretHit);
+    this._regHit(beretHit, 'head_prop');
+
+    this.crownGroup = buildMiniCrown();
+    this.crownGroup.position.set(0.02, 0.436, 0.02);
+    this.crownGroup.rotation.set(0.04, 0, -0.10);
+    this.crownGroup.scale.setScalar(1.10);
+    this.crownGroup.visible = false;
+    this.headMount.add(this.crownGroup);
+    const crownHit = new THREE.Mesh(new THREE.SphereGeometry(0.17, 8, 8), invMat);
+    this.crownGroup.add(crownHit);
+    this._regHit(crownHit, 'head_prop');
+
     const headHit = new THREE.Mesh(new THREE.SphereGeometry(0.54, 12, 10), invMat);
     headHit.position.set(0, 0.14, 0.06);
     this.headMount.add(headHit);
@@ -199,9 +241,9 @@ export class AuroraPenguin3D {
     this.headMount.add(chinHit);
     this._regHit(chinHit, 'chin');
 
-    // 5) Wide sparkling starlight eyes + rosy cheek blush (no floating brows!)
+    // 5) MoMeow 5-layer watery starlight eyes + rosy cheek blush
     this.eyes = [];
-    this.lidArcMat = new THREE.MeshBasicMaterial({ color: '#1B2432' });
+    this.lidArcMat = new THREE.MeshBasicMaterial({ color: '#243044' });
     const blushMat = new THREE.MeshBasicMaterial({
       map: makeSoftBlushTexture('248, 142, 162'),
       transparent: true,
@@ -213,7 +255,7 @@ export class AuroraPenguin3D {
       const lx = s * 0.244;
       const ly = 0.092;
       const eyeGeo = makeCurvedFacePatchGeo(surfaceZ, lx, ly, 0.172, 0.162, 0.018, 20, MOCHI_HEAD_CY);
-      const eyeMat = createExpressiveEyeMaterial(s, this.uniforms, { scale: [0.92, 0.92], tilt: -0.04 });
+      const eyeMat = createExpressiveEyeMaterial(s, this.uniforms, { scale: [0.92, 0.92], tilt: -0.04, refined: true });
       const eyeMesh = new THREE.Mesh(eyeGeo, eyeMat);
       eyeMesh.renderOrder = 10;
 
@@ -257,42 +299,49 @@ export class AuroraPenguin3D {
     billGeo.computeVertexNormals();
     const by = -0.030;
     const bz = this._surfaceZ(0, by) + 0.036;
-    const upperMat = new THREE.MeshStandardMaterial({ color: '#F0B676', roughness: 0.45 });
-    const lowerMat = new THREE.MeshStandardMaterial({ color: '#D38B58', roughness: 0.50 });
+    const upperMat = new THREE.MeshStandardMaterial({
+      color: '#F2B878',
+      roughness: 0.30,
+      metalness: 0.04,
+      emissive: new THREE.Color('#9E5418'),
+      emissiveIntensity: 0.06,
+    });
+    const lowerMat = new THREE.MeshStandardMaterial({ color: '#D38B58', roughness: 0.36, metalness: 0.04 });
     this.upperBeak = new THREE.Mesh(billGeo, upperMat);
     this.upperBeak.scale.set(0.094, 0.046, 0.100);
     this.upperBeak.position.set(0, by, bz);
     this.upperBeak.renderOrder = 13;
+
+    const beakGlint = new THREE.Mesh(
+      new THREE.CircleGeometry(0.013, 10),
+      new THREE.MeshBasicMaterial({ color: '#FFF7E8', transparent: true, opacity: 0.72 }),
+    );
+    beakGlint.position.set(-0.020, by + 0.022, bz + 0.068);
+    beakGlint.rotation.set(-0.42, -0.35, 0.3);
+    beakGlint.renderOrder = 14;
 
     this.lowerBeak = new THREE.Mesh(billGeo, lowerMat);
     this.lowerBeak.scale.set(0.072, 0.030, 0.080);
     this.lowerBeak.position.set(0, by - 0.028, bz - 0.005);
     this.lowerBeak.renderOrder = 12;
 
-    this.headMount.add(this.lowerBeak, this.upperBeak);
+    this.headMount.add(this.lowerBeak, this.upperBeak, beakGlint);
     this._regHit(this.upperBeak, 'nose');
 
     // 7) Plump teardrop penguin flippers (short & chubby paddle shape, never thin noodles!)
     this.arms = [];
-    this.paws = [];
     this.pawSprings = [
       new Spring3D(-0.62, 0.54, 0.30, 6.5, 0.68),
       new Spring3D(0.62, 0.54, 0.30, 6.5, 0.68),
     ];
     this.pawPressAmt = [0, 0];
     this.pawTuck = [1, 1];
-    const wingTipGeo = new THREE.SphereGeometry(1, 18, 12);
     for (const s of [-1, 1]) {
       const flipperMat = this.furSystem.createMaterial('ARM', s);
-      const flipperTube = new TaperTube3D(16, 12, flipperMat, 0);
-      const tipCap = new THREE.Mesh(wingTipGeo, flipperMat);
-      tipCap.scale.set(0.098, 0.068, 0.115);
-      tipCap.renderOrder = 19;
-      this.pengRoot.add(flipperTube.mesh, tipCap);
+      const flipperTube = new TaperTube3D(24, 18, flipperMat, 0);
+      this.pengRoot.add(flipperTube.mesh);
       this.arms.push(flipperTube);
-      this.paws.push(tipCap);
       this._regHit(flipperTube.mesh, 'body');
-      this._regHit(tipCap, 'body');
     }
 
     this.accessoryMount = this.headMount;
@@ -301,7 +350,9 @@ export class AuroraPenguin3D {
     this.nodSpring = new Spring1D(0, 4.8, 0.56);
     this.squashSpring = new Spring1D(0, 4.4, 0.52);
     this.pendantSwing = new Spring1D(0, 3.8, 0.35);
+    this.headPropSpring = new Spring1D(0, 6.2, 0.24);
     this.tmpVec = new THREE.Vector3();
+    this._headProp = 'none';
     this.setSkin('midnight');
   }
 
@@ -327,10 +378,27 @@ export class AuroraPenguin3D {
 
     u.uEyeTop.value.set(p.eyeTop);
     u.uEyeBottom.value.set(p.eyeBottom);
+    u.uEyeTopR.value.set(p.eyeTop);
+    u.uEyeBottomR.value.set(p.eyeBottom);
     this.footMat.color.set(p.foot);
     this.collarMat.color.set(p.collar);
     this.starMat.color.set(p.star);
     this.starMat.emissive.set(p.star);
+
+    const isMid = this._skinId === 'midnight';
+    const isIce = this._skinId === 'ice';
+    const isPlum = this._skinId === 'plum';
+    const isSilver = this._skinId === 'silver';
+    this.scarfGroup.visible = isMid;
+    this.cloudManeGroup.visible = isIce;
+    this.collarBandMesh.visible = !isMid;
+    this.starGroup.visible = isMid || isSilver;
+    this.starGroup.position.set(0, isMid ? -0.028 : 0, isMid ? 0.052 : 0);
+    this.bellGroup.visible = isPlum;
+    this.pearlGroup.visible = isIce;
+    this._headProp = isPlum ? 'beret' : isSilver ? 'crown' : 'none';
+    this.beretGroup.visible = this._headProp === 'beret';
+    this.crownGroup.visible = this._headProp === 'crown';
   }
 
   _regHit(mesh, zone) {
@@ -344,6 +412,15 @@ export class AuroraPenguin3D {
 
   triggerSquash(impulse = -0.22) {
     this.squashSpring.v = clamp(this.squashSpring.v + impulse, -1.8, 1.8);
+  }
+
+  pokeHeadProp() {
+    this.headPropSpring.v = clamp(this.headPropSpring.v + (Math.random() > 0.5 ? 7.2 : -7.2), -9, 9);
+    this.triggerNod(0.22);
+  }
+
+  pokeCharm() {
+    this.pendantSwing.v = clamp(this.pendantSwing.v + (Math.random() > 0.5 ? 5.6 : -5.6), -7, 7);
   }
 
   strikePaw(pawIdx, worldTarget) {
@@ -370,6 +447,8 @@ export class AuroraPenguin3D {
       mode, level, typingBlend, listenBlend, mousing, mouseTopWorld,
       lookX, lookY, blink, happy, angry, curious, dizzy, dizzyPhase, boop, puff,
       privacy, dragging, dragVx, byeWave, hwMode, pawTargets, pawKeyActive, micHoldWorld,
+      trick = '', trickTime = -1, trickDur = 0, typingCombo = 0, melt = 0,
+      chaseSwat = 0, chasePawTarget = null,
     } = state;
 
     const breath = Math.sin(now * 2.4);
@@ -379,26 +458,43 @@ export class AuroraPenguin3D {
     const sig = canSig && sigT >= 0 ? smoothstep(0, 0.25, sigT) * (1 - smoothstep(1.65, 2.15, sigT)) : 0;
     const sigHop = sig > 0 ? Math.abs(Math.sin(sigT * 9.0)) * sig : 0;
 
+    const tu = trick && trickTime >= 0 && trickDur > 0 ? clamp(trickTime / trickDur, 0, 1) : -1;
+    const tenv = tu >= 0 ? smoothstep(0, 0.14, tu) * (1 - smoothstep(0.84, 1.0, tu)) : 0;
+    const isWaddle = trick === 'waddle' && tu >= 0;
+    const isShiver = trick === 'shiver' && tu >= 0;
+    const isDrum = trick === 'belly_drum' && tu >= 0;
+    const isWipe = trick === 'typing_wipe' && tu >= 0;
+
     const musicBeat = hwMode === 'media' ? Math.sin(now * 6.4) : 0;
-    const targetLean = (listenBlend * 0.10) + (typingBlend * 0.06) + (mousing ? -0.13 : 0) + clamp(-dragVx * 0.04, -0.32, 0.32);
-    const targetTilt = (listenBlend * -0.06) + (curious * 0.14) + (mousing ? 0.05 : 0) + (musicBeat * 0.06)
-      + clamp(-dragVx * 0.03, -0.28, 0.28) + (dizzy * Math.sin(now * 8.5) * 0.12) + sig * Math.sin(sigT * 8.0) * 0.10;
-    const targetSquash = (mode === 'sleep' ? 0.10 : 0) + (boop * 0.10) + (puff * -0.05) + (breath * 0.015) - sigHop * 0.08;
+    const targetLean = (listenBlend * 0.10) + (typingBlend * 0.06) + typingCombo * 0.07 + (mousing ? -0.13 : 0) + clamp(-dragVx * 0.04, -0.32, 0.32);
+    const targetTilt = -state.nuzzle * 0.24 + state.stroke * Math.sin(now * 5) * 0.09 + (listenBlend * -0.06) + (curious * 0.14) + (mousing ? 0.05 : 0) + (musicBeat * 0.06)
+      + clamp(-dragVx * 0.03, -0.28, 0.28) + (dizzy * Math.sin(now * 8.5) * 0.12) + sig * Math.sin(sigT * 8.0) * 0.10
+      + (isWaddle ? Math.sin(trickTime * 7.5) * 0.28 * tenv : 0)
+      + (isShiver ? Math.sin(trickTime * 42) * 0.045 * tenv : 0)
+      + (isDrum ? Math.sin(trickTime * 8.5) * 0.08 * tenv : 0);
+    const targetSquash = state.landing * 0.17 + state.stroke * 0.06 + melt * 0.10 + (mode === 'sleep' ? 0.10 : 0) + (boop * 0.10) + (puff * -0.05) + (breath * 0.015) - sigHop * 0.08
+      + (isShiver ? 0.08 * tenv : 0) + (isDrum ? Math.abs(Math.sin(trickTime * 8.5)) * 0.06 * tenv : 0);
 
     const lean = clamp(this.leanSpring.step(targetLean, dt), -0.32, 0.32);
     const tilt = clamp(this.tiltSpring.step(targetTilt, dt), -0.36, 0.36);
-    const nod = clamp(this.nodSpring.step(listenBlend * level * 0.05 + musicBeat * 0.025, dt), -0.25, 0.25);
-    const squash = clamp(this.squashSpring.step(targetSquash, dt), -0.18, 0.22);
+    const nod = clamp(this.nodSpring.step(state.stroke * 0.11 - state.chinRub * 0.34 + listenBlend * level * 0.05 + musicBeat * 0.025 + (isWipe ? tenv * 0.08 : 0), dt), -0.25, 0.25);
+    const squash = clamp(this.squashSpring.step(targetSquash, dt), -0.18, 0.24);
+    const hpS = this.headPropSpring.step(0, dt);
 
-    this.headMount.position.set(lean * 0.35, MOCHI_HEAD_CY * (1 - squash * 0.16) + nod * 0.10 + sigHop * 0.04, typingBlend * 0.06);
+    this.headMount.position.set(lean * 0.35, MOCHI_HEAD_CY * (1 - squash * 0.16) + nod * 0.10 + sigHop * 0.04 - melt * 0.05, typingBlend * 0.06);
     this.headMount.rotation.set(
       typingBlend * 0.08 - listenBlend * 0.03 + nod * 0.4 - sig * 0.14,
       lookX * 0.15,
       tilt,
     );
+    const b = state.behavior;
+    b.poseHead(this.headMount);
     this.headMount.updateMatrix();
 
     deformMochiPearBody({
+      lift: state.lift,
+      crouch: b.drop,
+      swing: state.swing,
       bodyGeo: this.bodyGeo,
       bodyRest: this.bodyRest,
       bodyNormalRest: this.bodyNormalRest,
@@ -416,12 +512,23 @@ export class AuroraPenguin3D {
     });
 
     const isSleep = mode === 'sleep';
-    const showArcHappy = (happy > 0.45 || sig > 0.30) && dizzy < 0.2;
-    const showArcClosed = (isSleep || privacy > 0.5 || blink > 0.72) && !showArcHappy && dizzy < 0.2;
+    this.beretGroup.visible = this._headProp === 'beret' && hwMode !== 'media';
+    this.crownGroup.visible = this._headProp === 'crown' && hwMode !== 'media';
+    if (this.beretGroup.visible) {
+      this.beretGroup.rotation.z = -0.22 - tilt * 0.22 + hpS * 0.09;
+      this.beretGroup.position.y = 0.422 + Math.abs(hpS) * 0.012;
+    }
+    if (this.crownGroup.visible) {
+      this.crownGroup.rotation.z = -0.10 - tilt * 0.22 + hpS * 0.09;
+      this.crownGroup.position.y = 0.436 + Math.abs(hpS) * 0.012;
+    }
+    const showArcHappy = (happy > 0.45 || sig > 0.30 || isDrum || isWaddle) && dizzy < 0.2;
+    const showArcClosed = (isSleep || b.doze > 0.56 || privacy > 0.5 || blink > 0.72 || isShiver) && !showArcHappy && dizzy < 0.2;
 
-    this.uniforms.uLook.value.set(clamp(lookX, -1, 1), clamp(lookY, -1, 1));
+    this.uniforms.uLift.value = Math.max(state.lift, b.surprise, b.flinch * 0.72);
+    this.uniforms.uLook.value.set(clamp(lookX + b.gaze, -1, 1), clamp(lookY - b.loaf, -1, 1));
     this.uniforms.uAngry.value = angry;
-    this.uniforms.uSleepy.value = isSleep ? 0.72 : hwMode === 'low_battery' ? 0.45 : 0;
+    this.uniforms.uSleepy.value = isSleep ? 0.72 : hwMode === 'low_battery' ? 0.45 : b.doze;
     this.uniforms.uCurious.value = curious;
     this.uniforms.uDizzy.value = dizzy;
     this.uniforms.uDizzyPhase.value = dizzyPhase;
@@ -431,22 +538,18 @@ export class AuroraPenguin3D {
       eye.mesh.visible = !showArcHappy && !showArcClosed;
       eye.happyArc.visible = showArcHappy;
       eye.closedArc.visible = showArcClosed;
-      eye.blush.material.opacity = clamp(0.38 + happy * 0.42 + sig * 0.32 + listenBlend * 0.16, 0.26, 0.86);
+      eye.blush.material.opacity = clamp(0.38 + happy * 0.42 + melt * 0.25 + sig * 0.32 + listenBlend * 0.16 + (isDrum ? 0.25 : 0), 0.26, 0.90);
     }
 
-    const mouthOpen = clamp(Math.max(level * 1.15 * listenBlend, state.mouthExtra || 0), 0, 1);
+    const shiverPuff = isShiver && tu > 0.45 ? Math.sin(clamp((tu - 0.45) / 0.45, 0, 1) * Math.PI) * 0.45 : 0;
+    const mouthOpen = clamp(Math.max(level * 1.15 * listenBlend, state.mouthExtra || 0, shiverPuff), 0, 1);
     this.lowerBeak.position.y = -0.058 - mouthOpen * 0.034;
 
-    const dragAmt = dragging ? 1.0 : 0.0;
-    for (let i = 0; i < this.feet.length; i++) {
-      const f = this.feet[i];
-      const swing = Math.sin(now * 9 + i) * 0.08 * dragAmt + clamp(-dragVx * 0.02, -0.18, 0.18) * dragAmt;
-      f.mesh.position.set(f.bx + swing, f.by - 0.10 * dragAmt + sigHop * 0.03, f.bz);
-      f.mesh.rotation.z = swing * 1.6;
-    }
+    poseFeet(this.feet, state, now, sigHop * 0.03 + (isWaddle ? Math.abs(Math.sin(trickTime * 7.5)) * 0.045 * tenv : 0));
 
     this.collarGroup.position.set(lean * 0.25, this.collarY * (1 - squash * 0.2), typingBlend * 0.05);
     this.collarGroup.rotation.z = tilt * 0.35;
+    b.poseCollar(this.collarGroup);
     this.pendantPivot.rotation.z = this.pendantSwing.step(clamp(-dragVx * 0.06 + musicBeat * 0.14, -0.55, 0.55), dt);
 
     // Plump teardrop flippers
@@ -458,14 +561,29 @@ export class AuroraPenguin3D {
 
       const useMouse = i === 1 && mousing && mouseTopWorld && privacy < 0.5 && !dragging;
       const useKey = Boolean(pawKeyActive && pawKeyActive[i]) && privacy < 0.5 && !dragging && !useMouse;
-      const wantTuck = !useMouse && !useKey && privacy < 0.5 && !dragging && !(byeWave > 0.1 && i === 1) && !(listenBlend > 0.35 && i === 1) && sig < 0.05;
+      const swatting = i === 1 && chaseSwat > 0.02 && chasePawTarget && privacy < 0.5 && !dragging;
+      const trickPawActive = isWaddle || isShiver || isDrum || (i === 1 && isWipe);
+      const wantTuck = !useMouse && !useKey && !swatting && !trickPawActive && privacy < 0.5 && !dragging && !(byeWave > 0.1 && i === 1) && !(listenBlend > 0.35 && i === 1) && sig < 0.05;
       this.pawTuck[i] = approach(this.pawTuck[i], wantTuck ? 1 : 0, wantTuck ? 7 : 18, dt);
       const tuck = this.pawTuck[i];
 
       if (privacy > 0.5) {
-        sp.target.set(s * 0.24, 0.08, this._surfaceZ(s * 0.24, 0.08) + 0.085);
+        sp.target.set(s * 0.17, 0.13, this._surfaceZ(s * 0.17, 0.13) + 0.10);
         this.headMount.localToWorld(sp.target);
         this.pengRoot.worldToLocal(sp.target);
+      } else if (swatting) {
+        this.pengRoot.worldToLocal(tmpTarget.copy(chasePawTarget));
+        sp.target.lerpVectors(new THREE.Vector3(0.56, 0.90, 0.45), tmpTarget, chaseSwat);
+      } else if (isWipe && i === 1) {
+        sp.target.set(0.10 + Math.sin(tu * Math.PI * 2) * 0.15, MOCHI_HEAD_CY + 0.12, 0.58);
+      } else if (isWaddle) {
+        const flap = Math.sin(trickTime * 7.5 + i * Math.PI);
+        sp.target.set(s * (0.90 + Math.abs(flap) * 0.06), 0.78 + flap * 0.24 * tenv, 0.28);
+      } else if (isShiver) {
+        sp.target.set(s * 0.16, 0.78 + Math.sin(trickTime * 42 + i) * 0.025 * tenv, 0.68);
+      } else if (isDrum) {
+        const beat = Math.sin(trickTime * 11 + i * Math.PI);
+        sp.target.set(s * (0.34 - Math.max(0, beat) * 0.14 * tenv), 0.62 + Math.max(0, beat) * 0.12 * tenv, 0.68);
       } else if (sig > 0.05) {
         // Joyful penguin wing flap ("拍拍翅")!
         const flap = Math.sin(sigT * 17 + i * 0.25);
@@ -473,7 +591,7 @@ export class AuroraPenguin3D {
       } else if (byeWave > 0.1 && i === 1) {
         sp.target.set(0.84, 1.25 + Math.sin(now * 12) * 0.16, 0.36);
       } else if (dragging) {
-        sp.target.set(s * 0.80, 0.82 + Math.sin(now * 14 + i) * 0.12, 0.24);
+        sp.target.set(s * 0.7 + state.swing * 0.48, 0.13 + Math.sin(now * 3 + i) * 0.016, 0.28);
       } else if (useMouse) {
         this.pengRoot.worldToLocal(tmpTarget.copy(mouseTopWorld));
         sp.target.set(tmpTarget.x, tmpTarget.y + 0.068, tmpTarget.z);
@@ -488,14 +606,21 @@ export class AuroraPenguin3D {
         sp.target.set(s * (0.68 + happy * 0.08), 0.44 + breath * 0.015 + Math.abs(happy * Math.sin(now * 10)) * 0.12, 0.28);
       }
 
+      if (!useMouse && !useKey && !privacy && !dragging && !swatting && !trickPawActive && sig < 0.05 && byeWave < 0.1 && listenBlend < 0.1) {
+        b.restPaw(sp.target, s, now);
+      }
       const pawLocal = sp.step(dt);
       const shoulder = new THREE.Vector3(s * 0.42 + lean * 0.20, 0.92 - squash * 0.06, 0.06);
-      const flare = 1 - tuck * 0.72;
-      const c1 = new THREE.Vector3().lerpVectors(shoulder, pawLocal, 0.38).add(
-        new THREE.Vector3(s * (0.15 + 0.08 * flare), 0.02, 0.12),
+      shoulder.x += state.lift * (s * 0.09 + state.swing * 0.14);
+      shoulder.y -= state.lift * 0.08 + b.drop * 0.72;
+      // Extend the rounded tip past the contact point without a separate cap.
+      const tip = this.tmpVec.subVectors(pawLocal, shoulder).normalize().multiplyScalar(0.09).add(pawLocal);
+      const flare = (1 - tuck * 0.72) * smoothstep(0.42, 0.95, shoulder.distanceTo(tip));
+      const c1 = new THREE.Vector3().lerpVectors(shoulder, tip, 0.38).add(
+        new THREE.Vector3(s * (0.11 + 0.08 * flare), 0.02, 0.10),
       );
-      const c2 = new THREE.Vector3().lerpVectors(shoulder, pawLocal, 0.74).add(
-        new THREE.Vector3(s * 0.08 * flare, 0.0, 0.06),
+      const c2 = new THREE.Vector3().lerpVectors(shoulder, tip, 0.74).add(
+        new THREE.Vector3(s * (0.045 + 0.04 * flare), 0.0, 0.04),
       );
 
       this.arms[i].update(
@@ -504,17 +629,13 @@ export class AuroraPenguin3D {
           const m2 = m * m;
           const u2 = u * u;
           out.set(
-            m2 * m * shoulder.x + 3 * m2 * u * c1.x + 3 * m * u2 * c2.x + u2 * u * pawLocal.x,
-            m2 * m * shoulder.y + 3 * m2 * u * c1.y + 3 * m * u2 * c2.y + u2 * u * pawLocal.y,
-            m2 * m * shoulder.z + 3 * m2 * u * c1.z + 3 * m * u2 * c2.z + u2 * u * pawLocal.z,
+            m2 * m * shoulder.x + 3 * m2 * u * c1.x + 3 * m * u2 * c2.x + u2 * u * tip.x,
+            m2 * m * shoulder.y + 3 * m2 * u * c1.y + 3 * m * u2 * c2.y + u2 * u * tip.y,
+            m2 * m * shoulder.z + 3 * m2 * u * c1.z + 3 * m * u2 * c2.z + u2 * u * tip.z,
           );
         },
-        // Wide plump flipper cross-section (1.5x thicker than old noodle arms!)
-        (u) => 0.055 + 0.115 * Math.pow(Math.sin(clamp(u, 0.02, 0.98) * Math.PI), 0.52) + 0.045 * (1 - u),
+        (u) => (0.205 - 0.044 * u) * Math.sqrt(1 - (2 * u - 1) ** 2),
       );
-      this.paws[i].position.copy(pawLocal);
-      this.paws[i].scale.set(0.095, 0.065, 0.115);
-      this.paws[i].rotation.y = Math.atan2(pawLocal.x - c2.x, Math.max(0.1, pawLocal.z - c2.z)) * 0.45;
     }
   }
 }

@@ -1,9 +1,12 @@
 /**
- * RongrongCat3D — KuroCat-inspired 3D designer-vinyl & plush desktop kitten:
- * - Golden KuroCat mochi-pear one-piece silhouette + 3 volumetric plush shells
- * - Expressive cabochon eyes with winged upper eyeliner, jewel iris & starlight catchlights
- * - Minimalist designer collar charm (crimson satin bow for calico, gold bell for others)
- * - 4 high-contrast coats: 'calico' (三花), 'ginger' (暖橘), 'blue' (蓝白), 'ragdoll' (布偶)
+ * RongrongCat3D — MoMeow-crafted 3D designer-vinyl & plush desktop kitten:
+ * - Natural original silhouette with crown sheen, warm jaw bounce & chin AO depth
+ * - 5-layer watery glass eyes (heterochromia on calico, sky reflection, multi-sparkle catchlights)
+ * - Per-coat signature props:
+ *   · calico  (三花): gold/mint heterochromia + ear sakura blossom + lucky gold Koban coin
+ *   · ginger  (暖橘): glossy crown mini tangerine + mint collar & champagne-gold bell
+ *   · blue    (蓝白): cozy navy-cream striped knit scarf
+ *   · ragdoll (布偶): dreamy sapphire starlight eyes + cloud mane + sapphire pearl drop
  */
 
 import * as THREE from '../vendor/three.module.min.js';
@@ -11,12 +14,19 @@ import {
   MOCHI_BODY_H,
   MOCHI_Z_SCALE,
   PlushFurSystem,
+  addHangingLeg,
+  poseFeet,
   buildCheekTuftsGeo,
-  buildDaintyBow,
+  buildCloudMane,
   buildEarLathe,
   buildGoldBell,
+  buildHeadTangerine,
+  buildKobanCharm,
   buildMochiPearBody,
+  buildPearlDrop,
+  buildSakuraFlower,
   buildSlimCollar,
+  buildStripedScarf,
   createContactShadow,
   createExpressiveEyeMaterial,
   createPlushPawGeo,
@@ -48,13 +58,13 @@ const CAT_CHIBI_PTS = [
 
 export const CAT_SKIN_PRESETS = {
   calico: {
-    fur: '#F0E4D2',
-    light: '#F8F0E3',
-    point: '#E8D9C5',
-    earInner: '#F2B2BC',
-    paw: '#EEE1CD',
-    patchA: '#E67E32',
-    patchB: '#2E2623',
+    fur: '#FCF6ED',
+    light: '#FFFDFA',
+    point: '#F2E5D5',
+    earInner: '#F7B4C2',
+    paw: '#FFFDF8',
+    patchA: '#F09240',
+    patchB: '#332E3A',
     calico: 1.0,
     points: 0.0,
     muzzle: 1.0,
@@ -63,31 +73,37 @@ export const CAT_SKIN_PRESETS = {
     stripes: 0.0,
     isDark: 0.0,
     innerAmt: 0.92,
-    plushAmt: 0.48,
+    plushAmt: 0.42,
     plushSilver: 0.25,
     plushGhost: 0.0,
-    eyeTop: '#4A8C38',
-    eyeBottom: '#C8ED78',
-    pupil: '#111610',
-    nose: '#F38E9D',
-    mouth: '#6B5248',
-    whisker: '#9B897E',
-    eyeliner: 0.65,
+    eyeTop: '#944C20',
+    eyeBottom: '#FFDE8C',
+    eyeTopR: '#1E6E64',
+    eyeBottomR: '#9AF5DD',
+    heterochromia: true,
+    lashFlick: true,
+    pupil: '#160E08',
+    nose: '#F596AA',
+    mouth: '#6E4C40',
+    whisker: '#9E8B7F',
+    eyeliner: 0.0,
     catchlightStyle: 2.0,
-    limbalAmt: 0.28,
-    collarColor: '#D63D55',
-    charm: 'bow',
+    limbalAmt: 0.26,
+    collarColor: '#DC4A5C',
+    charm: 'koban',
+    headProp: 'sakura',
+    mane: false,
     tufts: false,
     plumeTail: false,
   },
   ginger: {
-    fur: '#F19E48',
-    light: '#FFF6E6',
-    point: '#B55515',
-    earInner: '#F4B8AE',
-    paw: '#FFF7E8',
-    patchA: '#F19E48',
-    patchB: '#F19E48',
+    fur: '#F5A450',
+    light: '#FFF9EC',
+    point: '#C4621E',
+    earInner: '#F8BFB6',
+    paw: '#FFF9EE',
+    patchA: '#F5A450',
+    patchB: '#F5A450',
     calico: 0.0,
     points: 0.0,
     muzzle: 1.0,
@@ -96,31 +112,35 @@ export const CAT_SKIN_PRESETS = {
     stripes: 1.0,
     isDark: 0.0,
     innerAmt: 0.92,
-    plushAmt: 0.46,
+    plushAmt: 0.42,
     plushSilver: 0.25,
     plushGhost: 0.0,
-    eyeTop: '#B56712',
-    eyeBottom: '#FFD96B',
-    pupil: '#15120E',
-    nose: '#EE8C98',
-    mouth: '#7D4B2B',
+    eyeTop: '#C97014',
+    eyeBottom: '#FFE98E',
+    heterochromia: false,
+    lashFlick: false,
+    pupil: '#1A0E06',
+    nose: '#F08694',
+    mouth: '#7A4224',
     whisker: '#FFF9EE',
-    eyeliner: 0.55,
+    eyeliner: 0.0,
     catchlightStyle: 2.0,
     limbalAmt: 0.26,
-    collarColor: '#2E9E84',
+    collarColor: '#38A688',
     charm: 'bell',
+    headProp: 'tangerine',
+    mane: false,
     tufts: false,
     plumeTail: false,
   },
   blue: {
-    fur: '#8290A6',
-    light: '#F6F2EA',
-    point: '#6B798E',
-    earInner: '#F2B8C2',
-    paw: '#F4EFE6',
-    patchA: '#8290A6',
-    patchB: '#8290A6',
+    fur: '#8E9FB8',
+    light: '#FAFBFD',
+    point: '#72829A',
+    earInner: '#F6BAC6',
+    paw: '#FAFBFD',
+    patchA: '#8E9FB8',
+    patchB: '#8E9FB8',
     calico: 0.0,
     points: 0.0,
     muzzle: 1.0,
@@ -128,32 +148,36 @@ export const CAT_SKIN_PRESETS = {
     tuxedo: 1.0,
     stripes: 0.0,
     isDark: 0.0,
-    innerAmt: 0.90,
-    plushAmt: 0.74,
-    plushSilver: 0.85,
-    plushGhost: 0.45,
-    eyeTop: '#B97214',
-    eyeBottom: '#FFD766',
-    pupil: '#16110B',
-    nose: '#F39EAC',
-    mouth: '#5F5768',
+    innerAmt: 0.92,
+    plushAmt: 0.56,
+    plushSilver: 0.72,
+    plushGhost: 0.30,
+    eyeTop: '#C87818',
+    eyeBottom: '#FFE682',
+    heterochromia: false,
+    lashFlick: false,
+    pupil: '#18120C',
+    nose: '#F499AC',
+    mouth: '#5E566A',
     whisker: '#FFFFFF',
-    eyeliner: 0.70,
+    eyeliner: 0.0,
     catchlightStyle: 2.0,
-    limbalAmt: 0.28,
-    collarColor: '#486694',
-    charm: 'bell',
+    limbalAmt: 0.26,
+    collarColor: '#3D5A80',
+    charm: 'scarf',
+    headProp: 'none',
+    mane: false,
     tufts: true,
     plumeTail: false,
   },
   ragdoll: {
-    fur: '#E6DACB',
-    light: '#F5EDE1',
-    point: '#6B5549',
-    earInner: '#D6B3AC',
-    paw: '#E8DDD0',
-    patchA: '#E6DACB',
-    patchB: '#E6DACB',
+    fur: '#FAF4EC',
+    light: '#FFFDFA',
+    point: '#7A5E50',
+    earInner: '#F0C0C4',
+    paw: '#FFFDF8',
+    patchA: '#FAF4EC',
+    patchB: '#FAF4EC',
     calico: 0.0,
     points: 1.0,
     muzzle: 1.0,
@@ -161,21 +185,25 @@ export const CAT_SKIN_PRESETS = {
     tuxedo: 1.0,
     stripes: 0.0,
     isDark: 0.0,
-    innerAmt: 0.90,
-    plushAmt: 0.68,
-    plushSilver: 0.45,
+    innerAmt: 0.92,
+    plushAmt: 0.54,
+    plushSilver: 0.40,
     plushGhost: 0.0,
-    eyeTop: '#244C94',
-    eyeBottom: '#93D4FF',
-    pupil: '#0F1522',
-    nose: '#EE8F9F',
-    mouth: '#5B504A',
-    whisker: '#6D5D53',
-    eyeliner: 1.0,
+    eyeTop: '#355EC0',
+    eyeBottom: '#D2F7FF',
+    heterochromia: false,
+    lashFlick: true,
+    pupil: '#0E1630',
+    nose: '#F598AC',
+    mouth: '#664E46',
+    whisker: '#857064',
+    eyeliner: 0.0,
     catchlightStyle: 3.0,
-    limbalAmt: 0.30,
-    collarColor: '#E27494',
-    charm: 'bell',
+    limbalAmt: 0.26,
+    collarColor: '#9C84D4',
+    charm: 'pearl',
+    headProp: 'none',
+    mane: true,
     tufts: true,
     plumeTail: true,
   },
@@ -198,10 +226,15 @@ export class RongrongCat3D {
       ...this.furSystem.uniforms,
       uEyeTop: { value: new THREE.Color(p0.eyeTop) },
       uEyeBottom: { value: new THREE.Color(p0.eyeBottom) },
+      uEyeTopR: { value: new THREE.Color(p0.eyeTopR || p0.eyeTop) },
+      uEyeBottomR: { value: new THREE.Color(p0.eyeBottomR || p0.eyeBottom) },
+      uHeterochromia: { value: p0.heterochromia ? 1.0 : 0.0 },
+      uLashFlick: { value: p0.lashFlick ? 1.0 : 0.0 },
       uPupilCol: { value: new THREE.Color(p0.pupil) },
-      uLashCol: { value: new THREE.Color('#221B17') },
+      uLashCol: { value: new THREE.Color('#34231C') },
+      uLift: { value: 0 },
       uLook: { value: new THREE.Vector2(0, 0) },
-      uPupilRad: { value: new THREE.Vector2(0.56, 0.72) },
+      uPupilRad: { value: new THREE.Vector2(0.58, 0.70) },
       uAngry: { value: 0 },
       uSleepy: { value: 0 },
       uCurious: { value: 0 },
@@ -217,7 +250,7 @@ export class RongrongCat3D {
     this.shadow = createContactShadow(2.10, 1.70, 0.74);
     this.catRoot.add(this.shadow);
 
-    // 1) Cute big-headed chubby KuroCat silhouette + 3 volumetric plush shells
+    // Keep the coat on the opaque surface so markings end at the silhouette.
     const { bodyGeo, bodyRest, bodyNormalRest, radiusAtY, surfaceZ } = buildMochiPearBody(CAT_CHIBI_PTS, MOCHI_Z_SCALE);
     this.bodyGeo = bodyGeo;
     this.bodyRest = bodyRest;
@@ -228,14 +261,6 @@ export class RongrongCat3D {
     this.bodyMesh.frustumCulled = false;
     this.catRoot.add(this.bodyMesh);
     this._regHit(this.bodyMesh, 'body');
-
-    this.bodyShells = [0.33, 0.67, 1.0].map((frac, idx) => {
-      const sh = new THREE.Mesh(this.bodyGeo, this.furSystem.createPlushShellMaterial('CAT_BODY', frac));
-      sh.frustumCulled = false;
-      sh.renderOrder = 2 + idx;
-      this.catRoot.add(sh);
-      return sh;
-    });
 
     // 2) Tucked rounded hind paws
     const pawMat = this.furSystem.createMaterial('PAW');
@@ -251,32 +276,36 @@ export class RongrongCat3D {
       hp.rotation.y = s * 0.24;
       this.catRoot.add(hp);
       this.hindPaws.push({ mesh: hp, bx, by, bz });
+      addHangingLeg(this.catRoot, this.furSystem.createMaterial('PAW'), this.hindPaws[this.hindPaws.length - 1]);
       this._regHit(hp, 'body');
     }
 
-    // 3) Minimalist designer collar + bow / tiny gold bell
+    // 3) Collar / striped scarf / cloud mane + charms (koban coin, bell, sapphire pearl drop)
     this.collarY = 1.11;
     const neckR = radiusAtY(this.collarY);
     this.collarGroup = new THREE.Group();
     this.collarGroup.position.y = this.collarY;
-    const { band, mat: collarMat } = buildSlimCollar(neckR, MOCHI_Z_SCALE, p0.collarColor, 0.022);
+    const { band, mat: collarMat } = buildSlimCollar(neckR, MOCHI_Z_SCALE, p0.collarColor, 0.025);
     this.collarMat = collarMat;
-    this.collarGroup.add(band.mesh);
+    this.collarBandMesh = band.mesh;
+    this.collarGroup.add(this.collarBandMesh);
+
+    this.scarfGroup = buildStripedScarf(neckR, MOCHI_Z_SCALE);
+    this.cloudManeGroup = buildCloudMane(neckR, MOCHI_Z_SCALE);
+    this.collarGroup.add(this.scarfGroup, this.cloudManeGroup);
 
     this.pendantPivot = new THREE.Group();
-    this.pendantPivot.position.set(0, -0.012, (neckR + 0.042) * MOCHI_Z_SCALE);
-    const { group: bellGroup } = buildGoldBell('#F0BE42');
-    const { group: bowGroup, wingMat: bowMat, knotMat: bowKnotMat } = buildDaintyBow('#D94358', '#F28B9B');
-    bowGroup.position.y = -0.028;
+    this.pendantPivot.position.set(0, -0.014, (neckR + 0.048) * MOCHI_Z_SCALE);
+    const { group: bellGroup } = buildGoldBell('#FFD55E', { glossy: true });
     this.bellGroup = bellGroup;
-    this.bowGroup = bowGroup;
-    this.bowMat = bowMat;
-    this.bowKnotMat = bowKnotMat;
-    this.pendantPivot.add(bellGroup, bowGroup);
+    this.kobanGroup = buildKobanCharm();
+    this.pearlGroup = buildPearlDrop();
+    this.pearlGroup.position.set(0, -0.014, 0.036);
+    this.pendantPivot.add(this.bellGroup, this.kobanGroup, this.pearlGroup);
     this.collarGroup.add(this.pendantPivot);
     this.catRoot.add(this.collarGroup);
 
-    // 4) Head Mount + cheek tufts
+    // 4) Head Mount + cheek tufts + crown tangerine
     this.headMount = new THREE.Group();
     this.headMount.position.set(0, CAT_HEAD_CY, 0);
     this.catRoot.add(this.headMount);
@@ -286,6 +315,22 @@ export class RongrongCat3D {
     this.accessoryMount.scale.set(1.10, 1.05, 1.08);
     this.headMount.add(this.accessoryMount);
 
+    this.tangerineGroup = buildHeadTangerine();
+    this.tangerineGroup.position.set(0, 0.505, 0.03);
+    this.tangerineGroup.visible = false;
+    this.headMount.add(this.tangerineGroup);
+
+    const invMat = new THREE.MeshBasicMaterial({ visible: false });
+    const tangHit = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 8), invMat);
+    tangHit.position.set(0, 0.02, 0);
+    this.tangerineGroup.add(tangHit);
+    this._regHit(tangHit, 'head_prop');
+
+    const charmHit = new THREE.Mesh(new THREE.SphereGeometry(0.15, 8, 8), invMat);
+    charmHit.position.set(0, -0.04, 0.02);
+    this.pendantPivot.add(charmHit);
+    this._regHit(charmHit, 'charm');
+
     this.cheekTuftsMesh = new THREE.Mesh(
       buildCheekTuftsGeo(CAT_HEAD_CY, 1.07, 0.82),
       this.furSystem.createMaterial('CAT_BODY'),
@@ -293,7 +338,6 @@ export class RongrongCat3D {
     this.cheekTuftsMesh.visible = false;
     this.headMount.add(this.cheekTuftsMesh);
 
-    const invMat = new THREE.MeshBasicMaterial({ visible: false });
     const headHit = new THREE.Mesh(new THREE.SphereGeometry(0.60, 12, 10), invMat);
     headHit.position.set(0, 0.14, 0.06);
     this.headMount.add(headHit);
@@ -304,7 +348,7 @@ export class RongrongCat3D {
     this.headMount.add(chinHit);
     this._regHit(chinHit, 'chin');
 
-    // 5) Rounded KuroCat ears + ear plush shells
+    // 5) Crisp rounded KuroCat ears + ear-side sakura flower on right ear
     this.ears = [];
     const earGeo = buildEarLathe('cat');
     for (const s of [-1, 1]) {
@@ -314,32 +358,35 @@ export class RongrongCat3D {
       const earMesh = new THREE.Mesh(earGeo, this.furSystem.createMaterial('EAR', s));
       earMesh.scale.set(1, 1, 0.56);
       g.add(earMesh);
-      for (const [idx, frac] of [0.45, 0.95].entries()) {
-        const sh = new THREE.Mesh(earGeo, this.furSystem.createPlushShellMaterial('EAR', frac));
-        sh.scale.set(1, 1, 0.56);
-        sh.renderOrder = 2 + idx;
-        g.add(sh);
-      }
       this.headMount.add(g);
       this.ears.push({ group: g, s });
       this._regHit(earMesh, 'head');
     }
+    this.sakuraGroup = buildSakuraFlower();
+    this.sakuraGroup.position.set(0.06, 0.14, 0.12);
+    this.sakuraGroup.rotation.set(0.05, 0.25, -0.22);
+    this.sakuraGroup.scale.setScalar(0.86);
+    this.ears[1].group.add(this.sakuraGroup);
 
-    // 6) Expressive KuroCat eyes + curved eyelids + blush
+    const sakuraHit = new THREE.Mesh(new THREE.SphereGeometry(0.15, 8, 8), invMat);
+    this.sakuraGroup.add(sakuraHit);
+    this._regHit(sakuraHit, 'head_prop');
+
+    // 6) MoMeow 5-layer watery glass eyes + curved eyelids + blush
     this.eyes = [];
-    this.lidArcMat = new THREE.MeshBasicMaterial({ color: '#241B17' });
+    this.lidArcMat = new THREE.MeshBasicMaterial({ color: '#34231C' });
     const blushMat = new THREE.MeshBasicMaterial({
-      map: makeSoftBlushTexture('244, 146, 166'),
+      map: makeSoftBlushTexture('252, 146, 168'),
       transparent: true,
       depthWrite: false,
-      opacity: 0.50,
+      opacity: 0.52,
     });
 
     for (const s of [-1, 1]) {
       const lx = s * 0.258;
       const ly = 0.055;
       const eyeGeo = makeCurvedFacePatchGeo(surfaceZ, lx, ly, 0.184, 0.168, 0.016, 20, CAT_HEAD_CY);
-      const eyeMat = createExpressiveEyeMaterial(s, this.uniforms, { scale: [0.90, 0.88], tilt: -0.08 });
+      const eyeMat = createExpressiveEyeMaterial(s, this.uniforms, { scale: [0.90, 0.88], tilt: -0.05, refined: true });
       const eyeMesh = new THREE.Mesh(eyeGeo, eyeMat);
       eyeMesh.renderOrder = 10;
 
@@ -365,7 +412,7 @@ export class RongrongCat3D {
       );
       closedArc.mesh.visible = false;
 
-      const blushGeo = makeCurvedFacePatchGeo(surfaceZ, lx + s * 0.105, ly - 0.135, 0.118, 0.056, 0.012, 8, CAT_HEAD_CY);
+      const blushGeo = makeCurvedFacePatchGeo(surfaceZ, lx + s * 0.105, ly - 0.132, 0.122, 0.058, 0.012, 8, CAT_HEAD_CY);
       const blush = new THREE.Mesh(blushGeo, blushMat);
       blush.renderOrder = 9;
 
@@ -373,11 +420,11 @@ export class RongrongCat3D {
       this.eyes.push({ s, mesh: eyeMesh, happyArc: happyArc.mesh, closedArc: closedArc.mesh, blush });
     }
 
-    // 7) Dainty pink nose, soft 'w' mouth, open talk/eat mouth & delicate whiskers
+    // 7) Satin pink nose, soft 'w' mouth, open talk/eat mouth & delicate whiskers
     const ny = -0.072;
-    const noseGeo = new THREE.SphereGeometry(0.032, 14, 10);
+    const noseGeo = new THREE.SphereGeometry(0.032, 16, 12);
     noseGeo.scale(1.22, 0.80, 0.60);
-    this.noseMat = new THREE.MeshBasicMaterial({ color: p0.nose });
+    this.noseMat = new THREE.MeshStandardMaterial({ color: p0.nose, roughness: 0.36, metalness: 0.02 });
     this.noseMesh = new THREE.Mesh(noseGeo, this.noseMat);
     this.noseMesh.position.set(0, ny, this._surfaceZ(0, ny) + 0.022);
     this.noseMesh.renderOrder = 12;
@@ -409,7 +456,7 @@ export class RongrongCat3D {
     openShape.closePath();
     const openCavity = new THREE.Mesh(
       new THREE.ShapeGeometry(openShape, 14),
-      new THREE.MeshBasicMaterial({ color: '#632234', side: THREE.DoubleSide }),
+      new THREE.MeshBasicMaterial({ color: '#682436', side: THREE.DoubleSide }),
     );
     const tongueShape = new THREE.Shape();
     tongueShape.moveTo(-0.028, -0.038);
@@ -417,15 +464,20 @@ export class RongrongCat3D {
     tongueShape.bezierCurveTo(0.024, -0.062, -0.024, -0.062, -0.028, -0.038);
     const tongue = new THREE.Mesh(
       new THREE.ShapeGeometry(tongueShape, 12),
-      new THREE.MeshBasicMaterial({ color: '#FF95AE', side: THREE.DoubleSide }),
+      new THREE.MeshBasicMaterial({ color: '#FF98B1', side: THREE.DoubleSide }),
     );
     tongue.position.z = 0.004;
     this.openMouthGroup.add(openCavity, tongue);
     this.openMouthGroup.position.set(0, ny - 0.042, this._surfaceZ(0, ny - 0.055) + 0.022);
     this.openMouthGroup.visible = false;
     this.headMount.add(this.openMouthGroup);
+    this.startledMouth = new THREE.Mesh(new THREE.SphereGeometry(0.032, 16, 10), this.mouthMat);
+    this.startledMouth.position.copy(this.openMouthGroup.position);
+    this.startledMouth.position.y -= 0.025;
+    this.startledMouth.scale.set(0.84, 1.08, 0.52);
+    this.headMount.add(this.startledMouth);
 
-    this.whiskerMat = new THREE.MeshBasicMaterial({ color: p0.whisker, transparent: true, opacity: 0.62 });
+    this.whiskerMat = new THREE.MeshBasicMaterial({ color: p0.whisker, transparent: true, opacity: 0.50 });
     this.whiskerGroup = new THREE.Group();
     for (const s of [-1, 1]) {
       for (const [y0, y1, len] of [[0.0, 0.024, 0.17], [-0.042, -0.048, 0.20], [-0.084, -0.118, 0.16]]) {
@@ -436,7 +488,7 @@ export class RongrongCat3D {
             const y = mix(y0, y1, t) - 0.065;
             out.set(x, y, this._surfaceZ(s * 0.285, y) + 0.018 * (1 - t));
           },
-          (t) => 0.0042 * (1 - t * 0.45),
+          (t) => 0.0038 * (1 - t * 0.45),
         );
         this.whiskerGroup.add(wt.mesh);
       }
@@ -453,7 +505,7 @@ export class RongrongCat3D {
     this.pawPressAmt = [0, 0];
     this.pawTuck = [1, 1];
     for (const s of [-1, 1]) {
-      const armTube = new TaperTube3D(16, 10, this.furSystem.createMaterial('ARM', s), 0);
+      const armTube = new TaperTube3D(22, 20, this.furSystem.createMaterial('ARM', s), 0);
       const pawBall = new THREE.Mesh(hindGeo, pawMat);
       pawBall.scale.set(0.136, 0.094, 0.132);
       pawBall.renderOrder = 20;
@@ -465,7 +517,7 @@ export class RongrongCat3D {
     }
 
     // 9) Graceful tapered tail
-    this.tailTube = new TaperTube3D(24, 10, this.furSystem.createMaterial('TAIL', 0), 2);
+    this.tailTube = new TaperTube3D(32, 16, this.furSystem.createMaterial('TAIL', 0), 2);
     this.catRoot.add(this.tailTube.mesh);
     this._regHit(this.tailTube.mesh, 'tail');
 
@@ -474,11 +526,13 @@ export class RongrongCat3D {
     this.nodSpring = new Spring1D(0, 4.8, 0.56);
     this.squashSpring = new Spring1D(0, 4.4, 0.52);
     this.pendantSwing = new Spring1D(0, 3.8, 0.35);
+    this.headPropSpring = new Spring1D(0, 6.2, 0.24);
     this.earPerk = 0;
     this.earTwitch = 0;
     this.tailPhase = 0;
     this.tmpVec = new THREE.Vector3();
     this._plumeTail = false;
+    this._headProp = 'none';
     this.setSkin('calico');
   }
 
@@ -486,6 +540,7 @@ export class RongrongCat3D {
     const p = CAT_SKIN_PRESETS[skinId] || CAT_SKIN_PRESETS.calico;
     this._skinId = CAT_SKIN_PRESETS[skinId] ? skinId : 'calico';
     this._plumeTail = Boolean(p.plumeTail);
+    this._headProp = p.headProp || 'none';
 
     const u = this.uniforms;
     u.uSpecies.value = 0;
@@ -514,8 +569,12 @@ export class RongrongCat3D {
 
     u.uEyeTop.value.set(p.eyeTop);
     u.uEyeBottom.value.set(p.eyeBottom);
+    u.uEyeTopR.value.set(p.eyeTopR || p.eyeTop);
+    u.uEyeBottomR.value.set(p.eyeBottomR || p.eyeBottom);
+    u.uHeterochromia.value = p.heterochromia ? 1.0 : 0.0;
+    u.uLashFlick.value = p.lashFlick ? 1.0 : 0.0;
     u.uPupilCol.value.set(p.pupil);
-    u.uLashCol.value.set('#221B17');
+    u.uLashCol.value.set('#34231C');
     u.uEyeliner.value = p.eyeliner;
     u.uCatchlightStyle.value = p.catchlightStyle;
     u.uLimbalAmt.value = p.limbalAmt;
@@ -523,11 +582,19 @@ export class RongrongCat3D {
     this.noseMat.color.set(p.nose);
     this.mouthMat.color.set(p.mouth);
     this.whiskerMat.color.set(p.whisker);
-    this.lidArcMat.color.set('#241B17');
+    this.lidArcMat.color.set('#34231C');
 
     this.collarMat.color.set(p.collarColor);
-    this.bowGroup.visible = p.charm === 'bow';
-    this.bellGroup.visible = p.charm !== 'bow';
+    const useScarf = p.charm === 'scarf';
+    this.collarBandMesh.visible = !useScarf;
+    this.scarfGroup.visible = useScarf;
+    this.cloudManeGroup.visible = Boolean(p.mane);
+    this.pendantPivot.visible = !useScarf;
+    this.bellGroup.visible = p.charm === 'bell';
+    this.kobanGroup.visible = p.charm === 'koban';
+    this.pearlGroup.visible = p.charm === 'pearl';
+    this.sakuraGroup.visible = this._headProp === 'sakura';
+    this.tangerineGroup.visible = this._headProp === 'tangerine';
     this.cheekTuftsMesh.visible = Boolean(p.tufts);
   }
 
@@ -542,6 +609,15 @@ export class RongrongCat3D {
 
   triggerSquash(impulse = -0.22) {
     this.squashSpring.v = clamp(this.squashSpring.v + impulse, -1.8, 1.8);
+  }
+
+  pokeHeadProp() {
+    this.headPropSpring.v = clamp(this.headPropSpring.v + (Math.random() > 0.5 ? 7.2 : -7.2), -9, 9);
+    this.triggerNod(0.22);
+  }
+
+  pokeCharm() {
+    this.pendantSwing.v = clamp(this.pendantSwing.v + (Math.random() > 0.5 ? 5.6 : -5.6), -7, 7);
   }
 
   strikePaw(pawIdx, worldTarget) {
@@ -589,37 +665,74 @@ export class RongrongCat3D {
       pawTargets,
       pawKeyActive,
       micHoldWorld,
+      trick = '',
+      trickTime = -1,
+      trickDur = 0,
+      typingCombo = 0,
+      melt = 0,
+      chaseSwat = 0,
+      chasePawTarget = null,
     } = state;
 
     const breath = Math.sin(now * 2.3);
     const musicBeat = hwMode === 'media' ? Math.sin(now * 6.4) : 0;
 
-    // Signature action ("招招手"): playful maneki-neko wave + cute head tilt + wink
+    // Signature action ("招招手") & trick envelopes
     const sigT = state.signatureTime ?? -1;
     const canSig = mode === 'idle' && privacy < 0.05 && !dragging && !state.eating && byeWave < 0.1
       && !mousing && !pawKeyActive?.some(Boolean) && listenBlend < 0.15;
     const sig = canSig && sigT >= 0 ? smoothstep(0, 0.25, sigT) * (1 - smoothstep(1.65, 2.15, sigT)) : 0;
     const wink = sig > 0.2 && sigT > 0.35 && sigT < 1.55;
 
-    const targetLean = (listenBlend * 0.11) + (typingBlend * 0.06) + (mousing ? -0.14 : 0) + clamp(-dragVx * 0.04, -0.32, 0.32);
-    const targetTilt = (listenBlend * -0.07) + (curious * 0.14) + (mousing ? 0.05 : 0) + (musicBeat * 0.06)
-      + clamp(-dragVx * 0.03, -0.28, 0.28) + (dizzy * Math.sin(now * 8.5) * 0.12) - sig * 0.12;
-    const targetSquash = (mode === 'sleep' ? 0.10 : 0) + (boop * 0.10) + (puff * -0.05) + (breath * 0.015) - sig * 0.04;
+    const tu = trick && trickTime >= 0 && trickDur > 0 ? clamp(trickTime / trickDur, 0, 1) : -1;
+    const tenv = tu >= 0 ? smoothstep(0, 0.14, tu) * (1 - smoothstep(0.84, 1.0, tu)) : 0;
+    const isGroom = trick === 'groom' && tu >= 0;
+    const isStretch = trick === 'stretch' && tu >= 0;
+    const isKnead = trick === 'knead' && tu >= 0;
+    const isWipe = trick === 'typing_wipe' && tu >= 0;
+    const stretchDown = isStretch ? smoothstep(0, 0.16, tu) * (1 - smoothstep(0.50, 0.64, tu)) : 0;
+    const stretchUp = isStretch && tu >= 0.52 ? smoothstep(0.52, 0.68, tu) * (1 - smoothstep(0.88, 1.0, tu)) : 0;
+
+    const targetLean = (listenBlend * 0.11) + (typingBlend * 0.06) + typingCombo * 0.07 + (mousing ? -0.14 : 0)
+      + clamp(-dragVx * 0.04, -0.32, 0.32) - stretchDown * 0.06;
+    const targetTilt = -state.nuzzle * 0.24 + state.stroke * Math.sin(now * 5) * 0.09 + (listenBlend * -0.07)
+      + (curious * 0.14) + (mousing ? 0.05 : 0) + (musicBeat * 0.06) + clamp(-dragVx * 0.03, -0.28, 0.28)
+      + (dizzy * Math.sin(now * 8.5) * 0.12) - sig * 0.12 + (isGroom ? tenv * 0.15 : 0)
+      + (isKnead ? Math.sin(trickTime * 3.8) * 0.07 * tenv : 0);
+    const targetSquash = state.landing * 0.17 + state.stroke * 0.06 + melt * 0.10 + (mode === 'sleep' ? 0.10 : 0)
+      + (boop * 0.10) + (puff * -0.05) + (breath * 0.015) - sig * 0.04
+      + stretchDown * 0.15 - stretchUp * 0.13 + (isKnead ? Math.sin(trickTime * 7.5) * 0.03 * tenv : 0);
 
     const lean = clamp(this.leanSpring.step(targetLean, dt), -0.32, 0.32);
     const tilt = clamp(this.tiltSpring.step(targetTilt, dt), -0.36, 0.36);
-    const nod = clamp(this.nodSpring.step(listenBlend * level * 0.05 + musicBeat * 0.025, dt), -0.25, 0.25);
-    const squash = clamp(this.squashSpring.step(targetSquash, dt), -0.18, 0.22);
+    const nod = clamp(this.nodSpring.step(state.stroke * 0.11 - state.chinRub * 0.34 + listenBlend * level * 0.05 + musicBeat * 0.025 + stretchDown * 0.14 + (isWipe ? tenv * 0.08 : 0), dt), -0.25, 0.25);
+    const squash = clamp(this.squashSpring.step(targetSquash, dt), -0.18, 0.24);
+    const hpS = this.headPropSpring.step(0, dt);
 
-    this.headMount.position.set(lean * 0.35, CAT_HEAD_CY * (1 - squash * 0.16) + nod * 0.10, typingBlend * 0.06);
+    this.headMount.position.set(lean * 0.35, CAT_HEAD_CY * (1 - squash * 0.16) + nod * 0.10 - stretchDown * 0.09 - melt * 0.05, typingBlend * 0.06 + stretchDown * 0.10);
     this.headMount.rotation.set(
-      typingBlend * 0.085 - listenBlend * 0.03 + nod * 0.4,
+      typingBlend * 0.085 - listenBlend * 0.03 + nod * 0.4 + stretchDown * 0.16,
       lookX * 0.15 + sig * 0.08,
       tilt,
     );
+    const b = state.behavior;
+    b.poseHead(this.headMount);
     this.headMount.updateMatrix();
 
+    // Auto-hide crown tangerine when headphones are worn so props never intersect
+    this.tangerineGroup.visible = this._headProp === 'tangerine' && hwMode !== 'media';
+    if (this.tangerineGroup.visible) {
+      this.tangerineGroup.rotation.z = Math.sin(now * 2.5) * 0.03 - tilt * 0.22 + hpS * 0.09;
+      this.tangerineGroup.position.y = 0.505 + breath * 0.004 + Math.abs(hpS) * 0.012;
+    }
+    if (this.sakuraGroup.visible) {
+      this.sakuraGroup.rotation.z = -0.22 + hpS * 0.08;
+    }
+
     deformMochiPearBody({
+      lift: state.lift,
+      crouch: b.drop,
+      swing: state.swing,
       bodyGeo: this.bodyGeo,
       bodyRest: this.bodyRest,
       bodyNormalRest: this.bodyNormalRest,
@@ -638,7 +751,7 @@ export class RongrongCat3D {
     });
 
     // Ears
-    const targetPerk = clamp(listenBlend * (0.35 + 0.65 * level) + curious * 0.50 + sig * 0.35 - (hwMode === 'low_battery' ? 0.38 : 0), -0.45, 0.95);
+    const targetPerk = clamp(-state.stroke * 0.5 - state.lift * 0.4 + listenBlend * (0.35 + 0.65 * level) + curious * 0.50 + sig * 0.35 - (hwMode === 'low_battery' ? 0.38 : 0), -0.45, 0.95);
     this.earPerk = approach(this.earPerk, targetPerk, 10, dt);
     if (Math.random() < dt * 0.35 && mode !== 'sleep') this.earTwitch = 1.0;
     this.earTwitch = approach(this.earTwitch, 0, 12, dt);
@@ -652,12 +765,13 @@ export class RongrongCat3D {
 
     // Eyes
     const isSleep = mode === 'sleep';
-    const showArcHappy = (happy > 0.45 || sig > 0.35) && dizzy < 0.2;
-    const showArcClosed = (isSleep || privacy > 0.5 || blink > 0.72) && !showArcHappy && dizzy < 0.2;
+    const showArcHappy = (happy > 0.45 || sig > 0.35 || isGroom || isKnead) && dizzy < 0.2;
+    const showArcClosed = (isSleep || b.doze > 0.56 || privacy > 0.5 || blink > 0.72) && !showArcHappy && dizzy < 0.2;
 
-    this.uniforms.uLook.value.set(clamp(lookX, -1, 1), clamp(lookY, -1, 1));
+    this.uniforms.uLift.value = Math.max(state.lift, b.surprise, b.flinch * 0.72);
+    this.uniforms.uLook.value.set(clamp(lookX + b.gaze, -1, 1), clamp(lookY - b.loaf, -1, 1));
     this.uniforms.uAngry.value = angry;
-    this.uniforms.uSleepy.value = isSleep ? 0.72 : hwMode === 'low_battery' ? 0.45 : 0;
+    this.uniforms.uSleepy.value = isSleep ? 0.72 : hwMode === 'low_battery' ? 0.45 : b.doze;
     this.uniforms.uCurious.value = Math.max(curious, sig * 0.45);
     this.uniforms.uDizzy.value = dizzy;
     this.uniforms.uDizzyPhase.value = dizzyPhase;
@@ -665,16 +779,20 @@ export class RongrongCat3D {
 
     for (const eye of this.eyes) {
       const eyeWink = eye.s < 0 && wink && dizzy < 0.2 && !showArcClosed;
-      const happyThis = (happy > 0.45 && dizzy < 0.2) || eyeWink;
+      const happyThis = (happy > 0.45 && dizzy < 0.2) || eyeWink || isGroom || isKnead || (b.request > 0.4 && eye.s < 0);
       eye.mesh.visible = !happyThis && !showArcClosed;
       eye.happyArc.visible = happyThis;
       eye.closedArc.visible = showArcClosed;
-      eye.blush.material.opacity = clamp(0.32 + happy * 0.45 + sig * 0.32 + listenBlend * 0.16, 0.22, 0.85);
+      eye.blush.material.opacity = clamp(0.42 + happy * 0.42 + melt * 0.25 + sig * 0.30 + listenBlend * 0.14 + (isKnead || isGroom ? 0.32 : 0), 0.32, 0.90);
     }
 
     // Mouth
-    const mouthOpen = clamp(Math.max(level * 1.15 * listenBlend, state.mouthExtra || 0), 0, 1);
-    if (mouthOpen > 0.10 && privacy < 0.5) {
+    const mouthOpen = clamp(Math.max(level * 1.15 * listenBlend, state.mouthExtra || 0, stretchUp * 0.85), 0, 1);
+    this.startledMouth.visible = state.lift > 0.35 && privacy < 0.5;
+    if (this.startledMouth.visible) {
+      this.openMouthGroup.visible = false;
+      this.mouthTube.mesh.visible = false;
+    } else if (mouthOpen > 0.10 && privacy < 0.5) {
       this.openMouthGroup.visible = true;
       const wide = Math.max(0, (state.mouthExtra || 0) - 0.5);
       this.openMouthGroup.scale.set(0.65 + mouthOpen * 0.55 + wide * 0.35, 0.35 + mouthOpen * 0.95 + wide * 0.9, 1);
@@ -685,17 +803,12 @@ export class RongrongCat3D {
     }
 
     // Hind paws
-    const dragAmt = dragging ? 1.0 : 0.0;
-    for (let i = 0; i < this.hindPaws.length; i++) {
-      const hp = this.hindPaws[i];
-      const swing = Math.sin(now * 9 + i) * 0.08 * dragAmt + clamp(-dragVx * 0.02, -0.18, 0.18) * dragAmt;
-      hp.mesh.position.set(hp.bx + swing, hp.by - 0.12 * dragAmt, hp.bz);
-      hp.mesh.rotation.z = swing * 1.8;
-    }
+    poseFeet(this.hindPaws, state, now);
 
-    // Minimal collar + charm
+    // Collar + charm / scarf / cloud mane
     this.collarGroup.position.set(lean * 0.25, this.collarY * (1 - squash * 0.2), typingBlend * 0.05);
     this.collarGroup.rotation.z = tilt * 0.35;
+    b.poseCollar(this.collarGroup);
     this.pendantPivot.rotation.z = this.pendantSwing.step(clamp(-dragVx * 0.06 + musicBeat * 0.14, -0.55, 0.55), dt);
 
     // Arms & Paws
@@ -708,7 +821,9 @@ export class RongrongCat3D {
       const useMouse = i === 1 && mousing && mouseTopWorld && privacy < 0.5 && !dragging;
       const useKey = Boolean(pawKeyActive && pawKeyActive[i]) && privacy < 0.5 && !dragging && !useMouse;
       const waving = (byeWave > 0.1 || sig > 0.1) && i === 1 && !useKey && !useMouse && privacy < 0.5 && !dragging;
-      const wantTuck = !useMouse && !useKey && !waving && privacy < 0.5 && !dragging && !(listenBlend > 0.35 && i === 1);
+      const swatting = i === 1 && chaseSwat > 0.02 && chasePawTarget && privacy < 0.5 && !dragging;
+      const trickPawActive = isStretch || isKnead || (i === 1 && (isGroom || isWipe));
+      const wantTuck = !useMouse && !useKey && !waving && !swatting && !trickPawActive && privacy < 0.5 && !dragging && !(listenBlend > 0.35 && i === 1);
       this.pawTuck[i] = approach(this.pawTuck[i], wantTuck ? 1 : 0, wantTuck ? 7 : 18, dt);
       const tuck = this.pawTuck[i];
 
@@ -716,11 +831,27 @@ export class RongrongCat3D {
         sp.target.set(s * 0.26, 0.05, this._surfaceZ(s * 0.26, 0.05) + 0.085);
         this.headMount.localToWorld(sp.target);
         this.catRoot.worldToLocal(sp.target);
+      } else if (swatting) {
+        this.catRoot.worldToLocal(tmpTarget.copy(chasePawTarget));
+        sp.target.lerpVectors(new THREE.Vector3(0.42, 0.90, 0.52), tmpTarget, chaseSwat);
+      } else if (isGroom && i === 1) {
+        sp.target.set(
+          0.32 + Math.sin(trickTime * 11) * 0.065 * tenv,
+          CAT_HEAD_CY - 0.01 + Math.cos(trickTime * 11) * 0.055 * tenv,
+          0.58,
+        );
+      } else if (isWipe && i === 1) {
+        sp.target.set(0.10 + Math.sin(tu * Math.PI * 2) * 0.16, CAT_HEAD_CY + 0.16, 0.56);
+      } else if (isStretch) {
+        sp.target.set(s * 0.32, 0.12 + stretchUp * 0.24, 0.90 * stretchDown + 0.59 * (1 - stretchDown));
+      } else if (isKnead) {
+        const push = Math.sin(trickTime * 7.5 + i * Math.PI);
+        sp.target.set(s * 0.24, 0.30 + push * 0.09 * tenv, 0.72 + Math.max(0, push) * 0.08 * tenv);
       } else if (waving) {
         const waveOsc = sig > 0.1 ? Math.sin(sigT * 10.5) * 0.13 * sig : Math.sin(now * 12) * 0.12;
         sp.target.set(0.66, CAT_HEAD_CY + 0.06 + waveOsc, 0.42);
       } else if (dragging) {
-        sp.target.set(s * 0.32 + Math.sin(now * 10 + i) * 0.04, 0.52, 0.58);
+        sp.target.set(s * 0.54 + state.swing * 0.48, 0.04 + Math.sin(now * 3 + i) * 0.016, 0.32);
       } else if (useMouse) {
         this.catRoot.worldToLocal(tmpTarget.copy(mouseTopWorld));
         sp.target.set(tmpTarget.x, tmpTarget.y + 0.085, tmpTarget.z);
@@ -734,9 +865,14 @@ export class RongrongCat3D {
         sp.target.set(s * 0.34, 0.34 - (isSleep ? 0.055 : 0) + breath * 0.009, 0.59);
       }
 
+      if (!useMouse && !useKey && !privacy && !dragging && !swatting && !trickPawActive && sig < 0.05 && byeWave < 0.1 && listenBlend < 0.1) {
+        b.restPaw(sp.target, s, now);
+      }
       const pawLocal = sp.step(dt);
       const shoulder = new THREE.Vector3(s * 0.29 + lean * 0.20, 0.80 - squash * 0.08, 0.10);
-      const flare = 1 - tuck * 0.85;
+      shoulder.x += state.lift * (s * 0.09 + state.swing * 0.14);
+      shoulder.y -= state.lift * 0.08 + b.drop * 0.72;
+      const flare = (1 - tuck * 0.85) * (1 - state.lift);
       const c1 = new THREE.Vector3().lerpVectors(shoulder, pawLocal, 0.36).add(
         new THREE.Vector3(s * (0.14 + 0.10 * flare), -0.05, 0.18),
       );
@@ -744,6 +880,11 @@ export class RongrongCat3D {
         new THREE.Vector3(s * 0.06 * flare, -0.025, 0.08),
       );
 
+      // Route the arm out through the side of the chest before bending to the paw.
+      c1.x += s * (0.085 - 0.12 * state.lift);
+      c1.y += 0.1 * (1 - state.lift);
+      c1.z += 0.14 * (1 - state.lift);
+      c2.x += s * 0.075 * (1 - state.lift);
       this.arms[i].update(
         (u, out) => {
           const m = 1 - u;
@@ -763,14 +904,14 @@ export class RongrongCat3D {
     }
 
     // Tail
-    const tailFreq = 2.6 + (listenBlend * level * 3.2) + (happy * 3.2) + (sig * 3.5) + (hwMode === 'media' ? 2.6 : 0);
-    this.tailPhase += dt * tailFreq;
-    const sway = Math.sin(this.tailPhase) * (0.22 + happy * 0.22 + sig * 0.18 + level * 0.16 + (hwMode === 'media' ? 0.14 : 0));
+    const tailFreq = 2.6 + (listenBlend * level * 3.2) + (happy * 3.2) + (sig * 3.5) + typingCombo * 3.2 + (hwMode === 'media' ? 2.6 : 0);
+    this.tailPhase += dt * tailFreq * (1 - b.loaf * 0.72);
+    const sway = Math.sin(this.tailPhase) * (0.22 + happy * 0.22 + sig * 0.18 + level * 0.16 + typingCombo * 0.12 + (hwMode === 'media' ? 0.14 : 0));
     const curl = Math.cos(this.tailPhase * 0.65) * 0.14;
     const t0 = new THREE.Vector3(0.36, 0.22, -0.32);
     const t1 = new THREE.Vector3(0.72 + sway * 0.16, 0.24, -0.32);
-    const t2 = new THREE.Vector3(1.02 + sway * 0.30, 0.88 + curl * 0.16, -0.24);
-    const t3 = new THREE.Vector3(0.82 + sway * 0.38, 1.18 + Math.abs(sway) * 0.08, -0.14 + curl * 0.18);
+    const t2 = new THREE.Vector3(1.02 + sway * 0.30 - stretchDown * 0.28, 0.88 + curl * 0.16 + stretchDown * 0.26, -0.24);
+    const t3 = new THREE.Vector3(0.82 + sway * 0.38 - stretchDown * 0.38 + Math.sin(now * 28) * 0.03 * stretchDown, 1.18 + Math.abs(sway) * 0.08 + stretchDown * 0.34, -0.14 + curl * 0.18);
 
     this.tailTube.update(
       (t, out) => {
@@ -783,9 +924,9 @@ export class RongrongCat3D {
       },
       (t) => {
         if (this._plumeTail) {
-          return mix(0.088, 0.162, smoothstep(0.0, 0.62, t)) * (1 - 0.30 * smoothstep(0.72, 1.0, t));
+          return mix(0.088, 0.162, smoothstep(0.0, 0.62, t)) * Math.sqrt(1 - clamp((t - 0.82) / 0.18, 0, 1) ** 2);
         }
-        return mix(0.135, 0.10, t) * Math.sqrt(1 - smoothstep(0.91, 1, t) ** 2);
+        return mix(0.135, 0.10, t) * Math.sqrt(1 - clamp((t - 0.88) / 0.12, 0, 1) ** 2);
       },
     );
   }

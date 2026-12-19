@@ -209,6 +209,9 @@ CHARACTER_SKINS: dict[str, tuple[str, ...]] = {
     "rabbit": ("cream", "cocoa", "mist", "peach"),
     "penguin": ("midnight", "ice", "plum", "silver"),
     "xiaozhi": ("cyber", "snow", "amber", "sakura"),
+    "redpanda": ("maple", "cream", "matcha", "berry"),
+    "duck": ("snow", "butter", "peach", "mallard"),
+    "ghost": ("milk", "taro", "soda", "peach"),
 }
 
 DEFAULT_PET_NAMES: dict[str, str] = {
@@ -217,6 +220,9 @@ DEFAULT_PET_NAMES: dict[str, str] = {
     "rabbit": "棉棉",
     "penguin": "极光",
     "xiaozhi": "小智",
+    "redpanda": "团团",
+    "duck": "啵啵",
+    "ghost": "云团",
 }
 
 
@@ -256,10 +262,12 @@ class DesktopPet:
         device_source: Callable[[], dict[str, Any]] | None = None,
         on_config_change: Callable[[dict[str, Any]], None] | None = None,
         page_url: str = "",
+        on_open_settings: Callable[[], None] | None = None,
     ) -> None:
         self._voice_source = voice_source
         self._device_source = device_source
         self._on_config_change = on_config_change
+        self._on_open_settings = on_open_settings
         self._page_url = page_url
         self.config: dict[str, Any] = {
             "enabled": True,
@@ -280,6 +288,7 @@ class DesktopPet:
             "privacy_guard": True,
             "fullscreen_hide": True,
             "treats": 0,
+            "double_click_action": "trick",
             "custom_pos": None,
         }
         self.brain = PetBrain(self.config["on_voice"], self.config["on_typing"])
@@ -305,6 +314,9 @@ class DesktopPet:
 
     def set_page_url(self, url: str) -> None:
         self._page_url = str(url or "")
+
+    def set_open_settings_cb(self, cb: Callable[[], None] | None) -> None:
+        self._on_open_settings = cb
 
     def update_config(self, patch: dict[str, Any], notify: bool = False) -> dict[str, Any]:
         with self._lock:
@@ -365,6 +377,8 @@ class DesktopPet:
         self.config["pet_names"] = pet_names
         if patch.get("display_mode") in ("always", "peek", "smart"):
             self.config["display_mode"] = patch["display_mode"]
+        if patch.get("double_click_action") in ("trick", "feed", "peek", "pet"):
+            self.config["double_click_action"] = patch["double_click_action"]
         if "scale" in patch:
             try:
                 sc = float(patch["scale"])
@@ -462,9 +476,9 @@ class DesktopPet:
 
     def trigger_action(self, action: str) -> bool:
         act = str(action or "").strip().lower()
-        if act not in ("pet", "happy", "laugh", "boop", "curious", "sleep", "dizzy", "angry", "preview", "feed", "signature"):
+        if act not in ("pet", "happy", "laugh", "boop", "curious", "sleep", "dizzy", "angry", "preview", "feed", "signature", "trick", "firefly"):
             return False
-        if act == "signature" and (not self.config.get("enabled") or self.renderer_mode != "3d" or self.fullscreen or self.privacy):
+        if act in ("signature", "trick", "firefly") and (not self.config.get("enabled") or self.renderer_mode != "3d" or self.fullscreen or self.privacy):
             return False
         if act == "preview":
             self.preview()
@@ -683,7 +697,7 @@ class _Win3DOverlayBridge:
         if self._writer_dead or not (self.proc and self.proc.stdin and self.proc.poll() is None):
             return
         try:
-            self._out_q.put_nowait(json.dumps(payload, ensure_ascii=False) + "\n")
+            self._out_q.put_nowait(json.dumps(payload, ensure_ascii=True) + "\n")
         except queue.Full:
             pass  # overlay not draining: drop rather than stall the hook thread
 
@@ -740,6 +754,11 @@ class _Win3DOverlayBridge:
                     self.o.feed()
                 elif kind == "signature":
                     self.o.trigger_action("signature")
+                elif kind == "open_settings" and self.o._on_open_settings is not None:
+                    try:
+                        self.o._on_open_settings()
+                    except Exception:
+                        pass
         except Exception:
             pass
 
@@ -756,6 +775,7 @@ class _Win3DOverlayBridge:
             stderr=subprocess.DEVNULL,
             text=True,
             encoding="utf-8",
+            errors="replace",
             creationflags=creation_flags,
         )
         threading.Thread(target=self._read_stdout, name="pet-overlay-out", daemon=True).start()
@@ -764,7 +784,7 @@ class _Win3DOverlayBridge:
 
         # Wait briefly for WebView2 readiness before committing; fallback to GDI+ if it errors out
         t_wait = time.monotonic()
-        while not self.ready and not self.overlay_failed and (time.monotonic() - t_wait) < 4.5:
+        while not self.ready and not self.overlay_failed and (time.monotonic() - t_wait) < 12.0:
             if self.proc.poll() is not None or self.o._stop.is_set():
                 break
             time.sleep(0.05)
@@ -783,69 +803,75 @@ class _Win3DOverlayBridge:
         self.o.error = ""
 
         # Physical keycaps only. Composed text and the active application's input are never read.
-        u = ctypes.WinDLL("user32", use_last_error=True)
-        k = ctypes.WinDLL("kernel32", use_last_error=True)
-        LRESULT = ctypes.c_ssize_t
-        HOOKPROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
-
-        class KBDLLHOOKSTRUCT(ctypes.Structure):
-            _fields_ = [
-                ("vkCode", wintypes.DWORD), ("scanCode", wintypes.DWORD), ("flags", wintypes.DWORD),
-                ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t),
-            ]
-
-        u.SetWindowsHookExW.restype = wintypes.HHOOK
-        u.SetWindowsHookExW.argtypes = [ctypes.c_int, HOOKPROC, wintypes.HINSTANCE, wintypes.DWORD]
-        u.CallNextHookEx.restype = LRESULT
-        u.CallNextHookEx.argtypes = [wintypes.HHOOK, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM]
-        u.UnhookWindowsHookEx.argtypes = [wintypes.HHOOK]
-        u.GetAsyncKeyState.argtypes = [ctypes.c_int]
-        u.GetAsyncKeyState.restype = ctypes.c_short
-        u.GetKeyState.argtypes = [ctypes.c_int]
-        u.GetKeyState.restype = ctypes.c_short
-        u.MsgWaitForMultipleObjects.argtypes = [wintypes.DWORD, ctypes.c_void_p, wintypes.BOOL,
-                                                wintypes.DWORD, wintypes.DWORD]
-        k.GetModuleHandleW.restype = wintypes.HMODULE
-
-        def hook_proc(code: int, wparam: int, lparam: int) -> int:
-            if code == 0 and wparam in (0x0100, 0x0101, 0x0104, 0x0105):
-                info = ctypes.cast(lparam, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
-                injected = info.flags & 0x10
-                modifier = info.vkCode in (0x10, 0x11, 0x12, 0x14, 0x5B, 0x5C, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5)
-                if not injected and not modifier and not self.o.privacy:
-                    down = wparam in (0x0100, 0x0104)
-                    # Low-level hook callbacks run before this key updates async state.
-                    # Query only the modifiers already held when the non-modifier key arrives.
-                    shortcut = down and (bool(info.flags & 0x20) or any(
-                        u.GetAsyncKeyState(mod_vk) & 0x8000 for mod_vk in (0x11, 0x12, 0x5B, 0x5C)
-                    ))
-                    self.o.on_key(time.monotonic(), vk=int(info.vkCode), down=down, shortcut=shortcut,
-                                  shift=down and bool(u.GetAsyncKeyState(0x10) & 0x8000),
-                                  caps=down and bool(u.GetKeyState(0x14) & 1))
-            return u.CallNextHookEx(None, code, wparam, lparam)
-
-        cb = HOOKPROC(hook_proc)
-        hinst = k.GetModuleHandleW(None)
+        u = None
         hook = None
-        msg = wintypes.MSG()
-        last_hw_t = 0.0
-        hw_mode = "normal"
-        controls = _Win32PetControls(self.o)
-        was_enabled = bool(self.o.config.get("enabled", True))
-        bye_until = 0.0
-        signature_until = 0.0
-        greet_pending = False
-
-        def pump() -> None:
-            while u.PeekMessageW(ctypes.byref(msg), None, 0, 0, 1):
-                if controls.handle_msg(msg):
-                    continue
-                u.TranslateMessage(ctypes.byref(msg))
-                u.DispatchMessageW(ctypes.byref(msg))
-
+        controls = None
         try:
+            import ctypes
+            from ctypes import wintypes
+
+            u = ctypes.WinDLL("user32", use_last_error=True)
+            k = ctypes.WinDLL("kernel32", use_last_error=True)
+            LRESULT = ctypes.c_ssize_t
+            HOOKPROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM)
+
+            class KBDLLHOOKSTRUCT(ctypes.Structure):
+                _fields_ = [
+                    ("vkCode", wintypes.DWORD), ("scanCode", wintypes.DWORD), ("flags", wintypes.DWORD),
+                    ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t),
+                ]
+
+            u.SetWindowsHookExW.restype = wintypes.HHOOK
+            u.SetWindowsHookExW.argtypes = [ctypes.c_int, HOOKPROC, wintypes.HINSTANCE, wintypes.DWORD]
+            u.CallNextHookEx.restype = LRESULT
+            u.CallNextHookEx.argtypes = [wintypes.HHOOK, ctypes.c_int, wintypes.WPARAM, wintypes.LPARAM]
+            u.UnhookWindowsHookEx.argtypes = [wintypes.HHOOK]
+            u.GetAsyncKeyState.argtypes = [ctypes.c_int]
+            u.GetAsyncKeyState.restype = ctypes.c_short
+            u.GetKeyState.argtypes = [ctypes.c_int]
+            u.GetKeyState.restype = ctypes.c_short
+            u.MsgWaitForMultipleObjects.argtypes = [wintypes.DWORD, ctypes.c_void_p, wintypes.BOOL,
+                                                    wintypes.DWORD, wintypes.DWORD]
+            k.GetModuleHandleW.restype = wintypes.HMODULE
+
+            def hook_proc(code: int, wparam: int, lparam: int) -> int:
+                if code == 0 and wparam in (0x0100, 0x0101, 0x0104, 0x0105):
+                    info = ctypes.cast(lparam, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
+                    injected = info.flags & 0x10
+                    modifier = info.vkCode in (0x10, 0x11, 0x12, 0x14, 0x5B, 0x5C, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5)
+                    if not injected and not modifier and not self.o.privacy:
+                        down = wparam in (0x0100, 0x0104)
+                        # Low-level hook callbacks run before this key updates async state.
+                        # Query only the modifiers already held when the non-modifier key arrives.
+                        shortcut = down and (bool(info.flags & 0x20) or any(
+                            u.GetAsyncKeyState(mod_vk) & 0x8000 for mod_vk in (0x11, 0x12, 0x5B, 0x5C)
+                        ))
+                        self.o.on_key(time.monotonic(), vk=int(info.vkCode), down=down, shortcut=shortcut,
+                                      shift=down and bool(u.GetAsyncKeyState(0x10) & 0x8000),
+                                      caps=down and bool(u.GetKeyState(0x14) & 1))
+                return u.CallNextHookEx(None, code, wparam, lparam)
+
+            cb = HOOKPROC(hook_proc)
+            hinst = k.GetModuleHandleW(None)
+            msg = wintypes.MSG()
+            last_hw_t = 0.0
+            hw_mode = "normal"
+            controls = _Win32PetControls(self.o)
+            was_enabled = bool(self.o.config.get("enabled", True))
+            bye_until = 0.0
+            signature_until = 0.0
+            greet_pending = False
+
+            def pump() -> None:
+                while u.PeekMessageW(ctypes.byref(msg), None, 0, 0, 1):
+                    if controls.handle_msg(msg):
+                        continue
+                    u.TranslateMessage(ctypes.byref(msg))
+                    u.DispatchMessageW(ctypes.byref(msg))
+
             while not self.o._stop.is_set() and self.proc.poll() is None:
-                controls.sync_hotkey()
+                if controls is not None:
+                    controls.sync_hotkey()
                 pump()
 
                 now = time.monotonic()
@@ -934,8 +960,9 @@ class _Win3DOverlayBridge:
                     u.MsgWaitForMultipleObjects(0, None, False, remaining_ms, 0x04FF)  # QS_ALLINPUT
                     pump()
         finally:
-            controls.close()
-            if hook:
+            if controls is not None:
+                controls.close()
+            if hook and u is not None:
                 u.UnhookWindowsHookEx(hook)
             self._send({"type": "quit"})
             self._stop_writer(1.0)

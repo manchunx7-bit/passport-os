@@ -1,4 +1,4 @@
-export const CHARACTER_ORDER = ['rongrong', 'shiba', 'rabbit', 'penguin', 'xiaozhi'];
+export const CHARACTER_ORDER = ['rongrong', 'shiba', 'rabbit', 'penguin', 'xiaozhi', 'redpanda', 'duck', 'ghost'];
 
 export const CHARACTER_META = {
   rongrong: {
@@ -59,6 +59,42 @@ export const CHARACTER_META = {
       { id: 'snow', label: '星霜白' },
       { id: 'amber', label: '暖金黑' },
       { id: 'sakura', label: '樱雾粉' },
+    ],
+  },
+  redpanda: {
+    defaultName: '团团',
+    species: '小熊猫',
+    role: '软绒团',
+    signature: '举爪唬人',
+    skins: [
+      { id: 'maple', label: '枫糖红' },
+      { id: 'cream', label: '焦糖奶' },
+      { id: 'matcha', label: '竹影茶' },
+      { id: 'berry', label: '莓果棕' },
+    ],
+  },
+  duck: {
+    defaultName: '啵啵',
+    species: '柯尔鸭',
+    role: '奶油鸭',
+    signature: '摇摇小屁股',
+    skins: [
+      { id: 'snow', label: '奶油雪鸭' },
+      { id: 'butter', label: '芝士小黄' },
+      { id: 'peach', label: '蜜桃奶鸭' },
+      { id: 'mallard', label: '薄荷绿头' },
+    ],
+  },
+  ghost: {
+    defaultName: '云团',
+    species: '果冻幽灵',
+    role: '软团幽灵',
+    signature: '吓你一跳',
+    skins: [
+      { id: 'milk', label: '奶云白' },
+      { id: 'taro', label: '香芋果冻' },
+      { id: 'soda', label: '苏打薄荷' },
+      { id: 'peach', label: '桃子布丁' },
     ],
   },
 };

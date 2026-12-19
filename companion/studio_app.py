@@ -6,6 +6,7 @@ import argparse
 import base64
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import math
 import os
 from pathlib import Path
 import sys
@@ -37,7 +38,7 @@ from portrait_encoder import (
     load_image_from_bytes,
     render_preset_image,
 )
-from voice_engine import VoiceEngine, list_output_devices
+from voice_engine import VoiceEngine, list_output_devices, resolve_key_spec
 
 APP_NAMES = {
     0: "应用抽屉",
@@ -745,6 +746,10 @@ class StudioBackend:
             updated.update(_STUDIO_VOICE_ROUTE)
             for key in ("auto_virtual_mic", "ignore_system_settings"):
                 updated[key] = bool(patch.get(key, self.cfg["voice"].get(key, True)))
+            try:
+                resolve_key_spec(str(updated.get("hotkey_key") or ""))
+            except ValueError:
+                return {"ok": False, "error": "invalid_hotkey"}
             with _CONFIG_LOCK:
                 if not _save_config({**self.cfg, "voice": updated}):
                     return {"ok": False, "error": "config_write_failed"}
@@ -754,6 +759,9 @@ class StudioBackend:
             if "ignore_system_settings" in patch:
                 self.mic_monitor.set_ignore_system_settings(updated["ignore_system_settings"])
             return {"ok": True, "config": updated}
+
+    def tap_voice_hotkey(self, delay_sec: float = 0.0) -> dict[str, Any]:
+        return self.voice.tap_hotkey(delay_sec)
 
     def save_muse_config(self, body: dict[str, Any]) -> dict[str, Any]:
         if "lan_ip" in body:
@@ -868,6 +876,7 @@ def create_http_server(
     pet_assets = {
         "/assets/vendor/three.module.min.js": (ui_dir / "assets" / "vendor" / "three.module.min.js", "text/javascript; charset=utf-8"),
         "/assets/pet/pet_app.js": (ui_dir / "assets" / "pet" / "pet_app.js", "text/javascript; charset=utf-8"),
+        "/assets/pet/pet_behavior.js": (ui_dir / "assets" / "pet" / "pet_behavior.js", "text/javascript; charset=utf-8"),
         "/assets/pet/pet_characters.js": (ui_dir / "assets" / "pet" / "pet_characters.js", "text/javascript; charset=utf-8"),
         "/assets/pet/pet_audio.js": (ui_dir / "assets" / "pet" / "pet_audio.js", "text/javascript; charset=utf-8"),
         "/assets/pet/pet_props.js": (ui_dir / "assets" / "pet" / "pet_props.js", "text/javascript; charset=utf-8"),
@@ -877,6 +886,9 @@ def create_http_server(
         "/assets/pet/char_rabbit.js": (ui_dir / "assets" / "pet" / "char_rabbit.js", "text/javascript; charset=utf-8"),
         "/assets/pet/char_penguin.js": (ui_dir / "assets" / "pet" / "char_penguin.js", "text/javascript; charset=utf-8"),
         "/assets/pet/char_xiaozhi.js": (ui_dir / "assets" / "pet" / "char_xiaozhi.js", "text/javascript; charset=utf-8"),
+        "/assets/pet/char_redpanda.js": (ui_dir / "assets" / "pet" / "char_redpanda.js", "text/javascript; charset=utf-8"),
+        "/assets/pet/char_duck.js": (ui_dir / "assets" / "pet" / "char_duck.js", "text/javascript; charset=utf-8"),
+        "/assets/pet/char_ghost.js": (ui_dir / "assets" / "pet" / "char_ghost.js", "text/javascript; charset=utf-8"),
     }
 
     class _Handler(BaseHTTPRequestHandler):
@@ -1157,6 +1169,22 @@ def create_http_server(
 
             if parsed.path == "/api/voice/config":
                 self._send_json(200, backend.save_voice_config(body))
+                return
+
+            if parsed.path == "/api/voice/hotkey-test":
+                raw_delay = body.get("delay_sec", 0.0)
+                if isinstance(raw_delay, bool):
+                    self._send_json(400, {"ok": False, "error": "bad_args"})
+                    return
+                try:
+                    delay_sec = float(raw_delay)
+                except (ValueError, TypeError):
+                    self._send_json(400, {"ok": False, "error": "bad_args"})
+                    return
+                if not math.isfinite(delay_sec) or not (0.0 <= delay_sec <= 10.0):
+                    self._send_json(400, {"ok": False, "error": "bad_args"})
+                    return
+                self._send_json(200, backend.tap_voice_hotkey(delay_sec))
                 return
 
             if parsed.path == "/api/voice/capture-devices":
@@ -1567,6 +1595,15 @@ def run_desktop_app(port: int = 0, browser_only: bool = False, headless_check: b
             window.restore()
         except Exception:
             pass
+
+    def _open_pet_settings():
+        _tray_open(None, None)
+        try:
+            window.evaluate_js("typeof switchTab === 'function' && switchTab('pet')")
+        except Exception:
+            pass
+
+    backend.pet.set_open_settings_cb(_open_pet_settings)
 
     def _tray_mute(icon, item):
         result = backend.set_speaker()

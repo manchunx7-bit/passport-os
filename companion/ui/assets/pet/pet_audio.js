@@ -236,4 +236,21 @@ export class PetAudio {
     this._tone(440, 660, 0.075, 0.026, 'sine', 0);
     this._tone(660, 990, 0.09, 0.022, 'triangle', 0.06);
   }
+
+  bellDing() {
+    if (!this._cool('bell', 280)) return;
+    this._tone(1568, 1568, 0.14, 0.022, 'sine', 0);
+    this._tone(2349, 2349, 0.16, 0.012, 'sine', 0.01);
+  }
+
+  boing() {
+    if (!this._cool('boing', 300)) return;
+    this._tone(290, 560, 0.08, 0.022, 'sine', 0);
+    this._tone(560, 420, 0.09, 0.018, 'sine', 0.08);
+  }
+
+  whoosh() {
+    if (!this._cool('whoosh', 300)) return;
+    this._tone(420, 780, 0.10, 0.018, 'triangle', 0);
+  }
 }
