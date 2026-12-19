@@ -20,6 +20,7 @@ prelude = r'''
 #include "bsp_audio_workspace.h"
 #include "voice_intent.h"
 #include "apps/radio/radio_player.h"
+#include "app_locale.h"
 #undef ESP_LOGI
 #undef ESP_LOGW
 #undef ESP_LOGE

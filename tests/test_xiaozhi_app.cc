@@ -69,14 +69,21 @@ int main() {
     s_app_active=true;s_stop_requested=false;
     s_cur_state=State::Speaking;xiaozhi::AudioService::GetInstance().is_playing_=true;
     on_state_changed(State::Idle);assert(!idle_ui_saw_playback);
-    connected(true);proto().SetState(State::Thinking);on_state_changed(State::Thinking);
+    // Voice activity and captions must leave the launcher's key-based
+    // display timeout alone, even during a continuous conversation.
+    connected(true);proto().SetState(State::Listening);on_state_changed(State::Listening);
+    mock_time+=15000;tick();assert(keep_awakes==0);
+    handle_proto_event(Event{EvType::UserText,State::Listening,"question"});
+    assert(keep_awakes==0);
+    proto().SetState(State::Thinking);on_state_changed(State::Thinking);
     mock_time+=1000;proto().SetState(State::Speaking);on_state_changed(State::Speaking);
     assert(s_thinking_since_ms==0);
     // Ten minutes of actual controller tick calls with audio progress must not
     // hit the old 25-second or 90-second absolute reply deadline.
     for(int i=0;i<30;++i) {
+        handle_proto_event(Event{EvType::AiSentence,State::Speaking,"next sentence"});
         mock_time+=20000;xiaozhi::AudioService::GetInstance().playback_progress_.fetch_add(1);tick();
-        assert(aborts==0);
+        assert(keep_awakes==0 && aborts==0 && xiaozhi::AudioService::GetInstance().IsPlaying());
     }
     mock_time+=30001;tick();assert(aborts==1);
     connected(true);proto().SetState(State::Thinking);on_state_changed(State::Thinking);
@@ -87,9 +94,9 @@ int main() {
     connected(true);proto().SetState(State::Speaking);s_thinking_since_ms=mock_time-30000;
     s_speaking_since_ms=mock_time;tick();assert(aborts==2);
 
-    // OK while thinking stops the turn at once; the screen stays on meanwhile.
+    // Thinking leaves the screen timeout alone. OK still stops the turn.
     connected(true);proto().SetState(State::Thinking);on_state_changed(State::Thinking);
-    {const int before=aborts,awake=keep_awakes;tick();assert(keep_awakes==awake+1);
+    {const int before=aborts;tick();assert(keep_awakes==0);
      handle_cmd(Cmd::ToggleListen);assert(aborts==before+1 && proto().GetState()==State::Idle);}
 
     connected(false);do_start_listen();assert(record_starts==0 && listen_starts==0);

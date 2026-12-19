@@ -42,6 +42,7 @@
 #include <cstring>
 #include <new>
 #include <utility>
+#include "app_locale.h"
 
 namespace netease {
 
@@ -189,7 +190,7 @@ bool nap(uint32_t ms, bool stop_on_command) {
 
 bool wait_wifi() {
     if (WifiManager::GetInstance().IsConnected()) return true;
-    show_message("Wi-Fi 未连接，正在等待网络", false);
+    show_message(PASSPORT_TR("Wi-Fi 未连接，正在等待网络", "Wi-Fi 未連線，正在等待網路"), false);
     while (!WifiManager::GetInstance().IsConnected() && !browse_cancelled()) {
         if (!nap(500, false)) return false;
     }
@@ -201,7 +202,7 @@ bool wait_wifi() {
 // pausing on "网络中断" while the link is still coming back.
 bool wait_wifi_back() {
     for (uint32_t waited = 0; !WifiManager::GetInstance().IsConnected() && waited < 60000; waited += 500) {
-        if (waited == 0) set_note("等待网络恢复");
+        if (waited == 0) set_note(PASSPORT_TR("等待网络恢复", "等待網路恢復"));
         if (!nap(500, true)) break;
     }
     return WifiManager::GetInstance().IsConnected();
@@ -209,9 +210,9 @@ bool wait_wifi_back() {
 
 const char *network_text(Result r) {
     switch (r) {
-    case Result::NoMemory: return "内存暂时不足 · 确定重试";
-    case Result::Api: return "网易云返回错误 · 确定重试";
-    default: return "网络错误 · 确定重试";
+    case Result::NoMemory: return PASSPORT_TR("内存暂时不足 · 确定重试", "記憶體暫時不足 · 確定重試");
+    case Result::Api: return PASSPORT_TR("网易云返回错误 · 确定重试", "網易雲傳回錯誤 · 確定重試");
+    default: return PASSPORT_TR("网络错误 · 确定重试", "網路錯誤 · 確定重試");
     }
 }
 
@@ -227,7 +228,7 @@ void load_lists(bool personal = true) {
         model().open_list = -1;
     }
     if (personal && s_cookie[0] && s_uid) {
-        show_message("正在加载歌单", false);
+        show_message(PASSPORT_TR("正在加载歌单", "正在載入歌單"), false);
         const Result r = user_playlists(s_cookie, s_uid, model().lists + kHomeEntries,
                                        kMaxLists - kHomeEntries, &n, &favorites, browse_cancelled);
         if (r != Result::Ok) {
@@ -297,7 +298,7 @@ void login_flow() {
             // chainId ties the scan to this device's PC-client login.
             std::snprintf(m.qr_url, sizeof(m.qr_url), "https://music.163.com/login?codekey=%s&chainId=v1_%s_pc_login_%lld",
                           key, s_device_id, static_cast<long long>(esp_timer_get_time() / 1000 + 1700000000000LL));
-            std::snprintf(m.login_status, sizeof(m.login_status), "等待扫码");
+            std::snprintf(m.login_status, sizeof(m.login_status), PASSPORT_TR("等待扫码", "等待掃碼"));
             m.page_id = Page::Login;
         }
         unsigned errors = 0;
@@ -309,12 +310,12 @@ void login_flow() {
             if (p == Result::Cancelled) return;
             if (p == Result::Api && code == 803) {
                 // The code is spent once confirmed; polling it again looks abusive.
-                show_message("已确认但未取到登录信息 · 确定重试", true, Cmd::Login);
+                show_message(PASSPORT_TR("已确认但未取到登录信息 · 确定重试", "已確認但未取得登入資訊 · 確定重試"), true, Cmd::Login);
                 return;
             }
             if (p == Result::Api && code == 8821) {
                 // Polling the same code again only repeats the refusal.
-                show_message("扫码登录被网易云拦截 · 确定重试", true, Cmd::Login);
+                show_message(PASSPORT_TR("扫码登录被网易云拦截 · 确定重试", "掃碼登入被網易雲攔截 · 確定重試"), true, Cmd::Login);
                 return;
             }
             if (p != Result::Ok) {
@@ -324,22 +325,22 @@ void login_flow() {
             errors = 0;
             if (code == 800) {
                 Guard g;
-                std::snprintf(model().login_status, sizeof(model().login_status), "二维码已过期，正在刷新");
+                std::snprintf(model().login_status, sizeof(model().login_status), PASSPORT_TR("二维码已过期，正在刷新", "QR Code 已過期，正在更新"));
                 break;
             }
             if (code == 802) {
                 Guard g;
-                std::snprintf(model().login_status, sizeof(model().login_status), "已扫码，请在手机上确认");
+                std::snprintf(model().login_status, sizeof(model().login_status), PASSPORT_TR("已扫码，请在手机上确认", "已掃碼，請在手機上確認"));
             }
             if (code == 803) {
                 store_set_string(kNs, "cookie", s_cookie);
-                show_message("登录成功，正在加载", false);
-                if (!finish_login()) show_message("登录失败 · 确定重试", true, Cmd::Login);
+                show_message(PASSPORT_TR("登录成功，正在加载", "登入成功，正在載入"), false);
+                if (!finish_login()) show_message(PASSPORT_TR("登录失败 · 确定重试", "登入失敗 · 確定重試"), true, Cmd::Login);
                 return;
             }
         }
     }
-    show_message("二维码已过期 · 确定刷新", true, Cmd::Login);
+    show_message(PASSPORT_TR("二维码已过期 · 确定刷新", "QR Code 已過期 · 確定更新"), true, Cmd::Login);
 }
 
 // Stable random id for the PC-client login fields.
@@ -366,7 +367,7 @@ void boot() {
     const bool personal_lists = !s_intent ||
         (s_intent->source != voice_intent::Source::Search && s_intent->source != voice_intent::Source::Daily);
     if (s_cookie[0]) {
-        show_message("正在登录网易云", false);
+        show_message(PASSPORT_TR("正在登录网易云", "正在登入網易雲"), false);
         if (finish_login(personal_lists)) return;
     }
     load_lists(personal_lists);
@@ -434,10 +435,10 @@ void open_list(uint16_t index, bool shuffle = false) {
     }
     if (needs_login) { login_flow(); return; }
     if (kind == PlaylistKind::Favorites && !id) {
-        show_message("未找到喜欢的歌单 · 确定重试", true, Cmd::Boot);
+        show_message(PASSPORT_TR("未找到喜欢的歌单 · 确定重试", "找不到喜歡的歌單 · 確定重試"), true, Cmd::Boot);
         return;
     }
-    show_message("正在加载歌曲", false);
+    show_message(PASSPORT_TR("正在加载歌曲", "正在載入歌曲"), false);
     size_t n = 0;
     const Result r = kind == PlaylistKind::Daily
         ? daily_songs(s_cookie, model().ids, kMaxTracks, &n, browse_cancelled)
@@ -466,7 +467,7 @@ void open_list(uint16_t index, bool shuffle = false) {
     if (browse_cancelled()) return;
     model().page_id = n ? Page::Tracks : Page::Message;
     if (!n) std::snprintf(model().message, sizeof(model().message), "%s",
-                          kind == PlaylistKind::Daily ? "暂时没有每日推荐" : "这个歌单是空的");
+                          kind == PlaylistKind::Daily ? PASSPORT_TR("暂时没有每日推荐", "暫時沒有每日推薦") : PASSPORT_TR("这个歌单是空的", "這個歌單是空的"));
     model().can_retry = false;
 }
 
@@ -555,7 +556,7 @@ Result prepare(uint16_t index, Track &t) {
     else if (r == Result::Ok) r = Result::Api;
     t.url_at = esp_timer_get_time();
     if (r == Result::Ok) prefer_plain_http(t);
-    if (r == Result::Ok && trial) set_note("非会员仅可试听片段");
+    if (r == Result::Ok && trial) set_note(PASSPORT_TR("非会员仅可试听片段", "非會員僅可試聽片段"));
     return r;
 }
 
@@ -577,7 +578,7 @@ bool service_reminder_audio() {
     if (shutting_down()) return false;
     s_player_ready = player_init();
     if (!s_player_ready) {
-        show_message("音频恢复失败，请退出后重新打开", false);
+        show_message(PASSPORT_TR("音频恢复失败，请退出后重新打开", "音訊恢復失敗，請離開後重新開啟"), false);
         s_shutdown = true; s_active = false;
         ESP_LOGE(kTag, "Audio could not resume after reminder; exit and reopen music");
     }
@@ -645,7 +646,7 @@ void play_from(uint16_t index) {
             Command c;
             if (s_sleep_due.load(std::memory_order_acquire)) {
                 // Stop timer between tracks: pause; OK replays this track.
-                set_note("定时已到，已暂停");
+                set_note(PASSPORT_TR("定时已到，已暂停", "定時已到，已暫停"));
                 if (!wait_paused(c)) return;
                 set_note(nullptr);
                 if (retarget(c)) continue;
@@ -660,7 +661,7 @@ void play_from(uint16_t index) {
         if (prepared != Result::Ok) {
             ESP_LOGW(kTag, "Track %u unavailable (%s)", index, result_text(prepared));
             if (prepared == Result::Api && ++failures < kMaxConsecutiveFailures) {
-                set_note("已跳过无法播放的歌曲");
+                set_note(PASSPORT_TR("已跳过无法播放的歌曲", "已略過無法播放的歌曲"));
                 index = step_index(index, 1);
                 continue;
             }
@@ -668,11 +669,11 @@ void play_from(uint16_t index) {
             // stop a playlist: retry twice, after Wi-Fi is back, before pausing.
             if ((prepared == Result::Network || prepared == Result::NoMemory) && prepare_retries < 2) {
                 ++prepare_retries;
-                set_note("网络波动，正在重连");
+                set_note(PASSPORT_TR("网络波动，正在重连", "網路不穩，正在重連"));
                 if (nap(1500 * prepare_retries, true) && wait_wifi_back()) continue;
                 if (shutting_down()) return;
             }
-            set_note(prepared == Result::Api ? "连续几首都无法播放" : network_text(prepared));
+            set_note(prepared == Result::Api ? PASSPORT_TR("连续几首都无法播放", "連續幾首都無法播放") : network_text(prepared));
             Command c;
             if (!wait_paused(c)) return;
             if (retarget(c)) continue;
@@ -729,7 +730,7 @@ void play_from(uint16_t index) {
                 if (s_sleep_due.load(std::memory_order_acquire)) {
                     // The stop timer pauses exactly like the OK key, so OK resumes
                     // in place (refreshing an expired URL) after any delay.
-                    set_note("定时已到，已暂停");
+                    set_note(PASSPORT_TR("定时已到，已暂停", "定時已到，已暫停"));
                     c = {Cmd::Toggle, 0};
                 } else if (xQueueReceive(s_queue, &c, pdMS_TO_TICKS(500)) != pdTRUE) {
                     s_interrupt.store(false);
@@ -765,21 +766,21 @@ void play_from(uint16_t index) {
             }
             if (o.end == PlayEnd::NetworkLost && network_retries < 3) {
                 ++network_retries;
-                set_note("网络波动，正在重连");
+                set_note(PASSPORT_TR("网络波动，正在重连", "網路不穩，正在重連"));
                 if (!nap(1500 * network_retries, true) && shutting_down()) return;
                 offset = o.position;
                 if (wait_wifi_back()) continue;
                 if (shutting_down()) return;
             }
             if (o.end == PlayEnd::Failed && ++failures < kMaxConsecutiveFailures) {
-                set_note("已跳过无法播放的歌曲");
+                set_note(PASSPORT_TR("已跳过无法播放的歌曲", "已略過無法播放的歌曲"));
                 index = step_index(index, 1);
                 break;
             }
             // Out of retries, memory or connectivity: hold here until the user acts.
-            set_note(!t.url[0] ? "播放地址获取失败 · 确定重试" :
-                     o.end == PlayEnd::PlaybackError ? "音频播放中断 · 确定重试" :
-                     o.end == PlayEnd::NoMemory ? "内存暂时不足 · 确定重试" : "网络中断 · 确定继续");
+            set_note(!t.url[0] ? PASSPORT_TR("播放地址获取失败 · 确定重试", "播放位址取得失敗 · 確定重試") :
+                     o.end == PlayEnd::PlaybackError ? PASSPORT_TR("音频播放中断 · 确定重试", "音訊播放中斷 · 確定重試") :
+                     o.end == PlayEnd::NoMemory ? PASSPORT_TR("内存暂时不足 · 确定重试", "記憶體暫時不足 · 確定重試") : PASSPORT_TR("网络中断 · 确定继续", "網路中斷 · 確定繼續"));
             Command c;
             if (!wait_paused(c)) return;
             set_note(nullptr);
@@ -847,7 +848,7 @@ void dispatch(const Command &c) {
 // song_id (the result Xiaozhi named) starts the queue; a shuffled queue keeps
 // it first and mixes the rest.
 void play_search(const char *query, uint64_t song_id, bool shuffle) {
-    show_message("正在搜索", false);
+    show_message(PASSPORT_TR("正在搜索", "正在搜尋"), false);
     {
         Guard g;
         Model &m = model();
@@ -867,7 +868,7 @@ void play_search(const char *query, uint64_t song_id, bool shuffle) {
     if (browse_cancelled()) return;
     if (r != Result::Ok) {
         // No retry: the spoken query is gone, so OK returns to the home page.
-        show_message(r == Result::Api ? "没有搜到这首歌 · 确定返回" : "搜索失败 · 确定返回", false);
+        show_message(r == Result::Api ? PASSPORT_TR("没有搜到这首歌 · 确定返回", "沒有搜到這首歌 · 確定返回") : PASSPORT_TR("搜索失败 · 确定返回", "搜尋失敗 · 確定返回"), false);
         return;
     }
     Model &m = model();
@@ -951,11 +952,11 @@ void play_requested() {
         if (index >= 0) m.list_selected = static_cast<uint8_t>(index);
     }
     if (index < 0) {
-        show_message("没找到这个歌单 · 确定返回", false);
+        show_message(PASSPORT_TR("没找到这个歌单 · 确定返回", "找不到這個歌單 · 確定返回"), false);
         return;
     }
     if (needs_login) {
-        show_message("需要先登录网易云 · 确定扫码", true, Cmd::Login);
+        show_message(PASSPORT_TR("需要先登录网易云 · 确定扫码", "需要先登入網易雲 · 確定掃碼"), true, Cmd::Login);
         return;
     }
     open_list(static_cast<uint16_t>(index), request.shuffle);
@@ -994,11 +995,11 @@ bool qq_refill(QqQueue &q) {
 bool qq_advance(int first = -1) {
     QqQueue *q = s_qq_queue;
     if (!q || !q->page) return false;
-    set_note("正在准备下一首");
+    set_note(PASSPORT_TR("正在准备下一首", "正在準備下一首"));
     for (unsigned attempt = 0; attempt < 12 && !qq_cancelled(); ++attempt) {
         // Offline, every resolve fails at once and would mark the whole page played.
         if (!wait_wifi_back()) {
-            if (!qq_cancelled()) set_note("网络中断 · 确定重试");
+            if (!qq_cancelled()) set_note(PASSPORT_TR("网络中断 · 确定重试", "網路中斷 · 確定重試"));
             return false;
         }
         int i = qq_pick_unplayed(q->played, q->rows.count, esp_random());
@@ -1031,7 +1032,7 @@ bool qq_advance(int first = -1) {
         player_reset_status();
         return true;
     }
-    if (!qq_cancelled()) set_note("无法播放下一首 · 确定重试");
+    if (!qq_cancelled()) set_note(PASSPORT_TR("无法播放下一首 · 确定重试", "無法播放下一首 · 確定重試"));
     return false;
 }
 
@@ -1078,7 +1079,7 @@ void play_qq_session() {
         offset = outcome.position;
         total = outcome.total_bytes;
         if (outcome.end == PlayEnd::Interrupted && s_sleep_due.load(std::memory_order_acquire)) {
-            set_note("定时已到，已暂停");  // voice stop timer: pause like the OK key
+            set_note(PASSPORT_TR("定时已到，已暂停", "定時已到，已暫停"));  // voice stop timer: pause like the OK key
         } else if (outcome.end == PlayEnd::Interrupted) {
             if (reminders::sound_pending()) continue;
             Command c;
@@ -1098,18 +1099,18 @@ void play_qq_session() {
         } else if (outcome.end == PlayEnd::Expired && model().qq_menu.current_track_id[0]) {
             // Same position, fresh signed link; if that fails, OK retries.
             if (retries < kMaxConsecutiveFailures && (++retries, qq_refresh_url())) continue;
-            set_note("地址失效 · 确定重试");
+            set_note(PASSPORT_TR("地址失效 · 确定重试", "位址失效 · 確定重試"));
         } else if ((outcome.end == PlayEnd::Expired || outcome.end == PlayEnd::NetworkLost) &&
                    retries < kMaxConsecutiveFailures) {
             // Reopen the original Studio URL so a redirect can supply a fresh CDN link.
-            set_note("网络波动，正在重连");
+            set_note(PASSPORT_TR("网络波动，正在重连", "網路不穩，正在重連"));
             if (nap(1000 * ++retries, true) && wait_wifi_back()) continue;
             if (shutting_down()) return;
-            set_note("网络中断 · 确定重试");
+            set_note(PASSPORT_TR("网络中断 · 确定重试", "網路中斷 · 確定重試"));
         } else {
-            set_note(outcome.end == PlayEnd::NoMemory ? "内存暂时不足" :
-                     outcome.end == PlayEnd::Expired ? "地址失效 · 可在桌面重选" :
-                     outcome.end == PlayEnd::NetworkLost ? "网络中断 · 确定重试" : "音频播放失败 · 确定重试");
+            set_note(outcome.end == PlayEnd::NoMemory ? PASSPORT_TR("内存暂时不足", "記憶體暫時不足") :
+                     outcome.end == PlayEnd::Expired ? PASSPORT_TR("地址失效 · 可在桌面重选", "位址失效 · 可在桌面重選") :
+                     outcome.end == PlayEnd::NetworkLost ? PASSPORT_TR("网络中断 · 确定重试", "網路中斷 · 確定重試") : PASSPORT_TR("音频播放失败 · 确定重试", "音訊播放失敗 · 確定重試"));
         }
         {
             Guard g;
@@ -1235,7 +1236,7 @@ void qq_play_requested() {
         m.qq_menu.resolving = true;  // Back returns to the menu instead of leaving the app
         m.can_retry = false;
         m.page_id = Page::Message;
-        std::snprintf(m.message, sizeof(m.message), "%s", "正在获取歌曲");
+        std::snprintf(m.message, sizeof(m.message), "%s", PASSPORT_TR("正在获取歌曲", "正在取得歌曲"));
     }
     const char *error = nullptr;
     if (kind == Kind::Playlist) {
@@ -1258,13 +1259,13 @@ void qq_play_requested() {
             }
             if (!lists.more) break;
         }
-        if (!error && !best_score) error = "没找到这个歌单";
+        if (!error && !best_score) error = PASSPORT_TR("没找到这个歌单", "沒找到這個歌單");
         if (best_score) qq_direct::text(q->id, sizeof(q->id), best);
     } else {
         qq_direct::text(q->id, sizeof(q->id), id);
     }
     if (!error) error = qq_direct::fetch(kind, q->id, 1, q->rows, browse_cancelled);
-    if (!error && !q->rows.count) error = kind == Kind::Search ? "没找到相关歌曲" : "列表暂无歌曲";
+    if (!error && !q->rows.count) error = kind == Kind::Search ? PASSPORT_TR("没找到相关歌曲", "沒找到相關歌曲") : PASSPORT_TR("列表暂无歌曲", "清單暫無歌曲");
     if (browse_cancelled()) return;
     if (error) {
         q->page = 0;
@@ -1277,7 +1278,7 @@ void qq_play_requested() {
     arm_stop_timer(request.stop_minutes);
     // A search plays its best match first; lists start at the top unless shuffled.
     if (!qq_advance(request.shuffle && kind != Kind::Search ? -1 : 0)) {
-        if (!browse_cancelled() && !qq_cancelled()) show_message("暂时无法播放这些歌曲", false);
+        if (!browse_cancelled() && !qq_cancelled()) show_message(PASSPORT_TR("暂时无法播放这些歌曲", "暫時無法播放這些歌曲"), false);
         return;
     }
     {
@@ -1305,7 +1306,7 @@ void qq_login(uint16_t generation) {
         Model &m = model();
         if (image) m.qq_qr = *image;
         else std::snprintf(m.qr_url, sizeof(m.qr_url), "%s", link);
-        std::snprintf(m.login_status, sizeof(m.login_status), "%s", scanned ? "已扫码，请在手机上确认" : "等待扫码");
+        std::snprintf(m.login_status, sizeof(m.login_status), "%s", scanned ? PASSPORT_TR("已扫码，请在手机上确认", "已掃碼，請在手機上確認") : PASSPORT_TR("等待扫码", "等待掃碼"));
         app_registry_keep_awake();
     });
     Guard g;
@@ -1398,7 +1399,7 @@ void app_start(bool qq) {
     if (request.source != voice_intent::Source::None) s_intent = new (std::nothrow) voice_intent::Request(request);
     if (s_task_running.load() || s_meta_running.load()) {
         // A previous session never finished stopping: leave its resources alone.
-        ui_show_unavailable("上次播放仍在退出，请稍后再试");
+        ui_show_unavailable(PASSPORT_TR("上次播放仍在退出，请稍后再试", "上次播放仍在結束，請稍後再試"));
         return;
     }
     s_shutdown.store(false);
@@ -1407,7 +1408,7 @@ void app_start(bool qq) {
     s_owner = audio_workspace::acquire(audio_workspace::Owner::Music);
     if (!s_owner) {
         ESP_LOGE(kTag, "Audio workspace busy");
-        ui_show_unavailable("音频资源被占用，请稍后再试");
+        ui_show_unavailable(PASSPORT_TR("音频资源被占用，请稍后再试", "音訊資源被佔用，請稍後再試"));
         return;
     }
     static_assert(sizeof(Model) <= audio_workspace::music::kModelBytes);
@@ -1419,13 +1420,13 @@ void app_start(bool qq) {
     m.open_list = -1;
     m.now_index = -1;
     m.page_id = Page::Message;
-    std::snprintf(m.message, sizeof(m.message), "正在启动");
+    std::snprintf(m.message, sizeof(m.message), PASSPORT_TR("正在启动", "正在啟動"));
     if (m.qq) {
         new (&m.qq_menu) QqMenu{};
         new (&m.qq_incoming) qq_catalog::Page{};
         m.logged_in = qq_direct::signed_in();
         m.page_id = m.qq_url[0] ? Page::Player : m.logged_in ? Page::QqMenu : Page::Login;
-        std::snprintf(m.login_status, sizeof(m.login_status), "正在获取登录码");
+        std::snprintf(m.login_status, sizeof(m.login_status), PASSPORT_TR("正在获取登录码", "正在取得登入碼"));
         s_retry = Cmd::Boot;
         player_reset_status();
     }
@@ -1443,7 +1444,7 @@ void app_start(bool qq) {
         ESP_LOGE(kTag, "Start failed. free=%u largest=%u", (unsigned)esp_get_free_heap_size(),
                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
         release_all();
-        ui_show_unavailable("内存不足，请稍后再试");
+        ui_show_unavailable(PASSPORT_TR("内存不足，请稍后再试", "記憶體不足，請稍後再試"));
         return;
     }
     ui_create(s_lyrics, m.qq);
@@ -1457,7 +1458,7 @@ void app_start(bool qq) {
         s_active.store(false);
         ui_destroy();
         release_all();
-        ui_show_unavailable("启动失败，请稍后再试");
+        ui_show_unavailable(PASSPORT_TR("启动失败，请稍后再试", "啟動失敗，請稍後再試"));
         return;
     }
 }
@@ -1500,7 +1501,7 @@ void request_page(Model &m) {
     bool idle = false;
     if (esp_get_free_heap_size() < 24 * 1024 || heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) < 8 * 1024 ||
         !s_meta_running.compare_exchange_strong(idle, true)) {
-        std::snprintf(m.player_note, sizeof(m.player_note), "播放中暂不能翻页");
+        std::snprintf(m.player_note, sizeof(m.player_note), PASSPORT_TR("播放中暂不能翻页", "播放中暫不能翻頁"));
         return;
     }
     s_meta_start.store(start);
@@ -1524,7 +1525,7 @@ void qq_request_login(Model &m) {
     if (m.mobile_qq) m.qq_qr = {};
     else m.qr_url[0] = 0;
     m.can_retry = false;
-    std::snprintf(m.login_status, sizeof(m.login_status), "正在获取登录码");
+    std::snprintf(m.login_status, sizeof(m.login_status), PASSPORT_TR("正在获取登录码", "正在取得登入碼"));
     post(Cmd::Login, ++m.qq_menu.generation, true);
 }
 
@@ -1536,10 +1537,10 @@ void qq_request(Model &m, bool resolve) {
     xQueueReset(s_queue);
     m.page_id = Page::Message;
     m.can_retry = false;
-    std::snprintf(m.message, sizeof(m.message), "%s", resolve ? "正在获取歌曲" : "正在加载列表");
+    std::snprintf(m.message, sizeof(m.message), "%s", resolve ? PASSPORT_TR("正在获取歌曲", "正在取得歌曲") : PASSPORT_TR("正在加载列表", "正在載入清單"));
     if (!post(Cmd::OpenList, ++menu.generation, true)) {
         m.can_retry = true;
-        std::snprintf(m.message, sizeof(m.message), "设备正忙");
+        std::snprintf(m.message, sizeof(m.message), PASSPORT_TR("设备正忙", "裝置忙碌中"));
     }
 }
 
@@ -1590,7 +1591,7 @@ void qq_choose(Model &m) {
         m.qq_menu.confirm_logout = true;
         m.can_retry = false;
         m.page_id = Page::Message;
-        std::snprintf(m.message, sizeof(m.message), "退出本机 QQ 音乐登录？");
+        std::snprintf(m.message, sizeof(m.message), PASSPORT_TR("退出本机 QQ 音乐登录？", "登出本機 QQ 音樂？"));
     } else if (action == QqAction::Login) qq_request_login(m);
     else if (action != QqAction::Stay) qq_request(m, action == QqAction::Play);
 }
@@ -1653,7 +1654,7 @@ void app_on_key(uint8_t btn, app_btn_event_t event, uint16_t) {
                     m.qq_menu = QqMenu{};
                     m.page_id = Page::QqMenu;
                 } else {
-                    std::snprintf(m.message, sizeof(m.message), "退出失败，确定重试");
+                    std::snprintf(m.message, sizeof(m.message), PASSPORT_TR("退出失败，确定重试", "登出失敗，確定重試"));
                 }
             } else if (click && btn == BSP_BTN_OK && m.can_retry) {
                 if (s_retry == Cmd::Login || qq_catalog::needs_login(m.message)) qq_request_login(m);
@@ -1663,7 +1664,7 @@ void app_on_key(uint8_t btn, app_btn_event_t event, uint16_t) {
         }
         if (click && btn == BSP_BTN_OK && m.can_retry) {
             m.can_retry = false;
-            std::snprintf(m.message, sizeof(m.message), "正在重试");
+            std::snprintf(m.message, sizeof(m.message), PASSPORT_TR("正在重试", "正在重試"));
             post(s_retry == Cmd::OpenList ? Cmd::OpenList : s_retry, m.list_selected);
         } else if (click && btn == BSP_BTN_OK && m.list_count && !m.can_retry) {
             m.page_id = Page::Lists;
@@ -1808,9 +1809,9 @@ void model_unlock() { xSemaphoreGive(s_lock); }
 extern const passport_app_t g_netease_app;
 const passport_app_t g_netease_app = {
     .id = APP_ID_NETEASE,
-    .name = "网易云音乐",
+    .name = PASSPORT_TR("网易云音乐", "網易雲音樂"),
     .en_name = "MUSIC",
-    .desc = "扫码登录，收听我的歌单",
+    .desc = PASSPORT_TR("扫码登录，收听我的歌单", "掃碼登入，收聽我的歌單"),
     .tag = "Wi-Fi",
     .theme_color = 0xE60026,
     .init = netease::app_init,
@@ -1827,9 +1828,9 @@ const passport_app_t g_netease_app = {
 extern const passport_app_t g_qq_music_app;
 const passport_app_t g_qq_music_app = {
     .id = APP_ID_QQ_MUSIC,
-    .name = "QQ音乐",
+    .name = PASSPORT_TR("QQ音乐", "QQ音樂"),
     .en_name = "QQ MUSIC",
-    .desc = "通过电脑 Studio 收听 QQ 音乐",
+    .desc = PASSPORT_TR("通过电脑 Studio 收听 QQ 音乐", "透過電腦 Studio 收聽 QQ 音樂"),
     .tag = "Wi-Fi",
     .theme_color = 0x16B777,
     .init = netease::app_init,

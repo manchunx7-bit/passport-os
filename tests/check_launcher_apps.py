@@ -3,24 +3,44 @@ from pathlib import Path
 import re
 
 root=Path(__file__).resolve().parents[1]
+TR_RE=re.compile(r'PASSPORT_TR\(\s*"((?:\\.|[^"\\])*)"\s*,\s*"((?:\\.|[^"\\])*)"\s*\)')
+
+def expand_locale(text, idx):
+    return TR_RE.sub(lambda m: f'"{m.group(idx)}"', text)
+
 registry=(root/'main/launcher/app_registry.cc').read_text(encoding='utf-8')
 array=registry.split('const passport_app_t *s_apps[] = {',1)[1].split('};',1)[0]
 registered=re.findall(r'&g_(\w+)_app',array)
-glyphs={chr(int(c,16)) for c in re.findall(r'/\* U\+([0-9A-Fa-f]{4,6})',(root/'main/fonts/ui_font_20.c').read_text(encoding='utf-8'))}
-apps={}
-for path in (root/'main').rglob('*.cc'):
-    source=path.read_text(encoding='utf-8')
-    for match in re.finditer(r'const passport_app_t g_(\w+)_app\s*=\s*\{([\s\S]+?)\};',source):
-        name=re.search(r'\.name\s*=\s*"([^"]+)"',match[2])
-        if name:
-            visible=bool(re.search(r'\.in_launcher\s*=\s*true',match[2]))
-            apps[match[1]]=(name[1],visible)
-for key in registered:
-    assert key in apps,key+' has no app title'
-    if not apps[key][1]:
-        continue
-    missing=set(apps[key][0])-glyphs
-    assert not missing,(apps[key][0],'missing 20px glyphs',''.join(sorted(missing)))
+
+LOCALES=(
+    ('zh-CN', 1, 'main/fonts/ui_font_20.c', 'main/fonts/buddy_font_16.c', '曜石工坊'),
+    ('zh-TW', 2, 'main/fonts/zh_tw/ui_font_20.c', 'main/fonts/zh_tw/buddy_font_16.c', '曜石工坊'),
+)
+
+for locale, idx, ui20_rel, buddy16_rel, studio_name in LOCALES:
+    glyphs={chr(int(c,16)) for c in re.findall(r'/\* U\+([0-9A-Fa-f]{4,6})',(root/ui20_rel).read_text(encoding='utf-8'))}
+    apps={}
+    for path in (root/'main').rglob('*.cc'):
+        source=expand_locale(path.read_text(encoding='utf-8'), idx)
+        for match in re.finditer(r'const passport_app_t g_(\w+)_app\s*=\s*\{([\s\S]+?)\};',source):
+            name=re.search(r'\.name\s*=\s*"([^"]+)"',match[2])
+            if name:
+                visible=bool(re.search(r'\.in_launcher\s*=\s*true',match[2]))
+                apps[match[1]]=(name[1],visible)
+    for key in registered:
+        assert key in apps,f'{locale}: {key} has no app title'
+        if not apps[key][1]:
+            continue
+        missing=set(apps[key][0])-glyphs
+        assert not missing,(locale,apps[key][0],'missing 20px glyphs',''.join(sorted(missing)))
+
+    portrait_c=expand_locale((root/'main/ui/ui_portrait.c').read_text(encoding='utf-8'), idx)
+    theme_names=re.findall(r'case UI_THEME_(\w+):\s*return\s*"([^"]+)"',portrait_c)
+    assert any(k=='STUDIO' and v==studio_name for k,v in theme_names),f'{locale}: Studio theme name missing'
+    buddy_glyphs={chr(int(c,16)) for c in re.findall(r'/\* U\+([0-9A-Fa-f]{4,6})',(root/buddy16_rel).read_text(encoding='utf-8'))}
+    for k,v in theme_names:
+        missing_16=set(v)-buddy_glyphs
+        assert not missing_16,(locale,k,v,'missing 16px glyphs',''.join(sorted(missing_16)))
 
 launcher=(root/'main/launcher/launcher.cc').read_text(encoding='utf-8')
 glyph_block=launcher.split('kIconGlyphs[] = {',1)[1].split('};',1)[0]
@@ -41,15 +61,8 @@ assert len(set(icons.values()))==len(icons),'duplicate launcher icons in kIconGl
 palette_h=(root/'main/ui/ui_palette.h').read_text(encoding='utf-8')
 assert 'UI_THEME_STUDIO' in palette_h,'UI_THEME_STUDIO missing from ui_palette.h'
 pixel_c=(root/'main/ui/ui_pixel.c').read_text(encoding='utf-8')
-portrait_c=(root/'main/ui/ui_portrait.c').read_text(encoding='utf-8')
-theme_names=re.findall(r'case UI_THEME_(\w+):\s*return\s*"([^"]+)"',portrait_c)
-assert any(k=='STUDIO' and v=='曜石工坊' for k,v in theme_names),'Studio theme name missing'
-buddy_glyphs={chr(int(c,16)) for c in re.findall(r'/\* U\+([0-9A-Fa-f]{4,6})',(root/'main/fonts/buddy_font_16.c').read_text(encoding='utf-8'))}
-for k,v in theme_names:
-    missing_16=set(v)-buddy_glyphs
-    assert not missing_16,(k,v,'missing 16px glyphs',''.join(sorted(missing_16)))
 theme_enum=re.findall(r'UI_THEME_(\w+)\s*=\s*(\d+)',palette_h)
 for name,_ in theme_enum:
     assert f'[UI_THEME_{name}]' in pixel_c,f'UI_THEME_{name} palette missing'
 
-print(f'Launcher: all {len(registered)} registered titles have native 20px glyphs and unique 17x17 icons ({len(theme_enum)} themes verified): PASS')
+print(f'Launcher: all {sum(visible for _,visible in apps.values())} registered titles have native 20px glyphs and unique 17x17 icons ({len(theme_enum)} themes, {len(LOCALES)} locales verified): PASS')

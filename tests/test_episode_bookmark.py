@@ -5,6 +5,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PRELUDE = r'''
+#include "app_locale.h"
 #include "apps/podcast/episode_bookmark.h"
 #include "apps/podcast/podcast_catalog.h"
 #include <cassert>

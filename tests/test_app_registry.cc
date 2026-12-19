@@ -406,8 +406,21 @@ int main(){
   mock_ready=true;app_registry_process_pending_switch();
   assert(app_registry_get_active()==APP_ID_XIAOZHI&&conversation_requests==requests_before+1);
   assert(starts==starts_before+1 && last_listen_mode==XZ_LISTEN_ONCE);
-  app_registry_set_screen_timeout(1);mock_now+=2000000;app_registry_tick();
-  assert(!app_registry_screen_is_on());
+  // Xiaozhi respects always-on and the normal key-to-blank interval.
+  app_registry_set_screen_timeout(0);mock_now+=600000000;app_registry_tick();
+  assert(app_registry_screen_is_on());
+  app_registry_set_screen_timeout(15);mock_now+=14000000;app_registry_tick();
+  app_registry_dispatch_key(BSP_BTN_UP,BTN_EVT_PRESS,0);
+  app_registry_dispatch_key(BSP_BTN_UP,BTN_EVT_RELEASE,0);
+  mock_now+=14999999;app_registry_tick();assert(app_registry_screen_is_on());
+  ++mock_now;app_registry_tick();
+  assert(!app_registry_screen_is_on() && app_registry_get_active()==APP_ID_XIAOZHI);
+  const int before_wake=keys;
+  app_registry_dispatch_key(BSP_BTN_OK,BTN_EVT_PRESS,0);
+  app_registry_dispatch_key(BSP_BTN_OK,BTN_EVT_CLICK,0);
+  app_registry_dispatch_key(BSP_BTN_OK,BTN_EVT_RELEASE,0);
+  assert(app_registry_screen_is_on() && keys==before_wake && conversation_requests==requests_before+1);
+  mock_now+=15000000;app_registry_tick();assert(!app_registry_screen_is_on());
   assert(app_registry_request_xiaozhi_conversation());
   assert(app_registry_screen_is_on()&&conversation_requests==requests_before+2);
   assert(last_listen_mode==XZ_LISTEN_ONCE);

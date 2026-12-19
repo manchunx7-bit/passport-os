@@ -1,3 +1,4 @@
+#include "muse_locale.h"
 #include "muse_picture.h"
 #include "picture_limits.h"
 #include "bsp_audio_workspace.h"
@@ -169,13 +170,13 @@ bool poll() {
     else if (!draw) muse_close_picture();
     else if (!pool::acquire(pool::Use::MusePicture)) error = "No scratch buffer";
     else {
-        muse_picture_notice("正在收图");
+        muse_picture_notice(MUSE_TR("正在收图", "正在收圖"));
         error = receive(*job);
         ESP_LOGI("muse_picture", "picture: %s", error ? error : "decoded");
         memset(pool::storage, 0, max_bytes);
         pool::release(pool::Use::MusePicture);
     }
-    if (error && !interrupted()) muse_picture_notice("图片未打开，请发小图");
+    if (error && !interrupted()) muse_picture_notice(MUSE_TR("图片未打开，请发小图", "無法開啟圖片，請傳小圖"));
     if (auto *reply = result(error))
         noise_ctrl_send_command_result(job->generation, job->id, reply);
     const bool displayed = !error && draw;

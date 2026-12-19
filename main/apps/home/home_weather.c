@@ -15,6 +15,7 @@
 #include <string.h>
 #include <math.h>
 #include <time.h>
+#include "app_locale.h"
 
 static const char *TAG = "home_weather";
 
@@ -143,21 +144,21 @@ uint32_t home_weather_version(void) {
 const char *home_weather_code_text(uint16_t code) {
     // 短语只由 buddy 字体已有的字组成(雨雪雾雷冰雹晴阴多云大小中等均已验证)
     if (code == 0 || code == 1) return "晴";
-    if (code == 2) return "多云";
-    if (code == 3) return "阴";
-    if (code == 45 || code == 48) return "雾";
+    if (code == 2) return PASSPORT_TR("多云", "多雲");
+    if (code == 3) return PASSPORT_TR("阴", "陰");
+    if (code == 45 || code == 48) return PASSPORT_TR("雾", "霧");
     if (code >= 51 && code <= 55) return "毛毛雨";
-    if (code == 56 || code == 57) return "冻雨";
+    if (code == 56 || code == 57) return PASSPORT_TR("冻雨", "凍雨");
     if (code == 61) return "小雨";
     if (code == 63) return "中雨";
     if (code == 65) return "大雨";
-    if (code == 66 || code == 67) return "冻雨";
+    if (code == 66 || code == 67) return PASSPORT_TR("冻雨", "凍雨");
     if (code == 71 || code == 77) return "小雪";
     if (code == 73) return "中雪";
     if (code == 75) return "大雪";
-    if (code == 80 || code == 81) return "阵雨";
-    if (code == 82) return "强阵雨";
-    if (code == 85 || code == 86) return "阵雪";
+    if (code == 80 || code == 81) return PASSPORT_TR("阵雨", "陣雨");
+    if (code == 82) return PASSPORT_TR("强阵雨", "強陣雨");
+    if (code == 85 || code == 86) return PASSPORT_TR("阵雪", "陣雪");
     if (code == 95) return "雷雨";
     if (code == 96 || code == 99) return "雷雨冰雹";
     return "未知";
@@ -190,8 +191,8 @@ int home_weather_beaufort(uint8_t wind_kmh) {
 // 风向 16 点位就近归到 8 方位(北=0°,顺时针)。字形 东南西北风无 均在 buddy 字库内。
 const char *home_weather_wind_dir_text(uint16_t deg) {
     static const char *kDirs[8] = {
-        "北风", "东北风", "东风", "东南风",
-        "南风", "西南风", "西风", "西北风",
+        PASSPORT_TR("北风", "北風"), PASSPORT_TR("东北风", "東北風"), PASSPORT_TR("东风", "東風"), PASSPORT_TR("东南风", "東南風"),
+        PASSPORT_TR("南风", "南風"), PASSPORT_TR("西南风", "西南風"), PASSPORT_TR("西风", "西風"), PASSPORT_TR("西北风", "西北風"),
     };
     return kDirs[((deg + 23) % 360) / 45];
 }
@@ -199,13 +200,13 @@ const char *home_weather_wind_dir_text(uint16_t deg) {
 void home_weather_age_text(uint32_t updated_at, int64_t now, char *out, size_t capacity) {
     if (!out || !capacity) return;
     if (updated_at < EPOCH_VALID_MIN || now < EPOCH_VALID_MIN) {
-        snprintf(out, capacity, "离线数据");
+        snprintf(out, capacity, PASSPORT_TR("离线数据", "離線資料"));
         return;
     }
     const int64_t age = now > (int64_t)updated_at ? now - (int64_t)updated_at : 0;
-    if (age < 120) snprintf(out, capacity, "刚刚");
-    else if (age < 3600) snprintf(out, capacity, "%d分钟前", (int)(age / 60));
-    else if (age < 86400) snprintf(out, capacity, "%d小时前", (int)(age / 3600));
+    if (age < 120) snprintf(out, capacity, PASSPORT_TR("刚刚", "剛剛"));
+    else if (age < 3600) snprintf(out, capacity, PASSPORT_TR("%d分钟前", "%d分鐘前"), (int)(age / 60));
+    else if (age < 86400) snprintf(out, capacity, PASSPORT_TR("%d小时前", "%d小時前"), (int)(age / 3600));
     else snprintf(out, capacity, "%d天前", (int)(age / 86400 > 99 ? 99 : age / 86400));
 }
 

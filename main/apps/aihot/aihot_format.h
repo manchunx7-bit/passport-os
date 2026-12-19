@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include "app_locale.h"
 
 namespace aihot {
 
@@ -113,7 +114,7 @@ struct HotCollector {
             if (!is(path, "items[]")) return;
             if (c.title[0] && c.out.entries < c.limit) {
                 char line[kTitleBytes + 64];
-                std::snprintf(line, sizeof(line), "%u. %s（%u 个信源，%s）", c.rank, c.title, c.sources, c.time);
+                std::snprintf(line, sizeof(line), PASSPORT_TR("%u. %s（%u 个信源，%s）", "%u. %s（%u 個來源，%s）"), c.rank, c.title, c.sources, c.time);
                 if (c.out.line(line)) ++c.out.entries;
             }
             c.title[0] = c.time[0] = 0;

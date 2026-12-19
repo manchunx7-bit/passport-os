@@ -10,9 +10,20 @@
 # ESP-IDF 路径按 IDF_DIR、IDF_PATH、常见安装位置依次查找；也可以在命令行显式指定:
 #   IDF_DIR=/path/to/esp-idf bash build.sh release
 # 已激活 ESP-IDF 时也建议显式传入 IDF_DIR，避免用到另一个版本的工具链。
+# 可选语言（默认简体中文 zh-CN，设为 zh-TW 才编入繁体字型与界面文案）:
+#   PASSPORT_LOCALE=zh-TW bash build.sh release
 #
 # 烧录说明见 docs/safe-flashing.zh_CN.md：完整镜像写 0x0，应用镜像只写 0x10000。
 set -u
+
+PASSPORT_LOCALE="${PASSPORT_LOCALE:-zh-CN}"
+case "$PASSPORT_LOCALE" in
+    zh-CN|zh-TW) ;;
+    *)
+        echo "不支持的 PASSPORT_LOCALE: $PASSPORT_LOCALE（可选 zh-CN 或 zh-TW）"
+        exit 1
+        ;;
+esac
 
 PROJECT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 DEFAULT_IDF_DIR="$HOME/.espressif/v5.5.3/esp-idf"
@@ -100,7 +111,7 @@ if [ "${1:-}" = "release" ]; then
     cp -f sdkconfig.defaults build-public/sdkconfig
     "$IDF_PY" -B build-public -DSDKCONFIG="$PROJECT_DIR/build-public/sdkconfig" \
         -DIDF_TARGET=esp32c3 -DPASSPORT_PUBLIC_RELEASE=ON \
-        -DPASSPORT_MUSE_USE_JOLLYBOT=ON build \
+        -DPASSPORT_MUSE_USE_JOLLYBOT=ON -DPASSPORT_LOCALE="$PASSPORT_LOCALE" build \
         merge-bin -o FoloToy-AI-Passport-full.bin
     python3 tools/verify_firmware.py build-public --public
     exit 0
@@ -111,7 +122,7 @@ if [ "${1:-}" = "diag" ]; then
     cat sdkconfig.defaults sdkconfig.diag > build-diag/sdkconfig
     "$IDF_PY" -B build-diag -DSDKCONFIG="$PROJECT_DIR/build-diag/sdkconfig" \
         -DIDF_TARGET=esp32c3 -DPASSPORT_PUBLIC_RELEASE=OFF \
-        -DPASSPORT_MUSE_USE_JOLLYBOT=ON build
+        -DPASSPORT_MUSE_USE_JOLLYBOT=ON -DPASSPORT_LOCALE="$PASSPORT_LOCALE" build
     exit 0
 fi
 
@@ -120,7 +131,7 @@ if [ "${1:-}" = "clean" ]; then
     rm -rf build
 fi
 
-echo "==> 开始编译（本地官方 Jollybot 形象版）"
+echo "==> 开始编译（本地官方 Jollybot 形象版，语言: $PASSPORT_LOCALE）"
 # Never reuse the ignored root sdkconfig: it may preserve obsolete options even
 # after defaults change. Keep the expanded generated config inside the build
 # directory and seed it from the tracked memory budget on every invocation.
@@ -128,4 +139,4 @@ mkdir -p build
 cp -f sdkconfig.defaults build/sdkconfig
 "$IDF_PY" -B build -DSDKCONFIG="$PROJECT_DIR/build/sdkconfig" \
     -DIDF_TARGET=esp32c3 -DPASSPORT_PUBLIC_RELEASE=OFF \
-    -DPASSPORT_MUSE_USE_JOLLYBOT=ON build
+    -DPASSPORT_MUSE_USE_JOLLYBOT=ON -DPASSPORT_LOCALE="$PASSPORT_LOCALE" build

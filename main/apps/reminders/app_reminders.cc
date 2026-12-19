@@ -15,6 +15,7 @@
 #include <cstring>
 #include <new>
 #include <ctime>
+#include "app_locale.h"
 
 namespace reminders {
 namespace {
@@ -150,7 +151,7 @@ void refresh() {
             detail_done = r.status == Status::Done;
             char when[32];
             format_local(r.due, r.repeat.days ? r.repeat.utc_offset_minutes * 60 : time_sync_tz_offset_sec(), when, sizeof(when));
-            ui_pixel_label_set_text(heading, deleting ? (r.repeat.days ? "删除整个重复提醒？" : "删除这条提醒？") : status_text(r.status));
+            ui_pixel_label_set_text(heading, deleting ? (r.repeat.days ? PASSPORT_TR("删除整个重复提醒？", "刪除整個重複提醒？") : PASSPORT_TR("删除这条提醒？", "刪除這條提醒？")) : status_text(r.status));
             ui_pixel_text_color(heading, deleting ? UI_DANGER : UI_ACCENT);
             ui_pixel_label_set_text(counter, "");
             set_border_color(detail_card, deleting ? UI_DANGER : UI_BORDER);
@@ -158,36 +159,36 @@ void refresh() {
             ui_pixel_label_set_text(detail_repeat, repeat_name(r.repeat.days));
             ui_pixel_label_set_text(detail_body, r.title);
             set_visible(detail_card, true);
-            const char *action = deleting ? "确定删除 · 上键取消" : detail_done ? "确定返回列表 · 下键删除" :
-                                 r.repeat.days ? "确定完成本次 · 下键删除" : "确定标记完成 · 下键删除";
-            set_footer(error_text ? error_text : action, error_text ? action : "长按确定返回列表");
+            const char *action = deleting ? PASSPORT_TR("确定删除 · 上键取消", "確定刪除 · 上鍵取消") : detail_done ? PASSPORT_TR("确定返回列表 · 下键删除", "確定返回列表 · 下鍵刪除") :
+                                 r.repeat.days ? PASSPORT_TR("确定完成本次 · 下键删除", "確定完成本次 · 下鍵刪除") : PASSPORT_TR("确定标记完成 · 下键删除", "確定標記完成 · 下鍵刪除");
+            set_footer(error_text ? error_text : action, error_text ? action : PASSPORT_TR("长按确定返回列表", "長按確定返回列表"));
             return;
         }
     }
 
     if (!rows) {
-        ui_pixel_label_set_text(heading, "内存不足");
+        ui_pixel_label_set_text(heading, PASSPORT_TR("内存不足", "記憶體不足"));
         ui_pixel_text_color(heading, UI_DANGER);
         ui_pixel_label_set_text(counter, "");
         set_visible(empty_card, true);
-        ui_pixel_label_set_text(empty_title, "内存不足");
-        ui_pixel_label_set_text(empty_prompt, "请退出后重试");
+        ui_pixel_label_set_text(empty_title, PASSPORT_TR("内存不足", "記憶體不足"));
+        ui_pixel_label_set_text(empty_prompt, PASSPORT_TR("请退出后重试", "請離開後重試"));
         ui_pixel_label_set_text(empty_example, "");
         ui_pixel_label_set_text(empty_note, "");
-        set_footer("长按确定返回", "");
+        set_footer(PASSPORT_TR("长按确定返回", "長按確定返回"), "");
         return;
     }
 
     if (!count) {
-        ui_pixel_label_set_text(heading, "备忘提醒");
+        ui_pixel_label_set_text(heading, PASSPORT_TR("备忘提醒", "備忘提醒"));
         ui_pixel_text_color(heading, UI_ACCENT);
         ui_pixel_label_set_text(counter, "0 / 0");
         set_visible(empty_card, true);
-        ui_pixel_label_set_text(empty_title, "还没有提醒");
-        ui_pixel_label_set_text(empty_prompt, "对小智说：");
-        ui_pixel_label_set_text(empty_example, "十分钟后提醒我喝水");
-        ui_pixel_label_set_text(empty_note, "只保存文字和时间");
-        set_footer("确定打开小智", "长按确定返回");
+        ui_pixel_label_set_text(empty_title, PASSPORT_TR("还没有提醒", "還沒有提醒"));
+        ui_pixel_label_set_text(empty_prompt, PASSPORT_TR("对小智说：", "對小智說："));
+        ui_pixel_label_set_text(empty_example, PASSPORT_TR("十分钟后提醒我喝水", "十分鐘後提醒我喝水"));
+        ui_pixel_label_set_text(empty_note, PASSPORT_TR("只保存文字和时间", "只儲存文字與時間"));
+        set_footer(PASSPORT_TR("确定打开小智", "確定開啟小智"), PASSPORT_TR("长按确定返回", "長按確定返回"));
         return;
     }
 
@@ -238,8 +239,8 @@ void refresh() {
         if (list_scroll) lv_obj_invalidate(list_scroll);
     }
 
-    set_footer(clock_ready() ? "上下选择 · 确定查看" : "尚未校时，请联网",
-               clock_ready() ? "长按确定返回" : "上下选择 · 确定查看");
+    set_footer(clock_ready() ? PASSPORT_TR("上下选择 · 确定查看", "上下選擇 · 確定查看") : PASSPORT_TR("尚未校时，请联网", "尚未校時，請連網"),
+               clock_ready() ? PASSPORT_TR("长按确定返回", "長按確定返回") : PASSPORT_TR("上下选择 · 确定查看", "上下選擇 · 確定查看"));
 }
 
 void start() {
@@ -258,7 +259,7 @@ void start() {
 
     auto *top = ui_pixel_top_bar(screen);
     ui_pixel_wifi_bars_create(top, UI_STATUS_WIFI_X, 18, wifi_bars);
-    auto *name = ui_pixel_label(top, "备忘提醒", &buddy_font_16, UI_TEXT);
+    auto *name = ui_pixel_label(top, PASSPORT_TR("备忘提醒", "備忘提醒"), &buddy_font_16, UI_TEXT);
     lv_obj_align(name, LV_ALIGN_LEFT_MID, 42, 0);
     battery = ui_pixel_battery_create(top, UI_STATUS_BATTERY_X, 6, UI_TEXT, &lv_font_montserrat_14);
 
@@ -396,7 +397,7 @@ void show_alert(const Record *r, const char *error) {
         lv_obj_set_style_bg_color(alert, lv_color_hex(UI_SURFACE), 0);
         lv_obj_set_style_bg_opa(alert, LV_OPA_COVER, 0);
         lv_obj_add_event_cb(alert, draw_alert_deco, LV_EVENT_DRAW_MAIN, nullptr);
-        make_label(alert, "提醒时间到了", 32, 11, 180, 22, UI_ACCENT);
+        make_label(alert, PASSPORT_TR("提醒时间到了", "提醒時間到了"), 32, 11, 180, 22, UI_ACCENT);
         alert_time = make_label(alert, "", 12, 40, 200, 18, UI_TEXT_DIM, &lv_font_montserrat_14);
         alert_title = make_label(alert, "", 12, 74, 200, 86, UI_TEXT, &buddy_font_16, LV_TEXT_ALIGN_LEFT, LV_LABEL_LONG_WRAP);
         lv_obj_set_style_text_line_space(alert_title, 4, 0);
@@ -407,7 +408,7 @@ void show_alert(const Record *r, const char *error) {
     format_local(r->due, r->repeat.days ? r->repeat.utc_offset_minutes * 60 : time_sync_tz_offset_sec(), when, sizeof(when));
     ui_pixel_label_set_text(alert_time, when + 5);
     ui_pixel_label_set_text(alert_title, r->title);
-    ui_pixel_label_set_text(alert_hint, error ? error : "确定完成 · 下键延后5分\n上键静音");
+    ui_pixel_label_set_text(alert_hint, error ? error : PASSPORT_TR("确定完成 · 下键延后5分\n上键静音", "確定完成 · 下鍵延後5分\n上鍵靜音"));
     bsp_lvgl_unlock();
 }
 
@@ -415,8 +416,8 @@ void show_alert(const Record *r, const char *error) {
 
 extern const passport_app_t g_reminders_app;
 const passport_app_t g_reminders_app = {
-    .id = APP_ID_REMINDERS, .name = "备忘提醒", .en_name = "REMINDERS",
-    .desc = "用小智记下事项\n到点响铃提醒", .tag = "本地提醒", .theme_color = 0x8CF5A6,
+    .id = APP_ID_REMINDERS, .name = PASSPORT_TR("备忘提醒", "備忘提醒"), .en_name = "REMINDERS",
+    .desc = PASSPORT_TR("用小智记下事项\n到点响铃提醒", "用小智記下事項\n到點響鈴提醒"), .tag = PASSPORT_TR("本地提醒", "本機提醒"), .theme_color = 0x8CF5A6,
     .init = nullptr, .start = reminders::start, .stop = reminders::stop, .on_key = reminders::key,
     .prepare_stop = nullptr, .on_back = reminders::back,
     .key = "reminders", .in_launcher = true, .openable = true, .toggleable = true, .allow_toast = true,

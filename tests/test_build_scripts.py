@@ -21,26 +21,25 @@ assert playback_types <= registered, f'Decoder missing from sdkconfig.defaults: 
 def make_idf(directory, build_log, activation_log=None):
     directory.mkdir(parents=True)
     activation = '' if activation_log is None else f'echo activated >>"{activation_log}"\n'
-    (directory / 'export.sh').write_text(
-        f'#!/bin/sh\nexport IDF_PATH="{directory}"\n{activation}', encoding='utf-8')
+    (directory / 'export.sh').write_bytes(
+        f'#!/bin/sh\nexport IDF_PATH="{directory}"\n{activation}'.encode('utf-8'))
     tools = directory / 'tools'
     tools.mkdir()
     idf_py = tools / 'idf.py'
-    idf_py.write_text(
-        '#!/bin/sh\n'
+    idf_py.write_bytes(
+        ('#!/bin/sh\n'
         'if [ "$1" = "--version" ]; then echo "ESP-IDF v5.5.3"; exit 0; fi\n'
         f'printf "%s\\n" "$@" > "{build_log}"\n'
-        'exit "${TEST_IDF_EXIT:-0}"\n',
-        encoding='utf-8')
+        'exit "${TEST_IDF_EXIT:-0}"\n').encode('utf-8'))
     idf_py.chmod(idf_py.stat().st_mode | stat.S_IXUSR)
     return directory
 
 
 def make_project(directory):
     directory.mkdir(parents=True)
-    (directory / 'build.sh').write_text(BUILD, encoding='utf-8')
-    (directory / 'sdkconfig.defaults').write_text('# test default\n', encoding='utf-8')
-    (directory / 'sdkconfig.diag').write_text('# test diag\n', encoding='utf-8')
+    (directory / 'build.sh').write_bytes(BUILD.encode('utf-8'))
+    (directory / 'sdkconfig.defaults').write_bytes(b'# test default\n')
+    (directory / 'sdkconfig.diag').write_bytes(b'# test diag\n')
     return directory / 'build.sh'
 
 
@@ -70,12 +69,12 @@ with tempfile.TemporaryDirectory(prefix='passport-build-') as tmp:
     eim = make_idf(home / '.espressif/v5.5.3/esp-idf', eim_log)
     activate = home / '.espressif/tools/activate_idf_v5.5.3.sh'
     activate.parent.mkdir(parents=True)
-    activate.write_text(
+    activate.write_bytes((
         '#!/bin/sh\n'
         'printf "PATH=%s\\n" "' + str(home / 'tools with space') + '"\n'
         'printf "SYSTEM_PATH=/usr/bin:/bin\\n"\n'
         f'printf "IDF_PATH=%s\\n" "{eim}"\n'
-        'printf "IDF_VERSION=5.5.3\\n"\n', encoding='utf-8')
+        'printf "IDF_VERSION=5.5.3\\n"\n').encode('utf-8'))
     activate.chmod(activate.stat().st_mode | stat.S_IXUSR)
 
     script = make_project(tmp / 'project')
@@ -83,7 +82,18 @@ with tempfile.TemporaryDirectory(prefix='passport-build-') as tmp:
     assert result.returncode == 0, result.stdout + result.stderr
     assert eim_log.read_text(encoding='utf-8').splitlines()[:3] == [
         '-B', 'build', f'-DSDKCONFIG={tmp / "project/build/sdkconfig"}'], result.stdout
+    assert '-DPASSPORT_LOCALE=zh-CN' in eim_log.read_text(encoding='utf-8').splitlines(), result.stdout
     assert 'v5.5.3' in result.stdout
+
+    # PASSPORT_LOCALE=zh-TW passes the Traditional Chinese option to idf.py.
+    result = run(script, HOME=str(home), PASSPORT_LOCALE='zh-TW')
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert '-DPASSPORT_LOCALE=zh-TW' in eim_log.read_text(encoding='utf-8').splitlines(), result.stdout
+
+    # Unsupported locale fails fast before invoking idf.py.
+    result = run(script, HOME=str(home), PASSPORT_LOCALE='en-US')
+    assert result.returncode == 1
+    assert 'PASSPORT_LOCALE' in result.stdout
 
     # IDF_PATH is honored when IDF_DIR is absent.
     other_log = tmp / 'other-idf.log'

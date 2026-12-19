@@ -13,6 +13,7 @@
 #include <cstring>
 #include <new>
 #include <vector>
+#include "app_locale.h"
 
 namespace {
 enum class Page { List, Keyboard, Connecting, Saved, Delete, Success };
@@ -37,7 +38,7 @@ void draw() {
         case Page::Keyboard:
             radio_ui_show_wifi_keyboard(p.ssid.c_str(), p.password.size(), p.keyboard, p.selected, p.error); break;
         case Page::Connecting:
-            radio_ui_show_wifi_connecting(p.ssid.c_str(), "正在连接，请稍等"); break;
+            radio_ui_show_wifi_connecting(p.ssid.c_str(), PASSPORT_TR("正在连接，请稍等", "正在連線，請稍候")); break;
         case Page::Success:
             radio_ui_show_wifi_success(p.ssid.c_str()); break;
         case Page::Saved: {
@@ -63,7 +64,7 @@ void refresh_scan() {
     p.networks.clear();
     WifiNetworkView saved{};
     saved.rssi = -128;
-    std::snprintf(saved.ssid, sizeof(saved.ssid), "%s", "已存网络");
+    std::snprintf(saved.ssid, sizeof(saved.ssid), "%s", PASSPORT_TR("已存网络", "已存網路"));
     p.networks.push_back(saved);
     for (const auto &ap : aps) {
         if (!ap.ssid[0]) continue;
@@ -89,7 +90,7 @@ void refresh_scan() {
 
 void connect() {
     auto &p = *s_picker;
-    if (p.secure && p.password.size() < 8) { p.error = "密码至少 8 位"; draw(); return; }
+    if (p.secure && p.password.size() < 8) { p.error = PASSPORT_TR("密码至少 8 位", "密碼至少 8 碼"); draw(); return; }
     p.page = Page::Connecting; p.result = 1; draw();
     if (xTaskCreate([](void *arg) {
         auto *p = static_cast<Picker *>(arg);
@@ -117,7 +118,7 @@ bool wifi_picker_open() {
         else {
             const int reason = WifiManager::GetInstance().LastConfigDisconnectReason();
             p.error = reason == WIFI_REASON_AUTH_FAIL || reason == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT || reason == WIFI_REASON_HANDSHAKE_TIMEOUT
-                ? "密码错误，请修改" : reason == WIFI_REASON_NO_AP_FOUND ? "未找到网络，请重试" : "连接超时，请重试";
+                ? PASSPORT_TR("密码错误，请修改", "密碼錯誤，請修改") : reason == WIFI_REASON_NO_AP_FOUND ? PASSPORT_TR("未找到网络，请重试", "找不到網路，請重試") : PASSPORT_TR("连接超时，请重试", "連線逾時，請重試");
             p.page = Page::Keyboard; p.selected = 0;
         }
         draw();
