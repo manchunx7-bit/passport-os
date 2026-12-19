@@ -39,6 +39,14 @@ static void test_login() {
     assert(!strcmp(h.cookies, "p_uin=o123; p_skey=xyz; extra=2"));
     assert(h.cookie("extra=; Domain=.qq.com; Max-Age=0", false));
     assert(!strcmp(h.cookies, "p_uin=o123; p_skey=xyz"));
+    assert(h.cookie("p_skey=; Domain=.qq.com; Max-Age=0", false));
+    assert(h.cookie("p_uin=; Domain=.qq.com; Max-Age=0", false));
+    assert(h.cookie("p_skey=other; Domain=qq.com", false));
+    assert(!strcmp(h.cookies, "p_uin=o123; p_skey=xyz") && !strcmp(h.skey, "xyz"));
+    assert(h.cookie("p_skey=new; DOMAIN = .Graph.QQ.com  ; Path = / ; Secure", false));
+    assert(!strcmp(h.cookies, "p_uin=o123; p_skey=new") && !strcmp(h.skey, "new"));
+    assert(h.cookie("p_skey=; Domain=graph.qq.com; Path=/", false));
+    assert(!h.skey[0] && !strcmp(h.cookies, "p_uin=o123"));
     strcpy(h.state, "random");
     assert(!h.redirect("https://example.com/?state=random&code=ok"));
     assert(!h.redirect("https://y.qq.com/portal/wx_redirect.html?state=bad&code=ok"));

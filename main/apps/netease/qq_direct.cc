@@ -299,7 +299,9 @@ bool inflate_qr(const uint8_t *data, size_t size, uint8_t *rows, size_t expected
 const char *authorize_qq(Session &x, QqLogin &q, Cancelled cancel) {
     if (!qq_scan::confirmation(x.buf, x.post)) return "QQ 确认链接无效";
     if (!request(x, QqCheck, cancel, &q)) {
-        ESP_LOGW("qq_direct", "check http=%d valid=%d session=%d", q.http, q.valid, q.headers.skey[0] != 0);
+        ESP_LOGW("qq_direct", "check http=%d valid=%d session=%d fields=%u uin=%u token=%u", q.http,
+                 q.valid, q.headers.skey[0] != 0, q.headers.key_events,
+                 unsigned(q.headers.uin_scope), unsigned(q.headers.token_scope));
         if (q.http <= 0) return "QQ 确认连接失败";
         if (q.http >= 400) return "QQ 未接受登录确认";
         return q.valid ? "QQ 未返回登录信息" : "QQ 登录信息异常";

@@ -128,37 +128,64 @@ struct Headers {
     enum class Callback { Missing, Other, Login, Graph, Music, Error, Invalid, Mismatch, Ready };
     Callback callback = Callback::Missing;
     bool saw_code = false, saw_state = false;
+    // Cookie domains are distinct even when the cookie names are identical.
+    // Keep the authorization host's copy ahead of the parent domain's copy.
+    uint8_t key_scope = 0, uin_scope = 0, token_scope = 0;
+    unsigned key_events = 0;
     bool cookie(const char *s, bool create) {
         if (create && strncmp(s, "qrsig=", 6)) return true;
-        const size_t n = strcspn(s, ";");
+        const size_t first = strcspn(s, ";");
+        size_t n = first;
+        while (n && (s[n-1] == ' ' || s[n-1] == '\t')) --n;
         if (create) {
             if (n <= 6 || n - 6 >= sizeof sig || strcspn(s, " \t\r\n,") < n) return false;
             snprintf(sig, sizeof sig, "%.*s", int(n - 6), s + 6);
             return true;
         }
         // Only cookies scoped for graph.qq.com are available to the authorization POST.
-        bool scoped = false, deleted = false;
-        for (auto a = s+n; *a;) {
+        uint8_t scope = 0;
+        bool deleted = false, matches_path = true;
+        const bool key = !strncmp(s, "p_skey=", 7);
+        if (key) key_events |= 1;
+        for (auto a = s+first; *a;) {
             ++a;
             a += strspn(a, " \t");
-            const size_t len = strcspn(a, ";");
-            if (!strncasecmp(a, "Domain=", 7)) {
-                const char *d = a + 7;
-                if (*d == '.') ++d;
-                const size_t k = a+len-d;
-                scoped = (k == 6 && !strncasecmp(d, "qq.com", k)) ||
-                         (k == 12 && !strncasecmp(d, "graph.qq.com", k));
-            } else if (!strncasecmp(a, "Path=", 5)) {
+            const auto end = a + strcspn(a, ";");
+            const auto eq = a + strcspn(a, "=;");
+            if (eq == end) { a = end; continue; }
+            const auto attr = a;
+            a = end;
+            auto value = eq+1;
+            value += strspn(value, " \t");
+            auto last = end;
+            while (last > value && (last[-1] == ' ' || last[-1] == '\t')) --last;
+            const size_t attr_len = strcspn(attr, " \t=");
+            if (attr_len == 6 && !strncasecmp(attr, "Domain", 6)) {
+                if (value < last && *value == '.') ++value;
+                const size_t k = last-value;
+                scope = k == 6 && !strncasecmp(value, "qq.com", k) ? 1 :
+                        k == 12 && !strncasecmp(value, "graph.qq.com", k) ? 2 : 0;
+                if (key) key_events |= scope ? 4 : 2;
+            } else if (attr_len == 4 && !strncasecmp(attr, "Path", 4)) {
                 constexpr char path[] = "/oauth2.0/authorize";
-                size_t size = len - 5;
-                if (!size || size >= sizeof path || strncmp(a+5, path, size) ||
-                    (path[size] && path[size] != '/' && path[size-1] != '/')) return true;
-            } else if (len == 9 && !strncasecmp(a, "Max-Age=0", 9)) deleted = true;
-            a += len;
+                size_t size = last-value;
+                matches_path = size && size < sizeof path && !strncmp(value, path, size) &&
+                               (!path[size] || path[size] == '/' || path[size-1] == '/');
+            } else if (attr_len == 7 && !strncasecmp(attr, "Max-Age", 7) &&
+                       last-value == 1 && *value == '0') deleted = true;
         }
-        if (!scoped) return true;
+        if (key && !matches_path) key_events |= 8;
+        if (!scope || !matches_path) return true;
         const size_t name = strcspn(s, "=");
         if (!name || name >= n || strcspn(s, " \t\r\n,") < n) return false;
+        auto *selected = key ? &key_scope : !strncmp(s, "p_uin=", 6) ? &uin_scope :
+                         !strncmp(s, "pt4_token=", 10) ? &token_scope : nullptr;
+        deleted |= n == name+1;
+        if (key && deleted) key_events |= 16;
+        if (selected) {
+            if (deleted ? *selected != scope : *selected > scope) return true;
+            *selected = deleted ? 0 : scope;
+        }
         // Keep the effective value and use that same value for the form token.
         for (char *item = cookies; *item;) {
             char *next = strstr(item, "; ");
@@ -171,11 +198,11 @@ struct Headers {
             if (!next) break;
             item = next + 2;
         }
-        if (deleted || n == name + 1) {
-            if (!strncmp(s, "p_skey=", 7)) skey[0] = 0;
+        if (deleted) {
+            if (key) skey[0] = 0;
             return true;
         }
-        if (!strncmp(s, "p_skey=", 7)) {
+        if (key) {
             if (n - 7 >= sizeof skey) return false;
             snprintf(skey, sizeof skey, "%.*s", int(n - 7), s + 7);
         }
