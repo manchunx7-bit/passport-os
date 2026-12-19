@@ -236,4 +236,67 @@ export class PetAudio {
     this._tone(440, 660, 0.075, 0.026, 'sine', 0);
     this._tone(660, 990, 0.09, 0.022, 'triangle', 0.06);
   }
+
+  bellDing() {
+    if (!this._cool('bell', 280)) return;
+    this._tone(1568, 1568, 0.14, 0.022, 'sine', 0);
+    this._tone(2349, 2349, 0.16, 0.012, 'sine', 0.01);
+  }
+
+  boing() {
+    if (!this._cool('boing', 300)) return;
+    this._tone(290, 560, 0.08, 0.022, 'sine', 0);
+    this._tone(560, 420, 0.09, 0.018, 'sine', 0.08);
+  }
+
+  whoosh() {
+    if (!this._cool('whoosh', 300)) return;
+    this._tone(420, 780, 0.10, 0.018, 'triangle', 0);
+  }
+
+  bubblePop() {
+    if (!this._cool('bubble', 240)) return;
+    this._tone(380, 720, 0.06, 0.022, 'sine', 0);
+    this._tone(520, 940, 0.075, 0.02, 'sine', 0.07);
+  }
+
+  howl() {
+    if (!this._cool('howl', 600)) return;
+    this._tone(340, 580, 0.26, 0.022, 'sine', 0);
+    this._tone(580, 460, 0.34, 0.018, 'triangle', 0.24);
+  }
+
+  slideWhoosh() {
+    if (!this._cool('slide', 400)) return;
+    this._tone(680, 340, 0.18, 0.02, 'triangle', 0);
+    this._tone(360, 520, 0.12, 0.016, 'sine', 0.15);
+  }
+
+  fanfare() {
+    if (!this._cool('fanfare', 450)) return;
+    this._tone(523.3, 523.3, 0.075, 0.02, 'sine', 0);
+    this._tone(659.3, 659.3, 0.075, 0.02, 'sine', 0.065);
+    this._tone(784.0, 784.0, 0.085, 0.02, 'triangle', 0.13);
+    this._tone(1046.5, 1046.5, 0.18, 0.022, 'sine', 0.20);
+  }
+
+  drumTap() {
+    if (!this._cool('drum', 260)) return;
+    this._tone(210, 120, 0.07, 0.026, 'triangle', 0);
+    this._tone(240, 130, 0.075, 0.024, 'triangle', 0.11);
+  }
+
+  scanBeep() {
+    if (!this._cool('scan', 350)) return;
+    this._tone(880, 1180, 0.065, 0.018, 'sine', 0);
+    this._tone(1180, 1480, 0.08, 0.018, 'sine', 0.09);
+  }
+
+  magicTwinkle() {
+    if (!this._cool('twinkle', 400)) return;
+    const notes = [987.8, 1318.5, 1568.0, 2093.0];
+    notes.forEach((n, i) => {
+      this._tone(n, n, 0.11, 0.016, 'sine', i * 0.055);
+    });
+  }
 }

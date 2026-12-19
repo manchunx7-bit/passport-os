@@ -17,6 +17,7 @@
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
   }
   #stage {
+    touch-action: none;
     position: fixed;
     inset: 0;
     width: 100%;
@@ -188,44 +189,341 @@
     opacity: 1;
     transform: translateX(-50%) translateY(0);
   }
+  @keyframes menuPop {
+    from { opacity: 0; transform: scale(calc(var(--menu-fit, 1) * 0.96)); }
+    to { opacity: 1; transform: scale(var(--menu-fit, 1)); }
+  }
   #ctxMenu {
+    --m-accent: #D99616;
+    --m-soft: rgba(217, 150, 22, 0.14);
+    --m-glow: rgba(254, 243, 199, 0.62);
     position: fixed;
     box-sizing: border-box;
-    max-height: calc(100% - 16px);
-    overflow-y: auto;
-    min-width: 162px;
-    padding: 6px;
-    border-radius: 14px;
-    background: rgba(255, 255, 255, 0.94);
-    backdrop-filter: blur(18px);
-    -webkit-backdrop-filter: blur(18px);
-    border: 1px solid rgba(15, 23, 42, 0.08);
-    box-shadow: 0 14px 34px rgba(15, 23, 42, 0.22);
+    overflow: hidden;
+    transform-origin: top left;
+    transform: scale(var(--menu-fit, 1));
+    width: 376px;
+    padding: 10px 11px;
+    border-radius: 18px;
+    background:
+      linear-gradient(180deg, var(--m-glow) 0%, rgba(255, 255, 255, 0) 84px),
+      rgba(255, 255, 255, 0.96);
+    backdrop-filter: blur(22px) saturate(165%);
+    -webkit-backdrop-filter: blur(22px) saturate(165%);
+    border: 1px solid rgba(15, 23, 42, 0.09);
+    box-shadow:
+      0 8px 20px -6px rgba(15, 23, 42, 0.16),
+      0 2px 6px -1px rgba(15, 23, 42, 0.07),
+      inset 0 1px 0 rgba(255, 255, 255, 0.96);
     display: none;
     flex-direction: column;
-    gap: 2px;
+    gap: 6px;
     z-index: 99;
-    font-size: 12px;
+    font-size: 12.5px;
     color: #1E293B;
   }
-  #ctxMenu.open { display: flex; }
+  #ctxMenu.open { display: flex; animation: menuPop 0.16s cubic-bezier(0.22, 1, 0.36, 1); }
+  .menu-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 0 2px;
+  }
+  .menu-title-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    font-size: 13px;
+    font-weight: 700;
+    color: #0F172A;
+  }
+  .menu-title-dot {
+    flex-shrink: 0;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--m-accent);
+  }
+  .menu-title-role {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--m-accent);
+    background: var(--m-soft);
+    padding: 2px 8px;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+  .menu-close-btn {
+    flex-shrink: 0;
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    border: 1px solid rgba(15, 23, 42, 0.08);
+    background: rgba(15, 23, 42, 0.04);
+    color: #64748B;
+    font: inherit;
+    font-size: 12px;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+  }
+  .menu-close-btn:hover {
+    background: rgba(15, 23, 42, 0.10);
+    border-color: rgba(15, 23, 42, 0.16);
+    color: #0F172A;
+  }
+  .menu-quick-bar {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .menu-qbtn {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    padding: 7px 3px;
+    border-radius: 11px;
+    border: 1px solid rgba(15, 23, 42, 0.06);
+    background: rgba(255, 255, 255, 0.80);
+    color: #334155;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.1;
+    cursor: pointer;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.14s ease;
+  }
+  .menu-qbtn:hover {
+    background: var(--m-soft);
+    border-color: var(--m-accent);
+    color: var(--m-accent);
+    transform: translateY(-1px);
+  }
+  .menu-qbtn.muted { color: #94A3B8; background: rgba(15, 23, 42, 0.04); }
+  .menu-qbtn .q-ico { font-size: 17px; line-height: 1.05; }
+  .menu-qbtn.has-dot {
+    background: rgba(255, 251, 235, 0.92);
+    border-color: rgba(245, 158, 11, 0.35);
+    color: #B45309;
+  }
+  .menu-qbtn.has-dot::after {
+    content: "";
+    position: absolute;
+    top: 3px;
+    right: 6px;
+    width: 6.5px;
+    height: 6.5px;
+    border-radius: 50%;
+    background: #F59E0B;
+    box-shadow: 0 0 0 1.5px #fff;
+  }
+  .menu-section-lbl {
+    font-size: 10.5px;
+    font-weight: 700;
+    line-height: 1.15;
+    color: #64748B;
+    padding: 0 3px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .menu-section-lbl #menuPetName {
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: var(--m-soft);
+    color: var(--m-accent);
+    font-weight: 700;
+  }
+  .menu-char-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .menu-char-btn {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+    padding: 5px 3px;
+    border-radius: 12px;
+    border: 1.5px solid transparent;
+    background: rgba(15, 23, 42, 0.03);
+    color: #334155;
+    font: inherit;
+    font-size: 12px;
+    line-height: 1.1;
+    cursor: pointer;
+    transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.12s ease;
+  }
+  .menu-char-btn:hover { background: rgba(15, 23, 42, 0.06); transform: translateY(-1px); }
+  .menu-char-btn.active {
+    border-color: var(--m-accent);
+    background: var(--m-soft);
+    color: var(--m-accent);
+    font-weight: 700;
+    box-shadow: 0 2px 6px -2px rgba(15, 23, 42, 0.12);
+  }
+  .menu-char-pic {
+    display: block;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    background: url('/assets/pet/portraits.webp?v=14') no-repeat;
+    background-color: var(--mp-bg, #E2E8F0);
+    background-size: 800% 400%;
+    background-position: var(--mp-x, 0%) var(--mp-y, 0%);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.6);
+  }
+  .menu-skin-row {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .menu-skin-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    padding: 5px 6px;
+    border-radius: 999px;
+    border: 1px solid rgba(15, 23, 42, 0.08);
+    background: rgba(255, 255, 255, 0.84);
+    color: #475569;
+    font: inherit;
+    font-size: 11.5px;
+    font-weight: 500;
+    line-height: 1.2;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  }
+  .menu-skin-btn:hover { background: var(--m-soft); border-color: var(--m-accent); }
+  .menu-skin-btn .skin-dot {
+    flex-shrink: 0;
+    width: 8.5px;
+    height: 8.5px;
+    border-radius: 50%;
+    box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.16);
+  }
+  .menu-skin-btn.active {
+    background: var(--m-accent);
+    border-color: var(--m-accent);
+    color: #FFFFFF;
+    font-weight: 600;
+    box-shadow: 0 2px 6px -2px rgba(15, 23, 42, 0.22);
+  }
+  .menu-skin-btn.active .skin-dot { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.85); }
+  .menu-param-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+  .menu-chip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 7px 11px;
+    border-radius: 10px;
+    border: 1px solid rgba(15, 23, 42, 0.06);
+    background: rgba(15, 23, 42, 0.035);
+    color: #334155;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.2;
+    cursor: pointer;
+    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  }
+  .menu-chip:hover { background: var(--m-soft); border-color: var(--m-accent); }
+  .menu-chip.on {
+    background: var(--m-soft);
+    border-color: var(--m-accent);
+    color: var(--m-accent);
+    font-weight: 600;
+  }
+  .menu-chip .menu-tag { font-size: 11.5px; color: #64748B; font-weight: 600; }
+  .menu-chip.on .menu-tag { color: var(--m-accent); }
   .menu-item {
     display: flex;
     flex-shrink: 0;
     align-items: center;
     justify-content: space-between;
-    padding: 6px 10px;
-    border-radius: 8px;
+    padding: 7px 10px;
+    border-radius: 10px;
     cursor: pointer;
     border: none;
     background: transparent;
     color: inherit;
     font: inherit;
+    font-size: 12.5px;
+    line-height: 1.2;
     text-align: left;
   }
-  .menu-item:hover { background: rgba(59, 130, 246, 0.10); }
-  .menu-sep { height: 1px; background: rgba(15, 23, 42, 0.08); margin: 3px 6px; }
-  .menu-tag { font-size: 11px; color: #64748B; }
+  .menu-item:hover { background: var(--m-soft); }
+  .menu-split {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+  .menu-split .menu-item {
+    justify-content: center;
+    background: rgba(15, 23, 42, 0.045);
+    font-weight: 600;
+  }
+  .menu-split .menu-item:hover { background: var(--m-soft); color: var(--m-accent); }
+  .menu-split .menu-item[data-act="hide_pet"]:hover {
+    background: rgba(239, 68, 68, 0.12);
+    color: #DC2626;
+  }
+  .menu-sep { height: 1px; background: rgba(15, 23, 42, 0.07); margin: 0 3px; }
+  .menu-tag { font-size: 10.5px; color: #64748B; }
+  #treatBubble {
+    position: fixed;
+    right: 12px;
+    bottom: 38px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 11px;
+    border-radius: 999px;
+    border: 1px solid rgba(251, 191, 36, 0.55);
+    background: rgba(255, 251, 235, 0.94);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    box-shadow: 0 6px 18px rgba(180, 83, 9, 0.18);
+    color: #92400E;
+    font: inherit;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    z-index: 60;
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(6px) scale(0.86);
+    transition: opacity 0.2s ease, transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+  #treatBubble.show {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translateY(0) scale(1);
+  }
+  #treatBubble:hover {
+    background: #FEF3C7;
+    transform: translateY(-2px) scale(1.05);
+  }
 </style>
 </head>
 <body>
@@ -241,6 +539,7 @@
       </div>
     </div>
   </div>
+  <button id="treatBubble" type="button" title="点击直接喂零食"></button>
   <div id="statusBadge" class="status-badge"></div>
   <div id="ctxMenu"></div>
   <script type="module" src="/assets/pet/pet_app.js"></script>

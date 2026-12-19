@@ -68,6 +68,8 @@ KEY_MAP = {
 }
 for _i, _scan in enumerate([0x3B, 0x3C, 0x3D, 0x3E, 0x3F, 0x40, 0x41, 0x42, 0x43, 0x44, 0x57, 0x58]):
     KEY_MAP[f"f{_i + 1}"] = (0x70 + _i, _scan, False)
+for _i, _scan in enumerate([0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6A, 0x6B, 0x6C, 0x6D, 0x6E, 0x76]):
+    KEY_MAP[f"f{_i + 13}"] = (0x7C + _i, _scan, False)
 for _ch, _scan in zip(
     "qwertyuiopasdfghjklzxcvbnm",
     [0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1E, 0x1F, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x2C, 0x2D, 0x2E, 0x2F, 0x30, 0x31, 0x32],
@@ -249,11 +251,15 @@ class _KeyInjector:
         _send_key_vk(vk, scan, ext, False)
         _send_key_vk(vk, scan, ext, True)
 
-    def _tap_once(self) -> None:
+    def tap_once(self) -> None:
+        """Send one full down+up press of the configured hotkey."""
         for _, vk, scan, ext in self._keys:
             _send_key_vk(vk, scan, ext, False)
         for _, vk, scan, ext in reversed(self._keys):
             _send_key_vk(vk, scan, ext, True)
+
+    def _tap_once(self) -> None:
+        self.tap_once()
 
 
 class _PcHotkeyWatcher:
@@ -537,6 +543,7 @@ class VoiceEngine:
         self._loopback_pcm: list[int] = []
         self._loopback_status = ""
         self._recent_events: deque[dict[str, str]] = deque(maxlen=8)
+        self._test_tap_timer: threading.Timer | None = None
 
     def start(self) -> None:
         with self._lock:
@@ -553,6 +560,9 @@ class VoiceEngine:
         with self._lock:
             self._running = False
             self._lease_enabled(False)
+            if self._test_tap_timer is not None:
+                self._test_tap_timer.cancel()
+                self._test_tap_timer = None
             self._disconnect()
             sock = self._sock
             self._sock = None
@@ -659,6 +669,39 @@ class VoiceEngine:
                     self._sink.close()
                 self._sink = _VirtualCableSink(str(self._config["audio_device"]))
             return dict(self._config)
+
+    def tap_hotkey(self, delay_sec: float = 0.0) -> dict[str, Any]:
+        """Tap the configured hotkey once immediately or after a short delay."""
+        if not isinstance(delay_sec, (int, float)) or isinstance(delay_sec, bool) or not math.isfinite(delay_sec) or not (0.0 <= delay_sec <= 10.0):
+            return {"ok": False, "error": "invalid_delay"}
+        delay = float(delay_sec)
+        with self._lock:
+            if self._recording:
+                return {"ok": False, "error": "recording_active"}
+            if self._test_tap_timer is not None:
+                self._test_tap_timer.cancel()
+                self._test_tap_timer = None
+            hotkey = str(self._config["hotkey_key"])
+            if delay == 0.0:
+                self._injector.tap_once()
+                return {"ok": True, "hotkey_key": hotkey, "delay_sec": 0.0}
+            timer_holder: list[threading.Timer] = []
+
+            def _fire() -> None:
+                with self._lock:
+                    if not timer_holder or self._test_tap_timer is not timer_holder[0]:
+                        return
+                    self._test_tap_timer = None
+                    if self._recording:
+                        return
+                    self._injector.tap_once()
+
+            timer = threading.Timer(delay, _fire)
+            timer.daemon = True
+            timer_holder.append(timer)
+            self._test_tap_timer = timer
+            timer.start()
+            return {"ok": True, "hotkey_key": hotkey, "delay_sec": delay}
 
     def start_loopback_check(self, duration_sec: float = 5.0) -> dict[str, Any]:
         with self._lock:

@@ -267,6 +267,7 @@ class IntegrationTests(unittest.TestCase):
         # Multi-IP roster, per-character skin & custom pet name sanitization
         for cid, sk in (
             ("shiba", "black"), ("rabbit", "cocoa"), ("penguin", "plum"), ("xiaozhi", "snow"),
+            ("redpanda", "matcha"), ("duck", "butter"), ("ghost", "taro"),
         ):
             c_upd = pet.update_config({"character": cid, "skin": sk, "pet_name": f"  \x07测试_{cid}_超长名字超过十六字符  "}, notify=False)
             self.assertEqual(c_upd["character"], cid)
@@ -294,13 +295,57 @@ class IntegrationTests(unittest.TestCase):
         self.assertFalse(pet.trigger_action("signature"))  # 2D fallback
         pet.renderer_mode = "3d"
         self.assertTrue(pet.trigger_action("signature"))
+        self.assertTrue(pet.trigger_action("trick"))
+        self.assertTrue(pet.trigger_action("firefly"))
         pet.set_privacy(True)
         self.assertFalse(pet.trigger_action("signature"))
+        self.assertFalse(pet.trigger_action("trick"))
+        self.assertFalse(pet.trigger_action("firefly"))
         pet.set_privacy(False)
         self.assertFalse(pet.trigger_action("unknown_action"))
         keys, acts = pet._pop_inputs()
         self.assertEqual(keys, 0)
-        self.assertEqual(acts, ["pet", "laugh", "signature"])
+        self.assertEqual(acts, ["pet", "laugh", "signature", "trick", "firefly"])
+
+        # Double-click action config validation & open_settings callback
+        self.assertEqual(pet.config["double_click_action"], "trick")
+        pet.update_config({"double_click_action": "feed"})
+        self.assertEqual(pet.config["double_click_action"], "feed")
+        pet.update_config({"double_click_action": "invalid_opt"})
+        self.assertEqual(pet.config["double_click_action"], "feed")
+        opened = []
+        pet.set_open_settings_cb(lambda: opened.append(True))
+        self.assertIsNotNone(pet._on_open_settings)
+        pet._on_open_settings()
+        self.assertEqual(opened, [True])
+
+        # Overlay magnetic edge snapping & flick-to-peek logic
+        from pet_overlay import compute_menu_window_rect, snap_overlay_pos
+        wa = (0, 0, 1920, 1040)
+        self.assertEqual(snap_overlay_pos(24, 710, 420, 320, wa, vx=0.0), (8, 720, "left", False, True))
+        self.assertEqual(snap_overlay_pos(1476, 710, 420, 320, wa, vx=0.0), (1492, 720, "right", False, True))
+        self.assertEqual(snap_overlay_pos(55, 500, 420, 320, wa, vx=-3.2), (8, 500, "left", True, False))
+        self.assertEqual(snap_overlay_pos(1440, 500, 420, 320, wa, vx=3.2), (1492, 500, "right", True, False))
+        self.assertEqual(snap_overlay_pos(700, 400, 420, 320, wa, vx=0.0), (700, 400, None, False, False))
+
+        # Expanded menu overlay window preserves exact pet offset and clamps to work area
+        self.assertEqual(
+            compute_menu_window_rect(700, 500, 294, 224, 448, 456, wa),
+            (623, 268, 448, 456, 77, 232),
+        )
+        # Near right/bottom edge
+        wx, wy, ww, wh, ox, oy = compute_menu_window_rect(1492, 720, 420, 320, 448, 456, wa)
+        self.assertEqual((wx, wy, ww, wh, ox, oy), (1472, 584, 448, 456, 20, 136))
+        self.assertEqual((wx + ox, wy + oy), (1492, 720))
+        # Near left/top edge
+        wx, wy, ww, wh, ox, oy = compute_menu_window_rect(4, 10, 315, 240, 448, 456, wa)
+        self.assertEqual((wx, wy, ww, wh, ox, oy), (0, 0, 448, 456, 4, 10))
+        self.assertEqual((wx + ox, wy + oy), (4, 10))
+        # Large pet scale (> min menu size) keeps pet dimensions
+        self.assertEqual(
+            compute_menu_window_rect(100, 100, 588, 464, 448, 456, wa),
+            (100, 100, 588, 464, 0, 0),
+        )
 
         self.assertEqual(extract_hardware_mood(None)["hw_mode"], "offline")
         self.assertEqual(extract_hardware_mood({"online": True, "status": {"app": 13, "battery": 80}})["hw_mode"], "media")
@@ -308,6 +353,78 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(extract_hardware_mood({"online": True, "status": {"app": 6, "battery": 15, "charging": False}})["hw_mode"], "low_battery")
         self.assertEqual(extract_hardware_mood({"online": True, "status": {"app": 6, "battery": 15, "charging": True}})["hw_mode"], "charging")
         self.assertEqual(extract_hardware_mood({"online": True, "status": {"app": 6, "battery": 90}})["hw_mode"], "normal")
+
+    def test_overlay_ipc_is_pure_ascii_json(self) -> None:
+        import io
+        import json
+        from desktop_pet import _Win3DOverlayBridge
+        import pet_overlay
+
+        pet = DesktopPet(lambda: (False, 0.0))
+        bridge = _Win3DOverlayBridge(pet)
+        bridge.proc = mock.Mock(stdin=io.StringIO(), poll=lambda: None)
+        bridge._send({"type": "state", "config": {"character": "shiba", "pet_names": {"shiba": "小柴犬"}}})
+        line = bridge._out_q.get_nowait()
+        self.assertTrue(line.isascii(), f"Expected pure ASCII JSON, got: {line!r}")
+        self.assertEqual(json.loads(line)["config"]["pet_names"]["shiba"], "小柴犬")
+
+        buf = io.StringIO()
+        with mock.patch.object(sys, "stdout", buf):
+            pet_overlay._emit({"type": "config_patch", "patch": {"pet_name": "啵啵鸭"}})
+        out = buf.getvalue()
+        self.assertTrue(out.isascii(), f"Expected pure ASCII stdout JSON, got: {out!r}")
+        self.assertEqual(json.loads(out)["patch"]["pet_name"], "啵啵鸭")
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows-only 3D overlay bridge")
+    def test_win3d_overlay_bridge_run_switches_character_without_nameerror(self) -> None:
+        import io
+        import json
+        from desktop_pet import _Win3DOverlayBridge
+
+        pet = DesktopPet(lambda: (False, 0.0), {"hotkey": False, "on_typing": False})
+        sent_lines: list[str] = []
+
+        class _FakeStdin:
+            def write(self, data: str) -> int:
+                sent_lines.append(data)
+                if '"duck"' in data:
+                    pet._stop.set()
+                return len(data)
+
+            def flush(self) -> None:
+                pass
+
+        class _FakeProc:
+            def __init__(self, *args, **kwargs) -> None:
+                self.stdin = _FakeStdin()
+                self.stdout = io.StringIO('{"type": "ready"}\n')
+                self._rc: int | None = None
+
+            def poll(self) -> int | None:
+                return self._rc
+
+            def wait(self, timeout: float | None = None) -> int:
+                self._rc = 0
+                return 0
+
+            def kill(self) -> None:
+                self._rc = -9
+
+        pet.update_config({"character": "duck", "pet_names": {"duck": "啵啵鸭"}})
+        bridge = _Win3DOverlayBridge(pet)
+        with (
+            mock.patch("desktop_pet._overlay_command", return_value=["fake-overlay"]),
+            mock.patch("desktop_pet.subprocess.Popen", side_effect=_FakeProc),
+        ):
+            ok = bridge.run()
+        self.assertTrue(ok)
+        self.assertEqual(pet.renderer_mode, "3d")
+        self.assertEqual(pet.error, "")
+        duck_lines = [ln for ln in sent_lines if '"duck"' in ln]
+        self.assertTrue(duck_lines, f"Expected duck config line in stdin: {sent_lines!r}")
+        for ln in duck_lines:
+            self.assertTrue(ln.isascii(), f"Expected pure ASCII JSON, got: {ln!r}")
+            self.assertEqual(json.loads(ln)["config"]["pet_names"]["duck"], "啵啵鸭")
 
     def test_keycap_modifiers_apply_only_to_current_key_down(self) -> None:
         pet = DesktopPet(lambda: (False, 0.0))

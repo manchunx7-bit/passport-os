@@ -371,34 +371,252 @@
   .seg-btn { height: 26px; padding: 0 10px; border-radius: 6px; font-size: 12px; font-weight: 500; color: var(--text-secondary); white-space: nowrap; }
   .seg-btn.active { background: var(--seg-thumb); color: var(--text-primary); box-shadow: 0 1px 3px rgba(0,0,0,0.12); }
 
-  .pet-picker { display: block; padding-block: 13px 15px; }
-  #view-pet .grouped-list + .section-title { margin-top: 16px; }
-  .pet-roster { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
-  .pet-card {
-    position: relative; display: grid; justify-items: center; min-width: 0; padding: 6px 3px 8px;
-    border: 1px solid var(--hairline); border-radius: 11px; background: var(--card-sub-bg);
+  /* ── Desktop Pet Redesign (Unified Theme Palette) ── */
+  #view-pet {
+    --pet-accent: #D97736;
+    --pet-soft: rgba(217, 119, 54, 0.14);
+    --pet-glow: rgba(253, 232, 211, 0.58);
+    --pet-paper: #DFECE6;
   }
-  .pet-card:hover { background: var(--row-hover); border-color: var(--hairline-strong); }
-  .pet-card[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+  .studio-window[data-appearance="dark"] #view-pet {
+    --pet-soft: rgba(255, 255, 255, 0.10);
+    --pet-glow: rgba(255, 255, 255, 0.06);
+  }
+  .pet-header-title { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+  .pet-status-pill {
+    display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 9px;
+    border-radius: 999px; font-size: 11.5px; font-weight: 600;
+    background: var(--green-soft); color: var(--green);
+  }
+  .pet-status-pill::before {
+    content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor;
+  }
+  .pet-status-pill.fallback { background: var(--orange-soft); color: var(--orange); }
+  .pet-status-pill.off { background: var(--control-bg); color: var(--text-secondary); }
+  .pet-header-actions { display: flex; align-items: center; gap: 10px; position: relative; }
+  .pet-help-btn {
+    display: inline-flex; align-items: center; gap: 4px; height: 31px; padding: 0 12px;
+    border-radius: 999px; font-size: 12.5px; font-weight: 600;
+    color: var(--text-secondary); background: var(--card-bg);
+    border: 0.5px solid var(--hairline-strong);
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05);
+    transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+  }
+  .pet-help-btn:hover, .pet-help-btn[aria-expanded="true"] {
+    color: var(--pet-accent); border-color: var(--pet-accent); background: var(--pet-soft);
+  }
+  .pet-help-pop {
+    position: absolute; top: 38px; right: 0; width: 286px; padding: 13px 14px;
+    border-radius: 14px; background: var(--popover-bg);
+    backdrop-filter: blur(26px) saturate(180%); -webkit-backdrop-filter: blur(26px) saturate(180%);
+    border: 0.5px solid var(--glass-border);
+    box-shadow: 0 16px 36px -8px rgba(15, 23, 42, 0.22);
+    z-index: 40; font-size: 12.5px;
+  }
+  .pet-help-pop[hidden] { display: none; }
+  .pet-help-pop h3 { margin: 0 0 8px; font-size: 13px; font-weight: 700; color: var(--text-primary); }
+  .pet-help-list { display: grid; gap: 6px; }
+  .pet-help-item { display: flex; justify-content: space-between; gap: 10px; color: var(--text-secondary); }
+  .pet-help-item b { color: var(--text-primary); font-weight: 600; white-space: nowrap; }
+
+  .pet-layout { display: grid; grid-template-columns: minmax(0, 1.38fr) minmax(276px, 0.9fr); gap: 16px; align-items: start; }
+  .pet-col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+  #view-pet .section-title { margin: 4px 2px 8px; font-size: 13px; font-weight: 600; color: var(--text-secondary); letter-spacing: 0.02em; }
+
+  /* Hero spotlight card */
+  .pet-hero {
+    position: relative; overflow: hidden; padding: 18px 20px; border-radius: 20px;
+    background:
+      radial-gradient(120% 110% at 8% 0%, var(--pet-glow) 0%, transparent 58%),
+      var(--card-bg);
+    backdrop-filter: blur(28px) saturate(185%); -webkit-backdrop-filter: blur(28px) saturate(185%);
+    border: 0.5px solid var(--glass-border);
+    box-shadow: var(--card-shadow);
+    display: flex; flex-direction: column; gap: 14px;
+    transition: background 0.25s ease;
+  }
+  .studio-window[data-appearance="dark"] .pet-hero {
+    background:
+      radial-gradient(120% 110% at 10% 0%, color-mix(in srgb, var(--pet-accent) 26%, transparent) 0%, transparent 60%),
+      var(--card-bg);
+    border-color: color-mix(in srgb, var(--pet-accent) 28%, var(--glass-border));
+  }
+  .pet-hero-top { display: flex; align-items: center; gap: 14px; min-width: 0; }
+  .pet-hero-avatar-wrap { position: relative; flex-shrink: 0; }
+  .pet-hero-avatar {
+    display: block; width: 78px; height: 78px; border-radius: 50%;
+    background: url('/assets/pet/portraits.webp?v=14') no-repeat;
+    background-color: var(--pet-paper);
+    background-size: var(--portrait-width, 800%) 400%;
+    background-position: var(--hero-x, 0%) var(--hero-y, 0%);
+    box-shadow: 0 8px 20px -6px rgba(15, 23, 42, 0.24), 0 0 0 3px rgba(255, 255, 255, 0.88);
+  }
+  .studio-window[data-appearance="dark"] .pet-hero-avatar {
+    box-shadow: 0 8px 20px -6px rgba(0, 0, 0, 0.55), 0 0 0 2.5px rgba(255, 255, 255, 0.24);
+  }
+  .pet-hero-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 7px; }
+  .pet-hero-name-row { display: flex; align-items: center; gap: 7px; min-width: 0; }
+  #petNameInput {
+    width: 152px; min-width: 96px; height: 34px; padding: 0 11px; border-radius: 10px;
+    font-size: 15.5px; font-weight: 700; background: rgba(255, 255, 255, 0.68);
+    border: 0.5px solid var(--hairline-strong);
+  }
+  .studio-window[data-appearance="dark"] #petNameInput { background: rgba(255, 255, 255, 0.08); }
+  #petNameResetBtn { height: 32px; padding: 0 11px; font-size: 12.5px; border-radius: 9px; }
+  .pet-hero-sub { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+  .pet-role-pill {
+    display: inline-flex; align-items: center; height: 23px; padding: 0 10px;
+    border-radius: 999px; font-size: 12px; font-weight: 600;
+    background: var(--pet-soft); color: var(--pet-accent);
+  }
+  .pet-species-tag { font-size: 12.5px; color: var(--text-secondary); }
+
+  /* Treat jar box inside hero */
+  .pet-treat-box {
+    flex-shrink: 0; width: 224px; padding: 10px 12px; border-radius: 14px;
+    background: rgba(255, 255, 255, 0.66);
+    border: 0.5px solid var(--hairline);
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .studio-window[data-appearance="dark"] .pet-treat-box {
+    background: rgba(255, 255, 255, 0.06); border-color: rgba(255, 255, 255, 0.12);
+  }
+  .pet-treat-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .pet-treat-title { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 600; }
+  #petTreatCount { font-size: 12.5px; color: var(--text-secondary); font-weight: 600; }
+  .pet-treat-track { height: 6px; border-radius: 999px; background: var(--control-bg); overflow: hidden; }
+  .pet-treat-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #F59E0B, var(--pet-accent)); transition: width 0.25s ease; }
+  .pet-treat-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  #petTreatDesc { font-size: 11.5px; color: var(--text-secondary); line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #petFeedBtn {
+    flex-shrink: 0; height: 28px; padding: 0 12px; border-radius: 999px;
+    font-size: 12.5px; font-weight: 600;
+    background: var(--pet-accent); color: #FFFFFF; border: 0;
+    box-shadow: 0 3px 8px -2px rgba(15, 23, 42, 0.22);
+    transition: filter 0.14s ease, transform 0.12s ease;
+  }
+  #petFeedBtn:hover:not(:disabled) { filter: brightness(1.06); transform: translateY(-1px); }
+  #petFeedBtn:disabled { background: var(--control-bg); color: var(--text-tertiary); box-shadow: none; cursor: default; }
+
+  /* Skin swatch row */
+  .pet-skin-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .pet-skin-label { font-size: 13px; font-weight: 600; color: var(--text-secondary); white-space: nowrap; }
+  #petSkinSeg { display: flex; flex-wrap: wrap; gap: 6px; background: transparent; padding: 0; }
+  #petSkinSeg .seg-btn {
+    display: inline-flex; align-items: center; gap: 6px; height: 31px; padding: 0 13px;
+    border-radius: 999px; font-size: 13px; font-weight: 500;
+    background: rgba(255, 255, 255, 0.68); border: 1px solid var(--hairline);
+    color: var(--text-secondary); box-shadow: none;
+    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  }
+  .studio-window[data-appearance="dark"] #petSkinSeg .seg-btn { background: rgba(255, 255, 255, 0.06); }
+  #petSkinSeg .seg-btn:hover { border-color: var(--pet-accent); color: var(--text-primary); background: var(--pet-soft); }
+  #petSkinSeg .seg-btn.active {
+    background: var(--pet-accent); border-color: var(--pet-accent); color: #FFFFFF; font-weight: 600;
+    box-shadow: 0 3px 9px -2px rgba(15, 23, 42, 0.24);
+  }
+  .skin-dot {
+    width: 11px; height: 11px; border-radius: 50%; flex-shrink: 0;
+    box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.18);
+  }
+  #petSkinSeg .seg-btn.active .skin-dot { box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.9); }
+
+  /* Action dock inside hero */
+  .pet-action-dock {
+    display: grid; grid-template-columns: minmax(0, 1.25fr) repeat(4, minmax(0, 1fr)); gap: 8px;
+    padding-top: 2px;
+  }
+  .pet-act-btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+    height: 36px; padding: 0 10px; border-radius: 11px; font-size: 13px; font-weight: 600;
+    background: rgba(255, 255, 255, 0.72); border: 0.5px solid var(--hairline-strong);
+    color: var(--text-primary); white-space: nowrap;
+    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.12s ease;
+  }
+  .studio-window[data-appearance="dark"] .pet-act-btn { background: rgba(255, 255, 255, 0.08); }
+  .pet-act-btn:hover:not(:disabled) {
+    background: var(--pet-soft); border-color: var(--pet-accent); color: var(--pet-accent); transform: translateY(-1px);
+  }
+  .pet-act-btn:disabled { opacity: 0.45; cursor: default; }
+  .pet-act-btn.primary {
+    background: var(--pet-soft); border-color: color-mix(in srgb, var(--pet-accent) 45%, transparent); color: var(--pet-accent);
+  }
+  .pet-act-btn.primary:hover:not(:disabled) { background: var(--pet-accent); color: #FFFFFF; }
+
+  /* Roster grid */
+  .pet-picker { display: block; padding: 12px; }
+  .pet-roster { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px; }
+  .pet-card {
+    position: relative; display: grid; justify-items: center; min-width: 0; padding: 10px 6px 10px;
+    border: 1px solid transparent; border-radius: 13px; background: var(--card-sub-bg);
+    transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.14s ease, box-shadow 0.14s ease;
+  }
+  .pet-card:hover { background: var(--row-hover); border-color: var(--hairline-strong); transform: translateY(-1px); }
+  .pet-card[aria-pressed="true"] {
+    border-color: var(--card-accent, var(--accent));
+    background: var(--card-soft, var(--accent-soft));
+    box-shadow: 0 6px 16px -8px rgba(15, 23, 42, 0.25);
+  }
   .pet-card[aria-pressed="true"]::after {
-    content: "✓"; position: absolute; top: 4px; right: 4px; width: 13px; height: 13px;
-    line-height: 13px; border-radius: 50%; color: #fff; background: var(--accent); font-size: 10px;
+    content: "✓"; position: absolute; top: 6px; right: 6px; width: 16px; height: 16px;
+    line-height: 16px; text-align: center; border-radius: 50%; color: #fff;
+    background: var(--card-accent, var(--accent)); font-size: 10.5px; font-weight: 700;
   }
   .pet-portrait {
     display: block; width: min(100%, 64px); aspect-ratio: 1;
-    border-radius: 50%; margin: 2px 0 5px;
-    background: url('/assets/pet/portraits.webp?v=4') no-repeat;
+    border-radius: 50%; margin: 2px 0 6px;
+    background: url('/assets/pet/portraits.webp?v=14') no-repeat;
     background-color: var(--portrait-paper);
     background-size: var(--portrait-width) 400%; background-position: var(--portrait-x) var(--portrait-y);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.55);
   }
-  .pet-card[data-char="rongrong"] { --portrait-paper: #dfece6; }
-  .pet-card[data-char="shiba"] { --portrait-paper: #f1e1c8; }
-  .pet-card[data-char="rabbit"] { --portrait-paper: #ede2dc; }
-  .pet-card[data-char="penguin"] { --portrait-paper: #dde3ef; }
-  .pet-card[data-char="xiaozhi"] { --portrait-paper: #d2e2ed; }
-  .pet-card-name { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; font-weight: 600; }
-  .pet-role { font-size: 11px; color: var(--text-secondary); }
-  #petSignatureBtn { height: 27px; padding-inline: 10px; }
+  .pet-card[data-char="rongrong"] { --portrait-paper: #dfece6; --card-accent: #D97736; --card-soft: rgba(217,119,54,0.13); }
+  .pet-card[data-char="shiba"] { --portrait-paper: #f1e1c8; --card-accent: #C87A2A; --card-soft: rgba(200,122,42,0.13); }
+  .pet-card[data-char="rabbit"] { --portrait-paper: #ede2dc; --card-accent: #D4728C; --card-soft: rgba(212,114,140,0.13); }
+  .pet-card[data-char="penguin"] { --portrait-paper: #dde3ef; --card-accent: #3B6FD8; --card-soft: rgba(59,111,216,0.13); }
+  .pet-card[data-char="xiaozhi"] { --portrait-paper: #d2e2ed; --card-accent: #0EA5A8; --card-soft: rgba(14,165,168,0.13); }
+  .pet-card[data-char="redpanda"] { --portrait-paper: #f2dfd2; --card-accent: #C95B32; --card-soft: rgba(201,91,50,0.13); }
+  .pet-card[data-char="duck"] { --portrait-paper: #f3ebd4; --card-accent: #D99616; --card-soft: rgba(217,150,22,0.14); }
+  .pet-card[data-char="ghost"] { --portrait-paper: #e1dff3; --card-accent: #7C67DC; --card-soft: rgba(124,103,220,0.14); }
+  .pet-card-name { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13.5px; font-weight: 600; line-height: 1.25; }
+  .pet-role { font-size: 11.5px; color: var(--text-secondary); line-height: 1.25; }
+  #petSignatureBtn { height: 36px; padding-inline: 12px; }
+
+  /* Spacious display rows */
+  #view-pet .setting-row { padding: 12px 16px; }
+  #view-pet .seg-btn { height: 30px; padding: 0 12px; font-size: 12.5px; }
+  .pet-size-presets { display: inline-flex; gap: 4px; }
+  .pet-size-btn {
+    height: 28px; padding: 0 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
+    background: var(--seg-bg); color: var(--text-secondary);
+  }
+  .pet-size-btn:hover { background: var(--pet-soft); color: var(--pet-accent); }
+  .pet-size-btn.active { background: var(--pet-accent); color: #FFFFFF; }
+
+  /* Right column scene presets */
+  .pet-preset-bar {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
+  }
+  .pet-preset-btn {
+    display: flex; flex-direction: column; align-items: center; gap: 3px;
+    padding: 11px 8px; border-radius: 14px;
+    background: var(--card-bg); border: 1px solid var(--hairline);
+    box-shadow: 0 4px 12px -6px rgba(15, 23, 42, 0.08);
+    font-size: 12.5px; font-weight: 600; color: var(--text-primary);
+    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.12s ease;
+  }
+  .pet-preset-btn .p-ico { font-size: 17px; line-height: 1.1; }
+  .pet-preset-btn small { font-size: 11px; font-weight: 400; color: var(--text-secondary); }
+  .pet-preset-btn:hover { border-color: var(--pet-accent); background: var(--pet-soft); transform: translateY(-1px); }
+  .pet-preset-btn.active { border-color: var(--pet-accent); background: var(--pet-soft); color: var(--pet-accent); }
+  .pet-preset-btn.active small { color: var(--pet-accent); opacity: 0.85; }
+
+  @media (max-width: 960px) {
+    .pet-layout { grid-template-columns: 1fr; }
+    .pet-hero-top { flex-wrap: wrap; }
+    .pet-treat-box { width: 100%; }
+    .pet-action-dock { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  }
 
   input[type="range"] { -webkit-appearance: none; appearance: none; height: 4px; border-radius: 999px; background: var(--control-bg); outline: none; }
   input[type="range"]::-webkit-slider-thumb {
@@ -511,10 +729,12 @@
   .pill-bar { width: 3px; border-radius: 2px; background: var(--accent); }
 
   .toast {
-    position: absolute; top: 58px; left: 50%; transform: translateX(-50%) translateY(-8px);
-    padding: 8px 14px; border-radius: 999px; background: rgba(28, 28, 30, 0.92); color: #FFFFFF;
-    font-size: 12px; font-weight: 500; opacity: 0; pointer-events: none;
-    transition: opacity 0.18s ease, transform 0.18s ease; z-index: 60; white-space: nowrap;
+    position: absolute; bottom: 22px; top: auto; left: 50%; transform: translateX(-50%) translateY(8px);
+    padding: 8px 16px; border-radius: 999px; background: rgba(24, 24, 28, 0.90);
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    box-shadow: 0 10px 26px -6px rgba(0, 0, 0, 0.32);
+    color: #FFFFFF; font-size: 12.5px; font-weight: 500; opacity: 0; pointer-events: none;
+    transition: opacity 0.18s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1); z-index: 60; white-space: nowrap;
   }
   .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
@@ -895,16 +1115,23 @@
                 </div>
               </div>
               <div class="setting-row">
-                <div class="row-label"><span class="row-title">语音输入快捷键</span></div>
-                <select id="hotkeySelect" class="select" aria-label="语音输入快捷键" disabled>
-                  <option value="" disabled selected hidden>读取中</option>
-                  <option value="right-shift">右 Shift</option>
-                  <option value="left-shift">左 Shift</option>
-                  <option value="right-ctrl">右 Ctrl</option>
-                  <option value="f9">F9</option>
-                  <option value="f10">F10</option>
-                  <option value="win+h">Win + H</option>
-                </select>
+                <div class="row-label">
+                  <span class="row-title">语音输入快捷键</span>
+                  <span id="hotkeyHint" class="row-desc" hidden></span>
+                </div>
+                <div class="row-control">
+                  <select id="hotkeySelect" class="select" aria-label="语音输入快捷键" disabled>
+                    <option value="" disabled selected hidden>读取中</option>
+                    <option value="right-shift">右 Shift</option>
+                    <option value="left-shift">左 Shift</option>
+                    <option value="right-ctrl">右 Ctrl</option>
+                    <option value="f9">F9</option>
+                    <option value="f10">F10</option>
+                    <option value="win+h">Win + H</option>
+                    <option value="f13">F13</option>
+                  </select>
+                  <button id="hotkeyTestBtn" class="btn btn-secondary" type="button" disabled>3 秒后试按</button>
+                </div>
               </div>
               <div class="setting-row">
                 <span class="row-title">输入法热键方式</span>
@@ -928,112 +1155,196 @@
 
       <!-- Desktop pet -->
       <section id="view-pet" class="view">
-        <div class="page-header">
+        <div class="page-header" style="margin-bottom:12px;">
           <div>
-            <h1 class="page-heading">桌面宠物</h1>
+            <div class="pet-header-title">
+              <h1 class="page-heading">桌面宠物</h1>
+              <span id="petStatusPill" class="pet-status-pill">3D 渲染中</span>
+            </div>
             <span id="petDesc" class="row-desc">说话、打字与硬件状态联动</span>
           </div>
-          <div class="row-control">
-            <span class="row-title">显示桌宠</span>
-            <button id="petEnabledSwitch" class="apple-switch" role="switch" aria-checked="true" type="button" aria-label="显示桌宠"></button>
+          <div class="pet-header-actions">
+            <button id="petHelpBtn" class="pet-help-btn" type="button" aria-expanded="false" aria-controls="petHelpPop">? 手势</button>
+            <div id="petHelpPop" class="pet-help-pop" hidden>
+              <h3>桌面手势速查</h3>
+              <div class="pet-help-list">
+                <div class="pet-help-item"><b>搓头 / 摸下巴</b><span>呼噜融化、冒爱心</span></div>
+                <div class="pet-help-item"><b>戳头饰 / 吊坠</b><span>触发晃动与专属彩蛋</span></div>
+                <div class="pet-help-item"><b>双击桌宠</b><span>执行下方设置的快捷动作</span></div>
+                <div class="pet-help-item"><b>拖向边缘 / 甩边</b><span>磁吸角落，高速甩边贴边躲藏</span></div>
+                <div class="pet-help-item"><b>Ctrl / Alt + 滚轮</b><span>直接缩放桌宠大小</span></div>
+              </div>
+            </div>
+            <div class="row-control">
+              <span class="row-title">显示桌宠</span>
+              <button id="petEnabledSwitch" class="apple-switch" role="switch" aria-checked="true" type="button" aria-label="显示桌宠"></button>
+            </div>
           </div>
         </div>
 
-        <div class="two-col">
-          <div>
-            <h2 id="petRosterLabel" class="section-title">桌面伙伴</h2>
-            <div class="grouped-list">
-              <div class="setting-row pet-picker">
-                <div id="petCharSeg" class="pet-roster" role="group" aria-labelledby="petRosterLabel"></div>
-              </div>
-              <div class="setting-row" id="petSkinRow">
-                <span class="row-title">伙伴外观</span>
-                <div id="petSkinSeg" class="segmented" style="flex-wrap:wrap;"></div>
-              </div>
-              <div class="setting-row">
-                <span class="row-title">宠物昵称</span>
-                <div style="display:flex;align-items:center;gap:6px;">
-                  <input id="petNameInput" class="input" type="text" maxlength="16" placeholder="默认：绒绒" style="width:136px;height:28px;font-size:12px;" />
-                  <button id="petNameResetBtn" class="btn btn-secondary" type="button" style="height:28px;padding:0 10px;">默认</button>
+        <div class="pet-layout">
+          <div class="pet-col">
+            <!-- Hero Spotlight Card -->
+            <div class="pet-hero">
+              <div class="pet-hero-top">
+                <div class="pet-hero-avatar-wrap">
+                  <span id="petHeroAvatar" class="pet-hero-avatar" aria-hidden="true"></span>
+                </div>
+                <div class="pet-hero-meta">
+                  <div class="pet-hero-name-row">
+                    <input id="petNameInput" class="input" type="text" maxlength="16" placeholder="默认：绒绒" aria-label="宠物昵称" />
+                    <button id="petNameResetBtn" class="btn btn-secondary" type="button">默认</button>
+                  </div>
+                  <div class="pet-hero-sub">
+                    <span id="petHeroRole" class="pet-role-pill">呼噜猫</span>
+                    <span id="petHeroSpecies" class="pet-species-tag">猫咪</span>
+                  </div>
+                </div>
+                <div class="pet-treat-box">
+                  <div class="pet-treat-head">
+                    <span class="pet-treat-title"><span id="petTreatIcon">🐟</span> 零食罐</span>
+                    <span id="petTreatCount" class="tabular">0 / 9</span>
+                  </div>
+                  <div class="pet-treat-track"><div id="petTreatBar" class="pet-treat-fill" style="width:0%"></div></div>
+                  <div class="pet-treat-foot">
+                    <span id="petTreatDesc">每敲 300 键攒一份</span>
+                    <button id="petFeedBtn" type="button">喂一口</button>
+                  </div>
                 </div>
               </div>
-              <div class="setting-row">
-                <span class="row-title">伙伴互动</span>
-                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                  <button id="petSignatureBtn" class="btn btn-secondary" type="button" disabled>递封信</button>
-                  <button id="petPetBtn" class="btn btn-secondary" type="button" style="height:28px;padding:0 10px;">摸一摸</button>
-                  <button id="petPreviewBtn" class="btn btn-secondary" type="button" style="height:28px;padding:0 10px;">演示</button>
-                </div>
+
+              <div class="pet-skin-bar" id="petSkinRow">
+                <span class="pet-skin-label">伙伴外观</span>
+                <div id="petSkinSeg" class="segmented"></div>
               </div>
-              <div class="setting-row">
-                <div class="row-label"><span class="row-title">零食罐 <span id="petTreatCount" class="tabular" style="color:var(--text-sec);font-weight:500;">0 / 9</span></span><span id="petTreatDesc" class="row-desc">每敲 300 下键盘攒一份，喂它会开心地吃掉</span></div>
-                <button id="petFeedBtn" class="btn btn-secondary" type="button" style="height:28px;padding:0 10px;">喂一口</button>
+
+              <div class="pet-action-dock">
+                <button id="petSignatureBtn" class="pet-act-btn primary" type="button" disabled>招招手</button>
+                <button id="petTrickBtn" class="pet-act-btn" type="button" disabled>✨ 小表演</button>
+                <button id="petFireflyBtn" class="pet-act-btn" type="button" disabled>✦ 萤火虫</button>
+                <button id="petPetBtn" class="pet-act-btn" type="button">♥ 摸一摸</button>
+                <button id="petPreviewBtn" class="pet-act-btn" type="button">▶ 演示</button>
               </div>
             </div>
-            <h2 class="section-title">桌面显示</h2>
-            <div class="grouped-list">
-              <div class="setting-row">
-                <span class="row-title">出现方式</span>
-                <div id="petModeSeg" class="segmented">
-                  <button class="seg-btn active" data-dmode="always" type="button">常驻</button>
-                  <button class="seg-btn" data-dmode="peek" type="button">贴边</button>
-                  <button class="seg-btn" data-dmode="smart" type="button">仅互动</button>
+
+            <!-- Roster Card -->
+            <div>
+              <h2 id="petRosterLabel" class="section-title">切换伙伴</h2>
+              <div class="grouped-list">
+                <div class="setting-row pet-picker">
+                  <div id="petCharSeg" class="pet-roster" role="group" aria-labelledby="petRosterLabel"></div>
                 </div>
               </div>
-              <div class="setting-row">
-                <span class="row-title">大小 <span id="petScaleLabel" class="tabular" style="color:var(--text-sec);font-weight:500;">100%</span></span>
-                <input id="petScaleRange" type="range" min="75" max="135" step="5" value="100" style="width:130px;accent-color:var(--accent);" />
-              </div>
-              <div class="setting-row">
-                <span class="row-title">桌面位置</span>
-                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                  <div id="petCornerSeg" class="segmented">
-                    <button class="seg-btn active" data-corner="right" type="button">右下</button>
-                    <button class="seg-btn" data-corner="left" type="button">左下</button>
+            </div>
+
+            <!-- Display & Gesture Card -->
+            <div>
+              <h2 class="section-title">桌面显示与手势</h2>
+              <div class="grouped-list">
+                <div class="setting-row">
+                  <span class="row-title">出现方式</span>
+                  <div id="petModeSeg" class="segmented">
+                    <button class="seg-btn active" data-dmode="always" type="button">常驻</button>
+                    <button class="seg-btn" data-dmode="peek" type="button">贴边</button>
+                    <button class="seg-btn" data-dmode="smart" type="button">仅互动</button>
                   </div>
-                  <button id="petResetPosBtn" class="btn btn-secondary" type="button" style="height:28px;padding:0 10px;">复位</button>
+                </div>
+                <div class="setting-row">
+                  <span class="row-title">大小 <span id="petScaleLabel" class="tabular" style="color:var(--text-secondary);font-weight:500;">100%</span></span>
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
+                    <div id="petSizePresets" class="pet-size-presets">
+                      <button class="pet-size-btn" data-scale="85" type="button">小</button>
+                      <button class="pet-size-btn active" data-scale="100" type="button">中</button>
+                      <button class="pet-size-btn" data-scale="120" type="button">大</button>
+                    </div>
+                    <input id="petScaleRange" type="range" min="75" max="135" step="5" value="100" style="width:132px;accent-color:var(--pet-accent);" />
+                  </div>
+                </div>
+                <div class="setting-row">
+                  <span class="row-title">桌面位置</span>
+                  <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                    <div id="petCornerSeg" class="segmented">
+                      <button class="seg-btn active" data-corner="right" type="button">右下</button>
+                      <button class="seg-btn" data-corner="left" type="button">左下</button>
+                    </div>
+                    <button id="petResetPosBtn" class="btn btn-secondary" type="button" style="height:30px;padding:0 12px;font-size:12.5px;">复位</button>
+                  </div>
+                </div>
+                <div class="setting-row">
+                  <span class="row-title">双击桌宠</span>
+                  <div id="petDblClickSeg" class="segmented">
+                    <button class="seg-btn active" data-dbl="trick" type="button">小表演</button>
+                    <button class="seg-btn" data-dbl="feed" type="button">喂零食</button>
+                    <button class="seg-btn" data-dbl="peek" type="button">贴边</button>
+                    <button class="seg-btn" data-dbl="pet" type="button">摸摸头</button>
+                  </div>
                 </div>
               </div>
             </div>
           </div>
-          <div>
-            <h2 class="section-title">行为设置</h2>
-            <div class="grouped-list">
-              <div class="setting-row">
-                <div class="row-label"><span class="row-title">快捷键开关</span><span id="petHotkeyDesc" class="row-desc">任意界面按 Ctrl+Alt+P 显示 / 隐藏，托盘菜单也可切换</span></div>
-                <button id="petHotkeySwitch" class="apple-switch" role="switch" aria-checked="true" type="button" aria-label="快捷键开关"></button>
+
+          <div class="pet-col">
+            <!-- Scene presets -->
+            <div>
+              <h2 class="section-title">一键场景</h2>
+              <div id="petPresetBar" class="pet-preset-bar">
+                <button class="pet-preset-btn" data-preset="lively" type="button"><span class="p-ico">✨</span><span>活泼陪伴</span><small>常驻·音效·闲晃</small></button>
+                <button class="pet-preset-btn" data-preset="quiet" type="button"><span class="p-ico">☕</span><span>安静办公</span><small>贴边·静音</small></button>
+                <button class="pet-preset-btn" data-preset="focus" type="button"><span class="p-ico">🎯</span><span>专注穿透</span><small>仅互动·穿透</small></button>
               </div>
-              <div class="setting-row">
-                <span class="row-title">说话时响应</span>
-                <button id="petVoiceSwitch" class="apple-switch" role="switch" aria-checked="true" type="button" aria-label="说话时出现"></button>
+            </div>
+
+            <div>
+              <h2 class="section-title">互动与陪伴</h2>
+              <div class="grouped-list">
+                <div class="setting-row">
+                  <span class="row-title">说话时响应</span>
+                  <button id="petVoiceSwitch" class="apple-switch" role="switch" aria-checked="true" type="button" aria-label="说话时出现"></button>
+                </div>
+                <div class="setting-row">
+                  <div class="row-label"><span class="row-title">打字时敲键盘</span><span class="row-desc">按键时字符从键帽弹出</span></div>
+                  <button id="petTypingSwitch" class="apple-switch" role="switch" aria-checked="true" type="button" aria-label="打字时敲键盘"></button>
+                </div>
+                <div class="setting-row">
+                  <div class="row-label"><span class="row-title">闲时小动作</span><span class="row-desc">偶尔歪头、呼噜、眨眨眼</span></div>
+                  <button id="petIdleSwitch" class="apple-switch" role="switch" aria-checked="true" type="button" aria-label="闲时小动作"></button>
+                </div>
+                <div class="setting-row">
+                  <span class="row-title">互动音效</span>
+                  <button id="petSoundSwitch" class="apple-switch" role="switch" aria-checked="true" type="button" aria-label="互动音效"></button>
+                </div>
               </div>
-              <div class="setting-row">
-                <div class="row-label"><span class="row-title">打字时敲键盘</span><span class="row-desc">每按一下，字符就从桌宠的键帽上弹出</span></div>
-                <button id="petTypingSwitch" class="apple-switch" role="switch" aria-checked="true" type="button" aria-label="打字时敲键盘"></button>
+            </div>
+
+            <div>
+              <h2 class="section-title">隐私与防打扰</h2>
+              <div class="grouped-list">
+                <div class="setting-row">
+                  <div class="row-label"><span class="row-title">输密码时捂眼</span><span class="row-desc">密码框聚焦时暂停转发按键</span></div>
+                  <button id="petPrivacySwitch" class="apple-switch" role="switch" aria-checked="true" type="button" aria-label="输密码时捂眼"></button>
+                </div>
+                <div class="setting-row">
+                  <div class="row-label"><span class="row-title">全屏时自动隐藏</span><span class="row-desc">游戏与全屏视频时自动躲开</span></div>
+                  <button id="petFullscreenSwitch" class="apple-switch" role="switch" aria-checked="true" type="button" aria-label="全屏时自动隐藏"></button>
+                </div>
+                <div class="setting-row">
+                  <div class="row-label"><span class="row-title">锁定鼠标穿透</span><span class="row-desc">开启后可穿透点击，按住 Alt 拖动</span></div>
+                  <button id="petCtSwitch" class="apple-switch" role="switch" aria-checked="false" type="button" aria-label="锁定鼠标穿透"></button>
+                </div>
               </div>
-              <div class="setting-row">
-                <div class="row-label"><span class="row-title">输密码时捂眼</span><span class="row-desc">焦点在密码框时双爪捂眼，不再转发任何按键</span></div>
-                <button id="petPrivacySwitch" class="apple-switch" role="switch" aria-checked="true" type="button" aria-label="输密码时捂眼"></button>
-              </div>
-              <div class="setting-row">
-                <div class="row-label"><span class="row-title">全屏时自动隐藏</span><span class="row-desc">游戏、全屏视频时躲起来并暂停键盘监听</span></div>
-                <button id="petFullscreenSwitch" class="apple-switch" role="switch" aria-checked="true" type="button" aria-label="全屏时自动隐藏"></button>
-              </div>
-              <div class="setting-row">
-                <div class="row-label"><span class="row-title">硬件状态联动</span><span class="row-desc">听歌戴耳机、番茄钟陪学、低电提醒</span></div>
-                <button id="petHwSwitch" class="apple-switch" role="switch" aria-checked="true" type="button" aria-label="硬件状态联动"></button>
-              </div>
-              <div class="setting-row">
-                <div class="row-label"><span class="row-title">闲时小动作</span><span class="row-desc">偶尔歪头、呼噜、眨眨眼，不打断工作</span></div>
-                <button id="petIdleSwitch" class="apple-switch" role="switch" aria-checked="true" type="button" aria-label="闲时小动作"></button>
-              </div>
-              <div class="setting-row">
-                <span class="row-title">互动音效</span>
-                <button id="petSoundSwitch" class="apple-switch" role="switch" aria-checked="true" type="button" aria-label="互动音效"></button>
-              </div>
-              <div class="setting-row">
-                <div class="row-label"><span class="row-title">锁定鼠标穿透</span><span class="row-desc">开启后可透传点击，按住 Alt 拖动</span></div>
-                <button id="petCtSwitch" class="apple-switch" role="switch" aria-checked="false" type="button" aria-label="锁定鼠标穿透"></button>
+            </div>
+
+            <div>
+              <h2 class="section-title">快捷与硬件</h2>
+              <div class="grouped-list">
+                <div class="setting-row">
+                  <div class="row-label"><span class="row-title">快捷键开关</span><span id="petHotkeyDesc" class="row-desc">Ctrl+Alt+P 显示 / 隐藏</span></div>
+                  <button id="petHotkeySwitch" class="apple-switch" role="switch" aria-checked="true" type="button" aria-label="快捷键开关"></button>
+                </div>
+                <div class="setting-row">
+                  <div class="row-label"><span class="row-title">硬件状态联动</span><span class="row-desc">听歌戴耳机、番茄钟陪学、低电提醒</span></div>
+                  <button id="petHwSwitch" class="apple-switch" role="switch" aria-checked="true" type="button" aria-label="硬件状态联动"></button>
+                </div>
               </div>
             </div>
           </div>
@@ -1963,6 +2274,8 @@ import { CHARACTER_META, CHARACTER_ORDER } from '/assets/pet/pet_characters.js';
     pcPttSwitch: 'pc_ptt', injectSwitch: 'inject_enabled'
   };
   let pendingVoiceConfig = null;
+  let hotkeyTesting = false;
+  let hotkeyCountdownTimer = null;
   function renderVoiceConfig(data) {
     const cfg = { ...data.voice?.config, ...data.voice_extra, ...pendingVoiceConfig };
     const busy = Boolean(pendingVoiceConfig) || studioService !== 'ready' || !data.voice?.config;
@@ -1978,6 +2291,12 @@ import { CHARACTER_META, CHARACTER_ORDER } from '/assets/pet/pet_characters.js';
     }
     $('hotkeySelect').value = cfg.hotkey_key || '';
     $('hotkeySelect').disabled = busy;
+    const isF13 = cfg.hotkey_key === 'f13';
+    $('hotkeyHint').textContent = isF13
+      ? 'SayIt 请在免提模式录入 F13、热键方式选轻按切换，麦克风手动选 CABLE Output'
+      : '';
+    $('hotkeyHint').hidden = !isF13;
+    $('hotkeyTestBtn').disabled = busy || hotkeyTesting;
   }
   async function saveVoiceSetting(key, value) {
     if (pendingVoiceConfig || studioService !== 'ready' || !lastState?.voice?.config) return;
@@ -2009,6 +2328,44 @@ import { CHARACTER_META, CHARACTER_ORDER } from '/assets/pet/pet_characters.js';
     $(id).onclick = () => saveVoiceSetting(key, $(id).getAttribute('aria-checked') !== 'true');
   }
   $('hotkeySelect').onchange = (event) => saveVoiceSetting('hotkey_key', event.target.value);
+  $('hotkeyTestBtn').addEventListener('click', async () => {
+    if (hotkeyTesting || studioService !== 'ready' || !lastState?.voice?.config) return;
+    const btn = $('hotkeyTestBtn');
+    hotkeyTesting = true;
+    btn.disabled = true;
+    try {
+      const res = await apiPost('/api/voice/hotkey-test', { delay_sec: 3 });
+      if (!res.ok) {
+        hotkeyTesting = false;
+        const msg = res.error === 'recording_active' ? '录音进行中，请结束后再试按' : '试按触发失败，请重试';
+        showToast(msg);
+        renderVoiceConfig(lastState);
+        return;
+      }
+      let remain = 3;
+      btn.textContent = `${remain} 秒后发送…`;
+      showToast('请在 3 秒内切到输入法快捷键录入框');
+      if (hotkeyCountdownTimer) clearInterval(hotkeyCountdownTimer);
+      hotkeyCountdownTimer = setInterval(() => {
+        remain -= 1;
+        if (remain > 0) {
+          btn.textContent = `${remain} 秒后发送…`;
+        } else {
+          clearInterval(hotkeyCountdownTimer);
+          hotkeyCountdownTimer = null;
+          hotkeyTesting = false;
+          btn.textContent = '3 秒后试按';
+          showToast('已模拟发送一次快捷键');
+          renderVoiceConfig(lastState);
+        }
+      }, 1000);
+    } catch (_) {
+      hotkeyTesting = false;
+      btn.textContent = '3 秒后试按';
+      showToast('试按触发失败，请重试');
+      renderVoiceConfig(lastState);
+    }
+  });
   let savingVoiceMode = false;
   function renderDeviceVoiceMode() {
     const dev = lastState?.device;
@@ -2087,8 +2444,26 @@ import { CHARACTER_META, CHARACTER_ORDER } from '/assets/pet/pet_characters.js';
       savePet({ [key]: next });
     });
   });
+  const PET_THEMES = {
+    rongrong: { accent: '#D97736', soft: 'rgba(217,119,54,0.14)', glow: 'rgba(253,232,211,0.58)', paper: '#DFECE6', treat: '🐟', skins: { calico: '#E58C4E', ginger: '#F0A354', blue: '#8FA6BA', ragdoll: '#C9B7A7' } },
+    shiba:    { accent: '#C87A2A', soft: 'rgba(200,122,42,0.14)', glow: 'rgba(252,236,210,0.58)', paper: '#F1E1C8', treat: '🦴', skins: { red: '#D9863B', black: '#3C3836', cream: '#EED9B5', sesame: '#9B7F62' } },
+    rabbit:   { accent: '#D4728C', soft: 'rgba(212,114,140,0.14)', glow: 'rgba(252,228,236,0.58)', paper: '#EDE2DC', treat: '🍬', skins: { cream: '#F3EAE0', cocoa: '#A77B5B', mist: '#B4BCC8', peach: '#F2B5BD' } },
+    penguin:  { accent: '#3B6FD8', soft: 'rgba(59,111,216,0.14)', glow: 'rgba(220,232,252,0.58)', paper: '#DDE3EF', treat: '🐟', skins: { midnight: '#3A4D6F', ice: '#7EAEE0', plum: '#8E8A98', silver: '#4B5563' } },
+    xiaozhi:  { accent: '#0EA5A8', soft: 'rgba(14,165,168,0.14)', glow: 'rgba(212,243,244,0.56)', paper: '#D2E2ED', treat: '🔋', skins: { cyber: '#1F2A33', snow: '#E2E8F0', amber: '#D99B2B', sakura: '#E896B5' } },
+    redpanda: { accent: '#C95B32', soft: 'rgba(201,91,50,0.14)', glow: 'rgba(252,226,212,0.58)', paper: '#F2DFD2', treat: '🍬', skins: { maple: '#C95B32', cream: '#D99B62', matcha: '#6E9B6C', berry: '#8B4E4B' } },
+    duck:     { accent: '#D99616', soft: 'rgba(217,150,22,0.15)', glow: 'rgba(254,243,199,0.62)', paper: '#F3EBD4', treat: '🐟', skins: { snow: '#F6F1E3', butter: '#F7D454', peach: '#F6BDAD', mallard: '#4C9A7F' } },
+    ghost:    { accent: '#7C67DC', soft: 'rgba(124,103,220,0.15)', glow: 'rgba(236,232,255,0.60)', paper: '#E1DFF3', treat: '🍬', skins: { milk: '#E7ECF5', taro: '#B6A3E6', soda: '#83D4CF', peach: '#F5B8C6' } },
+  };
+  const PET_PRESETS = {
+    lively: { display_mode: 'always', sound: true, idle_fidgets: true, click_through: false },
+    quiet:  { display_mode: 'peek',   sound: false, idle_fidgets: false, click_through: false },
+    focus:  { display_mode: 'smart',  sound: false, idle_fidgets: false, click_through: true },
+  };
   let curPetCfg = { character: 'rongrong', skins: {}, pet_names: {} };
+  let curPetRenderer = '3d';
+  const viewPetEl = $('view-pet');
   $('petCharSeg').style.setProperty('--portrait-width', `${CHARACTER_ORDER.length * 100}%`);
+  $('petHeroAvatar').style.setProperty('--portrait-width', `${CHARACTER_ORDER.length * 100}%`);
   const petCards = CHARACTER_ORDER.map((id, column) => {
     const card = document.createElement('button');
     card.type = 'button';
@@ -2100,6 +2475,25 @@ import { CHARACTER_META, CHARACTER_ORDER } from '/assets/pet/pet_characters.js';
     $('petCharSeg').appendChild(card);
     return card;
   });
+  function syncPetHeroTheme() {
+    const id = curPetCfg.character || 'rongrong';
+    const meta = CHARACTER_META[id] || CHARACTER_META.rongrong;
+    const th = PET_THEMES[id] || PET_THEMES.rongrong;
+    const col = Math.max(0, CHARACTER_ORDER.indexOf(id));
+    const skin = curPetCfg.skins?.[id] || (id === 'rongrong' && curPetCfg.cat_skin) || meta.skins[0].id;
+    const row = Math.max(0, meta.skins.findIndex((s) => s.id === skin));
+    viewPetEl.style.setProperty('--pet-accent', th.accent);
+    viewPetEl.style.setProperty('--pet-soft', th.soft);
+    viewPetEl.style.setProperty('--pet-glow', th.glow);
+    viewPetEl.style.setProperty('--pet-paper', th.paper);
+    const av = $('petHeroAvatar');
+    av.style.setProperty('--hero-x', `${col * 100 / Math.max(1, CHARACTER_ORDER.length - 1)}%`);
+    av.style.setProperty('--hero-y', `${row * 100 / 3}%`);
+    $('petHeroRole').textContent = meta.role;
+    $('petHeroSpecies').textContent = meta.species;
+    $('petTreatIcon').textContent = th.treat;
+    $('petSignatureBtn').textContent = meta.signature;
+  }
   function renderPetCards() {
     for (const card of petCards) {
       const id = card.dataset.char;
@@ -2112,11 +2506,12 @@ import { CHARACTER_META, CHARACTER_ORDER } from '/assets/pet/pet_characters.js';
       card.querySelector('.pet-card-name').textContent = name;
       card.title = `${name} · ${meta.role}`;
     }
-    $('petSignatureBtn').textContent = (CHARACTER_META[curPetCfg.character] || CHARACTER_META.rongrong).signature;
+    syncPetHeroTheme();
   }
   renderPetCards();
   function renderPetSkins(charId, activeSkin) {
     const meta = CHARACTER_META[charId] || CHARACTER_META.rongrong;
+    const th = PET_THEMES[charId] || PET_THEMES.rongrong;
     const seg = $('petSkinSeg');
     const sel = activeSkin || curPetCfg.skins?.[charId] || meta.skins[0].id;
     if (seg.dataset.char === charId) {
@@ -2134,7 +2529,12 @@ import { CHARACTER_META, CHARACTER_ORDER } from '/assets/pet/pet_characters.js';
       btn.className = `seg-btn${id === sel ? ' active' : ''}`;
       btn.dataset.skin = id;
       btn.setAttribute('aria-pressed', String(id === sel));
-      btn.textContent = label;
+      const dot = document.createElement('span');
+      dot.className = 'skin-dot';
+      dot.style.background = th.skins[id] || th.accent;
+      const txt = document.createElement('span');
+      txt.textContent = label;
+      btn.append(dot, txt);
       btn.addEventListener('click', () => {
         curPetCfg.skins = { ...(curPetCfg.skins || {}), [charId]: id };
         renderPetSkins(charId, id);
@@ -2144,6 +2544,62 @@ import { CHARACTER_META, CHARACTER_ORDER } from '/assets/pet/pet_characters.js';
       seg.appendChild(btn);
     });
   }
+  function syncSizePresets(pct) {
+    document.querySelectorAll('#petSizePresets .pet-size-btn').forEach((btn) => {
+      btn.classList.toggle('active', Number(btn.dataset.scale) === pct);
+    });
+  }
+  function syncScenePresets(c) {
+    document.querySelectorAll('#petPresetBar .pet-preset-btn').forEach((btn) => {
+      const p = PET_PRESETS[btn.dataset.preset];
+      const match = p
+        && (c.display_mode || 'always') === p.display_mode
+        && (c.sound !== false) === p.sound
+        && (c.idle_fidgets !== false) === p.idle_fidgets
+        && Boolean(c.click_through) === p.click_through;
+      btn.classList.toggle('active', Boolean(match));
+    });
+  }
+  // Gesture popover toggle
+  const petHelpBtn = $('petHelpBtn');
+  const petHelpPop = $('petHelpPop');
+  function closePetHelp() {
+    petHelpPop.hidden = true;
+    petHelpBtn.setAttribute('aria-expanded', 'false');
+  }
+  petHelpBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const open = petHelpPop.hidden;
+    petHelpPop.hidden = !open;
+    petHelpBtn.setAttribute('aria-expanded', String(open));
+  });
+  document.addEventListener('click', (e) => {
+    if (!petHelpPop.hidden && !petHelpPop.contains(e.target) && e.target !== petHelpBtn) closePetHelp();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !petHelpPop.hidden) closePetHelp();
+  });
+  document.querySelectorAll('#petSizePresets .pet-size-btn').forEach((btn) => btn.addEventListener('click', () => {
+    const pct = Number(btn.dataset.scale || 100);
+    $('petScaleRange').value = String(pct);
+    $('petScaleLabel').textContent = `${pct}%`;
+    syncSizePresets(pct);
+    savePet({ scale: pct / 100 });
+  }));
+  document.querySelectorAll('#petPresetBar .pet-preset-btn').forEach((btn) => btn.addEventListener('click', () => {
+    const key = btn.dataset.preset;
+    const patch = PET_PRESETS[key];
+    if (!patch) return;
+    Object.assign(curPetCfg, patch);
+    syncScenePresets(curPetCfg);
+    document.querySelectorAll('#petModeSeg .seg-btn').forEach((x) => x.classList.toggle('active', x.dataset.dmode === patch.display_mode));
+    $('petSoundSwitch').setAttribute('aria-checked', String(patch.sound));
+    $('petIdleSwitch').setAttribute('aria-checked', String(patch.idle_fidgets));
+    $('petCtSwitch').setAttribute('aria-checked', String(patch.click_through));
+    savePet(patch);
+    const names = { lively: '已切换为「活泼陪伴」', quiet: '已切换为「安静办公」', focus: '已切换为「专注穿透」' };
+    showToast(names[key] || '已应用场景预设');
+  }));
   async function commitPetName(rawVal) {
     const charId = curPetCfg.character || 'rongrong';
     const clean = String(rawVal || '').trim().slice(0, 16);
@@ -2178,8 +2634,11 @@ import { CHARACTER_META, CHARACTER_ORDER } from '/assets/pet/pet_characters.js';
     const meta = CHARACTER_META[ch] || CHARACTER_META.rongrong;
     $('petNameInput').placeholder = `默认：${meta.defaultName}`;
     $('petNameInput').value = (curPetCfg.pet_names && curPetCfg.pet_names[ch]) || '';
-    $('petPetBtn').textContent = '摸一摸';
+    $('petPetBtn').textContent = '♥ 摸一摸';
     savePet({ character: ch });
+    if (curPetRenderer !== '3d') {
+      showToast('当前为 2D 兜底模式，无法切换 3D 伙伴，请重启 Studio 或检查 WebView2');
+    }
   }));
   $('petSignatureBtn').addEventListener('click', async () => {
     await petSave;
@@ -2188,6 +2647,24 @@ import { CHARACTER_META, CHARACTER_ORDER } from '/assets/pet/pet_characters.js';
       if (!res.ok) showToast('当前无法播放，请确认 3D 伙伴已显示');
     } catch (_) { showToast('暂时联系不上桌面伙伴，请重试'); }
   });
+  $('petTrickBtn').addEventListener('click', async () => {
+    await petSave;
+    try {
+      const res = await apiPost('/api/pet/action', { action: 'trick' });
+      if (!res.ok) showToast('当前无法播放，请确认 3D 伙伴已显示');
+    } catch (_) { showToast('暂时联系不上桌面伙伴，请重试'); }
+  });
+  $('petFireflyBtn').addEventListener('click', async () => {
+    await petSave;
+    try {
+      const res = await apiPost('/api/pet/action', { action: 'firefly' });
+      if (!res.ok) showToast('当前无法播放，请确认 3D 伙伴已显示');
+    } catch (_) { showToast('暂时联系不上桌面伙伴，请重试'); }
+  });
+  document.querySelectorAll('#petDblClickSeg .seg-btn').forEach((b) => b.addEventListener('click', () => {
+    document.querySelectorAll('#petDblClickSeg .seg-btn').forEach((x) => x.classList.toggle('active', x === b));
+    savePet({ double_click_action: b.dataset.dbl });
+  }));
   document.querySelectorAll('#petModeSeg .seg-btn').forEach((b) => b.addEventListener('click', () => {
     document.querySelectorAll('#petModeSeg .seg-btn').forEach((x) => x.classList.toggle('active', x === b));
     savePet({ display_mode: b.dataset.dmode });
@@ -2199,9 +2676,11 @@ import { CHARACTER_META, CHARACTER_ORDER } from '/assets/pet/pet_characters.js';
   $('petScaleRange').addEventListener('input', () => {
     const pct = Number($('petScaleRange').value || 100);
     $('petScaleLabel').textContent = `${pct}%`;
+    syncSizePresets(pct);
   });
   $('petScaleRange').addEventListener('change', () => {
     const pct = Number($('petScaleRange').value || 100);
+    syncSizePresets(pct);
     savePet({ scale: pct / 100 });
   });
   $('petResetPosBtn').addEventListener('click', async () => {
@@ -2224,9 +2703,13 @@ import { CHARACTER_META, CHARACTER_ORDER } from '/assets/pet/pet_characters.js';
     if (!pet || !pet.config) return;
     const c = pet.config;
     curPetCfg = c;
+    curPetRenderer = pet.renderer || 'gdip';
     const ch = c.character || 'rongrong';
     const meta = CHARACTER_META[ch] || CHARACTER_META.rongrong;
-    $('petSignatureBtn').disabled = c.enabled === false || pet.renderer !== '3d' || !pet.supported || pet.privacy || pet.fullscreen_paused;
+    const no3d = c.enabled === false || pet.renderer !== '3d' || !pet.supported || pet.privacy || pet.fullscreen_paused;
+    $('petSignatureBtn').disabled = no3d;
+    $('petTrickBtn').disabled = no3d;
+    $('petFireflyBtn').disabled = no3d;
     $('petEnabledSwitch').setAttribute('aria-checked', String(c.enabled !== false));
     $('petVoiceSwitch').setAttribute('aria-checked', String(c.on_voice !== false));
     $('petTypingSwitch').setAttribute('aria-checked', String(c.on_typing !== false));
@@ -2239,13 +2722,14 @@ import { CHARACTER_META, CHARACTER_ORDER } from '/assets/pet/pet_characters.js';
     $('petFullscreenSwitch').setAttribute('aria-checked', String(c.fullscreen_hide !== false));
     const treats = Number(pet.treats ?? c.treats ?? 0);
     $('petTreatCount').textContent = `${treats} / 9`;
+    $('petTreatBar').style.width = `${Math.max(0, Math.min(100, (treats / 9) * 100))}%`;
     $('petTreatDesc').textContent = treats >= 9
-      ? '罐子满啦，快喂它吃一份吧'
-      : `再敲 ${Number(pet.treat_left || 300)} 下键盘攒下一份 · 每 300 键一份`;
+      ? '罐子满啦，快喂一口吧'
+      : `再敲 ${Number(pet.treat_left || 300)} 键攒下一份`;
     $('petFeedBtn').disabled = treats <= 0;
     $('petHotkeyDesc').textContent = pet.hotkey_ok === false
-      ? 'Ctrl+Alt+P 已被其他软件占用，可用托盘菜单切换'
-      : '任意界面按 Ctrl+Alt+P 显示 / 隐藏，托盘菜单也可切换';
+      ? 'Ctrl+Alt+P 已被占用，可用托盘切换'
+      : 'Ctrl+Alt+P 显示 / 隐藏';
     renderPetCards();
     const activeSkin = (c.skins && c.skins[ch]) || (ch === 'rongrong' ? c.cat_skin : meta.skins[0].id);
     renderPetSkins(ch, activeSkin);
@@ -2256,14 +2740,21 @@ import { CHARACTER_META, CHARACTER_ORDER } from '/assets/pet/pet_characters.js';
         nameInput.value = (c.pet_names && c.pet_names[ch]) || '';
       }
     }
-    $('petPetBtn').textContent = '摸一摸';
+    $('petPetBtn').textContent = '♥ 摸一摸';
     document.querySelectorAll('#petModeSeg .seg-btn').forEach((x) => x.classList.toggle('active', x.dataset.dmode === (c.display_mode || 'always')));
+    document.querySelectorAll('#petDblClickSeg .seg-btn').forEach((x) => x.classList.toggle('active', x.dataset.dbl === (c.double_click_action || 'trick')));
     document.querySelectorAll('#petCornerSeg .seg-btn').forEach((x) => x.classList.toggle('active', x.dataset.corner === (c.corner || 'right')));
     const pct = Math.round((Number(c.scale) || 1.0) * 100);
     $('petScaleRange').value = String(pct);
     $('petScaleLabel').textContent = `${pct}%`;
-    const rendererTag = pet.renderer === '3d' ? '3D 渲染中' : '2D 兜底';
-    $('petDesc').textContent = pet.error ? `提示：${pet.error}` : (!pet.supported ? '仅支持 Windows' : `${rendererTag} · 支持摸头、拖拽、右键切角色`);
+    syncSizePresets(pct);
+    syncScenePresets(c);
+    const pill = $('petStatusPill');
+    const is3d = pet.renderer === '3d';
+    const isOff = c.enabled === false;
+    pill.className = `pet-status-pill${isOff ? ' off' : (!is3d || !pet.supported ? ' fallback' : '')}`;
+    pill.textContent = !pet.supported ? '仅支持 Windows' : (isOff ? '已隐藏' : (is3d ? '3D 渲染中' : '2D 兜底'));
+    $('petDesc').textContent = pet.error ? `提示：${pet.error}` : (!pet.supported ? '桌面宠物仅支持 Windows' : '点击卡片即可切换桌面伙伴 · 右键浮窗也能快速操作');
   }
 
   $('loopbackBtn').addEventListener('click', async () => {

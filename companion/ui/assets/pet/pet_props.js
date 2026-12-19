@@ -795,7 +795,7 @@ export class Desk3D {
 
     // ---- 1) Custom Sculpted 65% Mechanical Keyboard + Rotary Knob (facing the pet at z=0) ----
     this.deck = new THREE.Group();
-    this.deck.position.set(-0.22, 0.082, 0.90);
+    this.deck.position.set(-0.22, 0.082, 0.82);
     this.deck.rotation.set(0.20, -0.015, 0.0);
     this.group.add(this.deck);
 
@@ -934,8 +934,8 @@ export class Desk3D {
     this.knobGroup.add(knobDrum, knobIndicator);
     this.knobBase.add(knobCollar, this.knobGroup);
 
-    // ---- 2) Sculpted Ergonomic Wireless Pebble Mouse on Right (x ~ 0.90, z ~ 0.89) ----
-    this.mouseHome = new THREE.Vector3(0.90, 0.068, 0.89);
+    // ---- 2) Sculpted Ergonomic Wireless Pebble Mouse on Right (x ~ 0.78, z ~ 0.78) ----
+    this.mouseHome = new THREE.Vector3(0.78, 0.072, 0.78);
     this.mousePos = this.mouseHome.clone();
     this.mouseTarget = this.mouseHome.clone();
     this.mouseGroup = new THREE.Group();
@@ -1163,7 +1163,7 @@ export class Desk3D {
 export class StudioMic3D {
   constructor() {
     this.group = new THREE.Group();
-    this.group.position.set(0.98, 0.0, 0.60);
+    this.group.position.set(0.86, 0.0, 0.44);
     this._blend = 0;
 
     const slate = new THREE.MeshStandardMaterial({ color: '#262B36', roughness: 0.45, metalness: 0.45 });
@@ -1221,7 +1221,7 @@ export class StudioMic3D {
   }
 
   getHoldPoint(out = new THREE.Vector3()) {
-    out.set(-0.09, 0.50, 0.05);
+    out.set(-0.07, 0.52, 0.06);
     this.group.localToWorld(out);
     return out;
   }
@@ -1244,6 +1244,50 @@ export class StudioMic3D {
       } else {
         r.material.opacity = approach(r.material.opacity, 0, 10, dt);
       }
+    }
+  }
+}
+
+export class ListenHalo3D {
+  constructor() {
+    this.group = new THREE.Group();
+    this.group.position.set(0, 0.012, 0.08);
+    this.group.renderOrder = 2;
+    this.group.visible = false;
+    this._blend = 0;
+
+    this._mint = new THREE.Color('#4EDCA0');
+    this._warm = new THREE.Color('#F59E0B');
+    this.rings = [];
+    const geo = new THREE.RingGeometry(0.68, 0.725, 48);
+    for (let i = 0; i < 2; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: this._mint.clone(),
+        transparent: true,
+        opacity: 0,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.userData.phase = i * 0.5;
+      this.group.add(mesh);
+      this.rings.push(mesh);
+    }
+  }
+
+  update(blend, level, loud, dt) {
+    this._blend = approach(this._blend, blend, 10, dt);
+    this.group.visible = this._blend > 0.02;
+    if (!this.group.visible) return;
+    const warmAmt = smoothstep(0.25, 0.75, loud);
+    for (const r of this.rings) {
+      r.userData.phase = (r.userData.phase + dt * (0.65 + level * 0.75)) % 1.0;
+      const u = r.userData.phase;
+      const sc = mix(0.95, 1.42 + level * 0.28, u);
+      r.scale.setScalar(sc);
+      r.material.color.lerpColors(this._mint, this._warm, warmAmt);
+      r.material.opacity = Math.sin(u * Math.PI) * (0.22 + level * 0.34) * this._blend;
     }
   }
 }
@@ -1468,6 +1512,93 @@ function createParticleTexture(kind) {
     g.addColorStop(1, 'rgba(52,211,153,0)');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, 64, 64);
+  } else if (kind === 'sweat') {
+    ctx.fillStyle = '#7DD3FC';
+    ctx.beginPath();
+    ctx.moveTo(32, 8);
+    ctx.bezierCurveTo(48, 28, 49, 44, 32, 54);
+    ctx.bezierCurveTo(15, 44, 16, 28, 32, 8);
+    ctx.fill();
+    ctx.fillStyle = '#F0F9FF';
+    ctx.beginPath();
+    ctx.ellipse(27, 36, 4, 8, -0.22, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (kind === 'frost') {
+    ctx.strokeStyle = '#BAE6FD';
+    ctx.lineWidth = 4;
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(32, 32);
+      ctx.lineTo(32 + Math.cos(a) * 20, 32 + Math.sin(a) * 20);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.arc(32, 32, 5, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (kind === 'drop') {
+    ctx.fillStyle = '#A5F3FC';
+    ctx.beginPath();
+    ctx.arc(32, 34, 14, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.arc(27, 29, 5, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (kind === 'bubble') {
+    const g = ctx.createRadialGradient(24, 22, 3, 32, 32, 24);
+    g.addColorStop(0.0, 'rgba(255, 255, 255, 0.72)');
+    g.addColorStop(0.55, 'rgba(186, 230, 253, 0.24)');
+    g.addColorStop(0.84, 'rgba(196, 181, 253, 0.56)');
+    g.addColorStop(0.96, 'rgba(125, 211, 252, 0.85)');
+    g.addColorStop(1.0, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(32, 32, 24, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+    ctx.lineWidth = 3.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(32, 32, 16, Math.PI * 1.08, Math.PI * 1.48);
+    ctx.stroke();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.arc(43, 42, 3.0, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (kind === 'confetti') {
+    const pieces = [
+      [18, 22, 16, 8, -0.45, '#FF6B93'],
+      [44, 18, 12, 10, 0.55, '#FFD166'],
+      [34, 42, 15, 8, 0.28, '#38BDF8'],
+      [18, 46, 10, 10, -0.78, '#34D399'],
+    ];
+    for (const [px, py, pw, ph, rot, col] of pieces) {
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(rot);
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.roundRect(-pw * 0.5, -ph * 0.5, pw, ph, 2.5);
+      ctx.fill();
+      ctx.restore();
+    }
+  } else if (kind === 'snowball') {
+    const g = ctx.createRadialGradient(26, 25, 3, 32, 32, 23);
+    g.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
+    g.addColorStop(0.68, 'rgba(224, 242, 254, 0.96)');
+    g.addColorStop(0.90, 'rgba(186, 230, 253, 0.72)');
+    g.addColorStop(1.0, 'rgba(186, 230, 253, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(32, 32, 23, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+    ctx.beginPath();
+    ctx.arc(24, 24, 6.5, 0, Math.PI * 2);
+    ctx.fill();
   } else {
     ctx.fillStyle = '#FFFFFF';
     ctx.beginPath();
@@ -1525,6 +1656,11 @@ export class ParticlePool3D {
         continue;
       }
       if (p.kind === 'spark') p.vy -= 1.6 * dt;
+      if (p.kind === 'drop' || p.kind === 'sweat') p.vy -= 2.4 * dt;
+      if (p.kind === 'frost') {
+        p.sprite.material.rotation += dt * 1.6;
+        p.vx *= 0.98;
+      }
       if (p.kind === 'crumb') p.vy -= 3.2 * dt;
       if (p.kind === 'glint') p.sprite.material.rotation += dt * 2.4;
       p.sprite.position.x += p.vx * dt;
@@ -1904,10 +2040,10 @@ function buildFishTreat() {
   const gold = treatMat('#E9A855');
   const body = new THREE.Mesh(new THREE.SphereGeometry(1, 28, 18), gold);
   body.scale.set(0.15, 0.072, 0.042);
-  const tail = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.09, 3, 1), gold);
+  const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.07, 0.11, 12), gold);
   tail.rotation.z = Math.PI / 2;
   tail.scale.set(1, 1, 0.45);
-  tail.position.set(0.18, 0, 0);
+  tail.position.set(0.17, 0, 0);
   const belly = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 12), treatMat('#F8D9A0'));
   belly.scale.set(0.1, 0.035, 0.03);
   belly.position.set(-0.01, -0.03, 0.016);
@@ -2012,5 +2148,84 @@ export class Treat3D {
     this.variants[this.kind].visible = false;
     this.variants[k].visible = true;
     this.kind = k;
+  }
+}
+
+export class Firefly3D {
+  constructor() {
+    this.group = new THREE.Group();
+    this.group.visible = false;
+    this.group.renderOrder = 28;
+
+    const core = new THREE.Mesh(
+      new THREE.SphereGeometry(0.036, 14, 10),
+      new THREE.MeshBasicMaterial({ color: '#FFF3A1' }),
+    );
+    const haloTex = (() => {
+      const c = document.createElement('canvas');
+      c.width = 64;
+      c.height = 64;
+      const ctx = c.getContext('2d');
+      const g = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+      g.addColorStop(0, 'rgba(255, 246, 165, 0.92)');
+      g.addColorStop(0.42, 'rgba(255, 224, 102, 0.44)');
+      g.addColorStop(1, 'rgba(255, 224, 102, 0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 64, 64);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      return tex;
+    })();
+    const halo = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: haloTex,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+    );
+    halo.scale.setScalar(0.28);
+
+    const wingGeo = new THREE.CircleGeometry(0.038, 12);
+    wingGeo.scale(1.25, 0.72, 1);
+    const wingMat = new THREE.MeshBasicMaterial({
+      color: '#E6F7FF',
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.wings = [];
+    for (const s of [-1, 1]) {
+      const w = new THREE.Mesh(wingGeo, wingMat);
+      w.position.set(s * 0.036, 0.024, -0.008);
+      this.group.add(w);
+      this.wings.push({ mesh: w, s });
+    }
+    this.group.add(halo, core);
+    this._halo = halo;
+  }
+
+  update(t, dur, now) {
+    const u = clamp(t / Math.max(0.1, dur), 0, 1);
+    // Graceful figure-8 flight dipping cleanly to upper-right swat zone around u ≈ 0.52, then zipping up
+    const x = Math.sin(u * Math.PI * 2.2 - 0.5) * 0.68 * (1 - smoothstep(0.62, 1.0, u) * 0.20) + 0.42;
+    const swatDip = Math.exp(-Math.pow((u - 0.52) / 0.12, 2)) * 0.14;
+    const flyAway = smoothstep(0.58, 1.0, u) * 0.72;
+    const y = 1.66 + Math.sin(u * Math.PI * 4.0) * 0.14 - swatDip + flyAway;
+    const z = 0.64 + Math.cos(u * Math.PI * 2.0) * 0.08;
+    this.group.position.set(x, y, z);
+
+    const fade = smoothstep(0, 0.08, u) * (1 - smoothstep(0.86, 1.0, u));
+    this.group.scale.setScalar(Math.max(0.01, fade));
+    this._halo.material.opacity = 0.75 + 0.25 * Math.sin(now * 16);
+    const flap = Math.sin(now * 24 * Math.PI * 2) * 0.55;
+    for (const w of this.wings) {
+      w.mesh.rotation.z = w.s * (0.45 + flap);
+    }
+  }
+
+  getWorldPos(out = new THREE.Vector3()) {
+    return this.group.getWorldPosition(out);
   }
 }

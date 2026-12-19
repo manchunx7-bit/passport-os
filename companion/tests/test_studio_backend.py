@@ -31,7 +31,7 @@ from portrait_encoder import (
 )
 from studio_app import LOGO_ICO_PATH, StudioBackend, _save_window_screenshot, build_tray_icon_image, create_http_server
 from voice_auth import VoiceSession
-from voice_engine import TYPE_EVENT, VoiceEngine, compute_pcm_bars, decode_adpcm_block, upsample_16k_to_48k
+from voice_engine import TYPE_EVENT, VoiceEngine, compute_pcm_bars, decode_adpcm_block, resolve_key_spec, upsample_16k_to_48k
 
 
 class ScreenshotSaveTests(unittest.TestCase):
@@ -731,6 +731,7 @@ class VoiceAndHttpTests(unittest.TestCase):
                 ("/pet", b"AI Passport 3D Pet"),
                 ("/assets/vendor/three.module.min.js", b"WebGLRenderer"),
                 ("/assets/pet/pet_app.js", b"RongrongCat3D"),
+                ("/assets/pet/pet_behavior.js", b"PetBehavior"),
                 ("/assets/pet/pet_characters.js", b"CHARACTER_META"),
                 ("/assets/pet/portraits.webp", b"WEBP"),
                 ("/assets/pet/pet_plush.js", b"PlushFurSystem"),
@@ -739,6 +740,9 @@ class VoiceAndHttpTests(unittest.TestCase):
                 ("/assets/pet/char_rabbit.js", b"LopRabbit3D"),
                 ("/assets/pet/char_penguin.js", b"AuroraPenguin3D"),
                 ("/assets/pet/char_xiaozhi.js", b"XiaozhiBot3D"),
+                ("/assets/pet/char_redpanda.js", b"RedPanda3D"),
+                ("/assets/pet/char_duck.js", b"CallDuck3D"),
+                ("/assets/pet/char_ghost.js", b"JellyGhost3D"),
                 ("/assets/pet/pet_props.js", b"Desk3D"),
                 ("/assets/pet/pet_audio.js", b"PetAudio"),
             ):
@@ -776,6 +780,104 @@ class VoiceAndHttpTests(unittest.TestCase):
             srv.shutdown()
             srv.server_close()
             backend.stop()
+
+    def test_resolve_key_spec_supports_f13_to_f24(self) -> None:
+        expected_scans = [0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6A, 0x6B, 0x6C, 0x6D, 0x6E, 0x76]
+        for idx, scan in enumerate(expected_scans):
+            name = f"f{13 + idx}"
+            self.assertEqual(resolve_key_spec(name), [(name, 0x7C + idx, scan, False)])
+
+    def test_save_voice_config_validates_hotkey_key(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "studio-config.json"
+            with mock.patch("studio_app._config_path", return_value=path), mock.patch("voice_engine._VirtualCableSink"):
+                backend = StudioBackend(start_background=False)
+                try:
+                    ok_res = backend.save_voice_config({"hotkey_key": "f13", "hotkey_mode": "tap"})
+                    self.assertTrue(ok_res["ok"])
+                    self.assertEqual(ok_res["config"]["hotkey_key"], "f13")
+
+                    bad_res = backend.save_voice_config({"hotkey_key": "invalid-key", "hotkey_mode": "hold"})
+                    self.assertEqual(bad_res, {"ok": False, "error": "invalid_hotkey"})
+                    saved = json.loads(path.read_text(encoding="utf-8"))["voice"]
+                    self.assertEqual(saved["hotkey_key"], "f13")
+                    self.assertEqual(saved["hotkey_mode"], "tap")
+                    self.assertEqual(backend.voice.snapshot()["config"]["hotkey_key"], "f13")
+                finally:
+                    backend.stop()
+
+    def test_voice_engine_tap_hotkey_immediate_delayed_recording_and_stop(self) -> None:
+        sent: list[tuple[int, int, bool, bool]] = []
+
+        def fake_send(vk: int, scan: int, ext: bool, up: bool) -> None:
+            sent.append((vk, scan, ext, up))
+
+        with mock.patch("voice_engine._send_key_vk", side_effect=fake_send):
+            engine = VoiceEngine()
+            try:
+                engine.update_config({"hotkey_key": "f13", "hotkey_mode": "tap"})
+                self.assertEqual(engine.tap_hotkey(0.0), {"ok": True, "hotkey_key": "f13", "delay_sec": 0.0})
+                self.assertEqual(sent, [(0x7C, 0x64, False, False), (0x7C, 0x64, False, True)])
+
+                sent.clear()
+                engine._recording = True
+                self.assertEqual(engine.tap_hotkey(0.0), {"ok": False, "error": "recording_active"})
+                self.assertEqual(sent, [])
+                engine._recording = False
+
+                self.assertEqual(engine.tap_hotkey(0.05), {"ok": True, "hotkey_key": "f13", "delay_sec": 0.05})
+                deadline = threading.Event()
+                deadline.wait(0.25)
+                self.assertEqual(sent, [(0x7C, 0x64, False, False), (0x7C, 0x64, False, True)])
+
+                sent.clear()
+                self.assertEqual(engine.tap_hotkey(2.0), {"ok": True, "hotkey_key": "f13", "delay_sec": 2.0})
+                engine.stop()
+                self.assertIsNone(engine._test_tap_timer)
+                self.assertEqual(sent, [])
+            finally:
+                engine.stop()
+
+    def test_http_voice_hotkey_test_endpoint(self) -> None:
+        sent: list[tuple[int, int, bool, bool]] = []
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "studio-config.json"
+            with mock.patch("studio_app._config_path", return_value=path), \
+                 mock.patch("voice_engine._VirtualCableSink"), \
+                 mock.patch("voice_engine._send_key_vk", side_effect=lambda vk, scan, ext, up: sent.append((vk, scan, ext, up))):
+                backend = StudioBackend(start_background=False)
+                backend.save_voice_config({"hotkey_key": "f13"})
+                srv = create_http_server(backend, port=0)
+                port = srv.server_address[1]
+                th = threading.Thread(target=srv.serve_forever, daemon=True)
+                th.start()
+                try:
+                    req = urllib.request.Request(
+                        f"http://127.0.0.1:{port}/api/voice/hotkey-test",
+                        data=json.dumps({"delay_sec": 0}).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with urllib.request.urlopen(req, timeout=2.0) as resp:
+                        self.assertEqual(resp.status, 200)
+                        body = json.loads(resp.read().decode("utf-8"))
+                    self.assertEqual(body, {"ok": True, "hotkey_key": "f13", "delay_sec": 0.0})
+                    self.assertEqual(sent, [(0x7C, 0x64, False, False), (0x7C, 0x64, False, True)])
+
+                    for bad_payload in ({"delay_sec": "abc"}, {"delay_sec": -1}, {"delay_sec": 11}, {"delay_sec": True}):
+                        bad_req = urllib.request.Request(
+                            f"http://127.0.0.1:{port}/api/voice/hotkey-test",
+                            data=json.dumps(bad_payload).encode("utf-8"),
+                            headers={"Content-Type": "application/json"},
+                            method="POST",
+                        )
+                        with self.assertRaises(urllib.error.HTTPError) as ctx:
+                            urllib.request.urlopen(bad_req, timeout=2.0)
+                        self.assertEqual(ctx.exception.code, 400)
+                finally:
+                    srv.shutdown()
+                    srv.server_close()
+                    backend.stop()
 
 
 if __name__ == "__main__":
