@@ -1,6 +1,8 @@
-**[Download AI Passport Studio for Windows 10/11 (64-bit ZIP)](https://github.com/manchunx7-bit/passport-os/releases/download/studio-v1.0.0/AI-Passport-Studio-win64-portable.zip)** · [Launch and pair](#windows-companion-ai-passport-studio)
+**Download AI Passport Studio 1.0.0** · [Launch and pair](#desktop-companion-ai-passport-studio)
 
-Right-click the ZIP, choose **Extract All**, then open the extracted folder and double-click `AI-Passport-Studio.exe`. Launching Studio requires no Python installation or firmware flashing.
+**[Windows 10/11 · 64-bit](https://github.com/manchunx7-bit/passport-os/releases/download/studio-v1.0.0/AI-Passport-Studio-win64-portable.zip)** | **[Mac · Apple silicon (beta)](https://github.com/manchunx7-bit/passport-os/releases/download/studio-v1.0.0/AI-Passport-Studio-macOS-arm64.zip)** | **[Mac · Intel (beta)](https://github.com/manchunx7-bit/passport-os/releases/download/studio-v1.0.0/AI-Passport-Studio-macOS-x86_64.zip)**
+
+On a Mac, open the Apple menu and choose **About This Mac**. Choose Apple silicon for an Apple M-series chip or Intel for an Intel processor. Studio requires no Python installation or firmware flashing.
 
 > **🤖 Install device firmware with AI**: send this sentence to your AI coding agent (Claude Code / Codex / Cursor / Gemini CLI …). It will walk you through backup, download, flashing and Wi-Fi setup:
 >
@@ -19,13 +21,13 @@ Right-click the ZIP, choose **Extract All**, then open the extracted folder and 
 <p>
   <a href="https://github.com/manchunx7-bit/passport-os/releases/tag/v0.2.0-rc.76"><img src="https://img.shields.io/badge/Version-v0.2.0--rc.76-16a34a?style=flat-square" alt="Version v0.2.0-rc.76" /></a>
   <img src="https://img.shields.io/badge/Hardware-ESP32--C3%20%7C%208%20MB%20Flash-2563eb?style=flat-square" alt="ESP32-C3 8 MB Flash" />
-  <img src="https://img.shields.io/badge/Companion-Windows%2010%2F11-0891b2?style=flat-square" alt="Windows 10/11 Companion" />
+  <img src="https://img.shields.io/badge/Companion-Windows%20%2B%20macOS-0891b2?style=flat-square" alt="Windows and macOS companion" />
   <a href="../LICENSE"><img src="https://img.shields.io/badge/License-MIT-6b7280?style=flat-square" alt="License MIT" /></a>
 </p>
 
 [简体中文](../README.md) · **English**
 
-[At a Glance](#at-a-glance) · [Feature Tour](#feature-tour) · [Windows Companion](#windows-companion-ai-passport-studio) · [Install](#install) · [Build from Source](#build-from-source) · [Support](#support-the-project)
+[At a Glance](#at-a-glance) · [Feature Tour](#feature-tour) · [Desktop Companion](#desktop-companion-ai-passport-studio) · [Install](#install) · [Build from Source](#build-from-source) · [Support](#support-the-project)
 
 <br />
 
@@ -41,9 +43,9 @@ Passport OS is open-source firmware for **FoloToy AI Passport** (ESP32-C3, 8 MB 
 
 <div align="center">
 
-| 🏠 Home | 📱 16 apps | 🎨 5 themes | 🗣️ 28 voice tools | 💻 Windows companion |
+| 🏠 Home | 📱 16 apps | 🎨 5 themes | 🗣️ 28 voice tools | 💻 Windows and macOS companion |
 | :---: | :---: | :---: | :---: | :---: |
-| Clock · weather · portrait · cards | Voice · music · radio · productivity · games | Classic Green / Travel Instrument / Pixel White / Neon Dark / Obsidian Studio | Control the whole device by voice | Wireless mic · remote & sync · 3D desktop pets |
+| Clock · weather · portrait · cards | Voice · music · radio · productivity · games | Classic Green / Travel Instrument / Pixel White / Neon Dark / Obsidian Studio | Control the whole device by voice | Wireless mic · remote & sync · screen mirroring |
 
 </div>
 
@@ -210,13 +212,21 @@ Passport OS is open-source firmware for **FoloToy AI Passport** (ESP32-C3, 8 MB 
 
 </details>
 
-## Windows Companion: AI Passport Studio
+<a name="windows-companion-ai-passport-studio"></a>
 
-**[Download the portable Windows x64 ZIP](https://github.com/manchunx7-bit/passport-os/releases/download/studio-v1.0.0/AI-Passport-Studio-win64-portable.zip)** · [Studio 1.0.0 release](https://github.com/manchunx7-bit/passport-os/releases/tag/studio-v1.0.0) · [SHA-256 checksum](https://github.com/manchunx7-bit/passport-os/releases/download/studio-v1.0.0/AI-Passport-Studio-win64-portable.zip.sha256)
+## Desktop Companion AI Passport Studio
 
-1. **Download** the ZIP above on Windows 10/11. On the release page, choose `AI-Passport-Studio-win64-portable.zip` under **Assets**. Skip the `.bin` firmware files and source archives.
-2. **Launch**. Right-click the ZIP and choose **Extract All**. Open the extracted `AI-Passport-Studio` folder and double-click `AI-Passport-Studio.exe`. Keep the `_internal` folder next to the executable.
-3. **Pair**. Connect the PC and the device running Passport OS to the same Wi-Fi network. In Studio, click **开始配对** (Start pairing), enter the **6-digit code** shown on the device, then click **确认配对** (Confirm).
+| Download Studio 1.0.0 (ZIP) | Launch instructions | Checksum |
+| --- | --- | --- |
+| [Windows 10/11 · 64-bit](https://github.com/manchunx7-bit/passport-os/releases/download/studio-v1.0.0/AI-Passport-Studio-win64-portable.zip) | Choose **Extract All**, then open `AI-Passport-Studio.exe`. Keep the `_internal` folder beside it. | [SHA-256](https://github.com/manchunx7-bit/passport-os/releases/download/studio-v1.0.0/AI-Passport-Studio-win64-portable.zip.sha256) |
+| [Mac · Apple silicon (beta)](https://github.com/manchunx7-bit/passport-os/releases/download/studio-v1.0.0/AI-Passport-Studio-macOS-arm64.zip) | Unzip in Finder, drag AI Passport Studio to Applications, then open it. | [SHA-256](https://github.com/manchunx7-bit/passport-os/releases/download/studio-v1.0.0/AI-Passport-Studio-macOS-arm64.zip.sha256) |
+| [Mac · Intel (beta)](https://github.com/manchunx7-bit/passport-os/releases/download/studio-v1.0.0/AI-Passport-Studio-macOS-x86_64.zip) | Unzip in Finder, drag AI Passport Studio to Applications, then open it. | [SHA-256](https://github.com/manchunx7-bit/passport-os/releases/download/studio-v1.0.0/AI-Passport-Studio-macOS-x86_64.zip.sha256) |
+
+**On first launch**, allow local network access on your Mac. The beta lacks Apple Developer ID signing and notarization. If macOS cannot verify the developer, check the download source and checksum. Only if you trust the app, choose **Open Anyway** under **System Settings → Privacy & Security**.
+
+**To pair**, connect your computer and the device running Passport OS to the same Wi-Fi network. In Studio, click **开始配对** (Start pairing), enter the **6-digit code** shown on the device, then click **确认配对** (Confirm).
+
+The Mac beta has no desktop pets, tray icon, global shortcuts or automatic mic activation. Closing the window quits Studio. Install client updates manually from the [Studio release page](https://github.com/manchunx7-bit/passport-os/releases/tag/studio-v1.0.0). Pairing, audio and USB flashing on Mac still need testing with a physical Passport.
 
 <div align="center">
 <img src="assets/readme/studio.gif" width="760" alt="AI Passport Studio" />
@@ -224,10 +234,10 @@ Passport OS is open-source firmware for **FoloToy AI Passport** (ESP32-C3, 8 MB 
 
 - **Remote control & sync**: battery and signal trends (6 h / 24 h / 7 d), live screen mirror, app visibility, one-click Xiaozhi chats, and two-way sync for lists, reminders, Pomodoro, cards and portraits.
 - **Firmware backup & safe upgrade**: built-in 8 MB serial full-flash backup and safe `0x10000` app upgrade with automatic readback SHA256 verification.
-- **Wireless virtual microphone**: with [VB-CABLE](https://vb-audio.com/Cable/), hold a hotkey to use the device as a wireless PC mic; IME hotkeys for voice typing.
+- **Wireless microphone** on Windows uses [VB-CABLE](https://vb-audio.com/Cable/) and supports voice typing hotkeys. On Mac, install [BlackHole 2ch](https://github.com/ExistentialAudio/BlackHole), restart Studio, select BlackHole 2ch as the input in your calling app, then choose **随身语音 → 开启设备麦克风** in Studio.
 - **Light & dark appearance**.
 
-### 🐾 3D Desktop Pets
+### 🐾 3D Desktop Pets (Windows only)
 
 <div align="center">
 <img src="assets/readme/desktop-pets.gif" width="760" alt="3D desktop pets" />
@@ -257,7 +267,7 @@ See the [**Safe Flashing Guide**](safe-flashing.en.md) for full `esptool` comman
 
 ### Install the companion (optional)
 
-[Download the portable Windows ZIP](https://github.com/manchunx7-bit/passport-os/releases/download/studio-v1.0.0/AI-Passport-Studio-win64-portable.zip) · [Launch and pair](#windows-companion-ai-passport-studio)
+[Download for Windows or Mac and pair your device](#desktop-companion-ai-passport-studio)
 
 <details>
 <summary>For developers · Run Studio from source</summary>

@@ -1,6 +1,8 @@
-**[下载电脑伴侣 AI Passport Studio（Windows 10/11 64 位，ZIP）](https://github.com/manchunx7-bit/passport-os/releases/download/studio-v1.0.0/AI-Passport-Studio-win64-portable.zip)** · [启动与配对](#电脑伴侣-ai-passport-studio)
+**下载 AI Passport Studio 1.0.0 电脑伴侣** · [启动与配对](#电脑伴侣-ai-passport-studio)
 
-右键 ZIP 选择「全部解压」，打开解压后的文件夹，双击 `AI-Passport-Studio.exe`。无需安装 Python 或刷机。
+**[Windows 10/11 · 64 位](https://github.com/manchunx7-bit/passport-os/releases/download/studio-v1.0.0/AI-Passport-Studio-win64-portable.zip)**　|　**[Mac · Apple 芯片（测试版）](https://github.com/manchunx7-bit/passport-os/releases/download/studio-v1.0.0/AI-Passport-Studio-macOS-arm64.zip)**　|　**[Mac · Intel（测试版）](https://github.com/manchunx7-bit/passport-os/releases/download/studio-v1.0.0/AI-Passport-Studio-macOS-x86_64.zip)**
+
+Mac 用户打开苹果菜单 →「关于本机」。看到「芯片 Apple M…」选 Apple 芯片版，看到「处理器 Intel」选 Intel 版。安装电脑伴侣无需 Python 或刷机。
 
 > **🤖 AI 一键安装设备固件**：把下面这句话发给你的 AI 助手（Claude Code / Codex / Cursor / Gemini CLI 等），它会带你完成备份、下载、烧录和配网：
 >
@@ -19,7 +21,7 @@
 <p>
   <a href="https://github.com/manchunx7-bit/passport-os/releases/tag/v0.2.0-rc.76"><img src="https://img.shields.io/badge/Version-v0.2.0--rc.76-16a34a?style=flat-square" alt="Version v0.2.0-rc.76" /></a>
   <img src="https://img.shields.io/badge/Hardware-ESP32--C3%20%7C%208%20MB%20Flash-2563eb?style=flat-square" alt="ESP32-C3 8 MB Flash" />
-  <img src="https://img.shields.io/badge/Companion-Windows%2010%2F11-0891b2?style=flat-square" alt="Windows 10/11 Companion" />
+  <img src="https://img.shields.io/badge/Companion-Windows%20%2B%20macOS-0891b2?style=flat-square" alt="Windows 与 macOS 电脑伴侣" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-6b7280?style=flat-square" alt="License MIT" /></a>
 </p>
 
@@ -41,9 +43,9 @@ Passport OS 是专为 **FoloToy AI Passport**（ESP32-C3、8 MB Flash、无 PSRA
 
 <div align="center">
 
-| 🏠 首页底座 | 📱 16 款应用 | 🎨 5 套主题 | 🗣️ 28 项小智语音工具 | 💻 Windows 电脑伴侣 |
+| 🏠 首页底座 | 📱 16 款应用 | 🎨 5 套主题 | 🗣️ 28 项小智语音工具 | 💻 Windows 与 macOS 伴侣 |
 | :---: | :---: | :---: | :---: | :---: |
-| 时钟 · 天气 · 人像 · 名片 | 语音 · 音乐 · 电台 · 效率 · 游戏 | 经典绿 / 旅行仪器 / 像素白 / 霓虹黑 / 曜石工坊 | 一句话操控整台设备 | 无线麦 · 遥控同步 · 3D 桌宠 |
+| 时钟 · 天气 · 人像 · 名片 | 语音 · 音乐 · 电台 · 效率 · 游戏 | 经典绿 / 旅行仪器 / 像素白 / 霓虹黑 / 曜石工坊 | 一句话操控整台设备 | 无线麦 · 遥控同步 · 屏幕镜像 |
 
 </div>
 
@@ -212,11 +214,17 @@ Passport OS 是专为 **FoloToy AI Passport**（ESP32-C3、8 MB Flash、无 PSRA
 
 ## 电脑伴侣 AI Passport Studio
 
-**[下载 Windows 64 位免安装包](https://github.com/manchunx7-bit/passport-os/releases/download/studio-v1.0.0/AI-Passport-Studio-win64-portable.zip)** · [Studio 1.0.0 发布页](https://github.com/manchunx7-bit/passport-os/releases/tag/studio-v1.0.0) · [SHA-256 校验文件](https://github.com/manchunx7-bit/passport-os/releases/download/studio-v1.0.0/AI-Passport-Studio-win64-portable.zip.sha256)
+| 下载 Studio 1.0.0（ZIP） | 启动方法 | 校验文件 |
+| --- | --- | --- |
+| [Windows 10/11 · 64 位](https://github.com/manchunx7-bit/passport-os/releases/download/studio-v1.0.0/AI-Passport-Studio-win64-portable.zip) | 右键选择「全部解压」，双击 `AI-Passport-Studio.exe`，保留同目录的 `_internal` 文件夹。 | [SHA-256](https://github.com/manchunx7-bit/passport-os/releases/download/studio-v1.0.0/AI-Passport-Studio-win64-portable.zip.sha256) |
+| [Mac · Apple 芯片测试版](https://github.com/manchunx7-bit/passport-os/releases/download/studio-v1.0.0/AI-Passport-Studio-macOS-arm64.zip) | 用访达解压，将 AI Passport Studio 拖到「应用程序」后打开。 | [SHA-256](https://github.com/manchunx7-bit/passport-os/releases/download/studio-v1.0.0/AI-Passport-Studio-macOS-arm64.zip.sha256) |
+| [Mac · Intel 测试版](https://github.com/manchunx7-bit/passport-os/releases/download/studio-v1.0.0/AI-Passport-Studio-macOS-x86_64.zip) | 用访达解压，将 AI Passport Studio 拖到「应用程序」后打开。 | [SHA-256](https://github.com/manchunx7-bit/passport-os/releases/download/studio-v1.0.0/AI-Passport-Studio-macOS-x86_64.zip.sha256) |
 
-1. **下载**。在 Windows 10/11 电脑上点击上方链接。若从发布页下载，在 **Assets** 中选择 `AI-Passport-Studio-win64-portable.zip`。跳过设备固件 `.bin` 和源码包 `Source code`。
-2. **启动**。右键 ZIP 选择「全部解压」，打开 `AI-Passport-Studio` 文件夹，双击 `AI-Passport-Studio.exe`。请保留同目录的 `_internal` 文件夹。
-3. **配对**。让电脑和已运行 Passport OS 的设备连接同一 Wi-Fi。在 Studio 中点「开始配对」，输入设备屏幕上的 **6 位配对码**，再点「确认配对」。
+**首次在 Mac 上打开**时请允许访问本地网络。测试版尚未经过 Apple 开发者 ID 签名和公证。若系统无法验证开发者，请先核对来源和校验值，确认可信后在「系统设置 → 隐私与安全性」中选择「仍要打开」。
+
+**配对**时让电脑和已运行 Passport OS 的设备连接同一 Wi-Fi。在 Studio 中点「开始配对」，输入设备屏幕上的 **6 位配对码**，再点「确认配对」。
+
+Mac 测试版暂不支持桌宠、系统托盘、全局快捷键和自动唤醒收音。关闭窗口会退出伴侣。客户端请从 [Studio 发布页](https://github.com/manchunx7-bit/passport-os/releases/tag/studio-v1.0.0) 手动下载安装。Mac 上的实机配对、语音和 USB 刷写仍待验证。
 
 <div align="center">
 <img src="docs/assets/readme/studio.gif" width="760" alt="AI Passport Studio 界面" />
@@ -224,10 +232,10 @@ Passport OS 是专为 **FoloToy AI Passport**（ESP32-C3、8 MB Flash、无 PSRA
 
 - **设备遥控与同步**：电量与信号趋势（6 h / 24 h / 7 d）、设备画面镜像、显隐应用、一键发起小智对话，与设备双向同步清单、提醒、番茄钟与名片头像。
 - **固件备份与安全升级**：内置 8 MB 串口整片备份与 `0x10000` 安全升级（升级前自动备份并读回校验 SHA256，防止误刷变砖）。
-- **无线虚拟麦克风**：配合 [VB-CABLE](https://vb-audio.com/Cable/) 虚拟声卡，按住热键即可把设备当作电脑无线麦；支持输入法热键与语音打字。
+- **无线麦克风**在 Windows 上搭配 [VB-CABLE](https://vb-audio.com/Cable/) 使用，支持热键和语音打字。在 Mac 上安装 [BlackHole 2ch](https://github.com/ExistentialAudio/BlackHole) 后重启 Studio，在通话软件中选择 BlackHole 2ch 作为输入，再到「随身语音」点「开启设备麦克风」。
 - **深浅色外观**：跟随喜好切换浅色 / 深色界面。
 
-### 🐾 3D 桌面宠物
+### 🐾 3D 桌面宠物（仅 Windows）
 
 <div align="center">
 <img src="docs/assets/readme/desktop-pets.gif" width="760" alt="3D 桌面宠物：绒绒、豆柴、棉棉、极光、小智" />
@@ -257,7 +265,7 @@ Passport OS 是专为 **FoloToy AI Passport**（ESP32-C3、8 MB Flash、无 PSRA
 
 ### 安装电脑伴侣（可选）
 
-[直接下载 Windows 免安装包](https://github.com/manchunx7-bit/passport-os/releases/download/studio-v1.0.0/AI-Passport-Studio-win64-portable.zip) · [查看启动与配对步骤](#电脑伴侣-ai-passport-studio)
+[下载 Windows 或 Mac 版并查看配对步骤](#电脑伴侣-ai-passport-studio)
 
 <details>
 <summary>开发者选项 · 从源码运行电脑伴侣</summary>
