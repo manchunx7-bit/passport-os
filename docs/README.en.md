@@ -1,4 +1,4 @@
-**[Download AI Passport Studio for Windows 10/11 (64-bit ZIP, about 32 MB)](https://github.com/manchunx7-bit/passport-os/releases/download/v0.2.0-rc.74/AI-Passport-Studio-win64-portable.zip)** · [Launch and pair](#windows-companion-ai-passport-studio)
+**[Download AI Passport Studio for Windows 10/11 (64-bit ZIP)](https://github.com/manchunx7-bit/passport-os/releases/download/studio-v1.0.0/AI-Passport-Studio-win64-portable.zip)** · [Launch and pair](#windows-companion-ai-passport-studio)
 
 Right-click the ZIP, choose **Extract All**, then open the extracted folder and double-click `AI-Passport-Studio.exe`. Launching Studio requires no Python installation or firmware flashing.
 
@@ -49,7 +49,7 @@ Passport OS is open-source firmware for **FoloToy AI Passport** (ESP32-C3, 8 MB 
 
 > **[v0.2.0-rc.76 pre-release](https://github.com/manchunx7-bit/passport-os/releases/tag/v0.2.0-rc.76)** · [Simplified Chinese](https://github.com/manchunx7-bit/passport-os/releases/download/v0.2.0-rc.76/FoloToy-AI-Passport-v0.2.0-rc.76-app.bin) · [Traditional Chinese](https://github.com/manchunx7-bit/passport-os/releases/download/v0.2.0-rc.76/FoloToy-AI-Passport-v0.2.0-rc.76-zh-TW-app.bin)
 >
-> For existing Passport OS devices, use the app image at `0x10000`. Studio online updates use Simplified Chinese. To use Traditional Chinese, select the local `zh-TW-app.bin` file in Studio. The release also includes full images for first installation.
+> For existing Passport OS devices, use the app image at `0x10000`. Connect over USB and open Update Center in Studio 1.0.0. For rc.76, select Simplified or Traditional Chinese manually and check the serial port before upgrading. The release also includes full images for first installation.
 
 ## At a Glance
 
@@ -212,7 +212,7 @@ Passport OS is open-source firmware for **FoloToy AI Passport** (ESP32-C3, 8 MB 
 
 ## Windows Companion: AI Passport Studio
 
-**[Download the portable Windows x64 ZIP](https://github.com/manchunx7-bit/passport-os/releases/download/v0.2.0-rc.74/AI-Passport-Studio-win64-portable.zip)** · [rc.74 pre-release](https://github.com/manchunx7-bit/passport-os/releases/tag/v0.2.0-rc.74) · [SHA-256 checksum](https://github.com/manchunx7-bit/passport-os/releases/download/v0.2.0-rc.74/AI-Passport-Studio-win64-portable.zip.sha256)
+**[Download the portable Windows x64 ZIP](https://github.com/manchunx7-bit/passport-os/releases/download/studio-v1.0.0/AI-Passport-Studio-win64-portable.zip)** · [Studio 1.0.0 release](https://github.com/manchunx7-bit/passport-os/releases/tag/studio-v1.0.0) · [SHA-256 checksum](https://github.com/manchunx7-bit/passport-os/releases/download/studio-v1.0.0/AI-Passport-Studio-win64-portable.zip.sha256)
 
 1. **Download** the ZIP above on Windows 10/11. On the release page, choose `AI-Passport-Studio-win64-portable.zip` under **Assets**. Skip the `.bin` firmware files and source archives.
 2. **Launch**. Right-click the ZIP and choose **Extract All**. Open the extracted `AI-Passport-Studio` folder and double-click `AI-Passport-Studio.exe`. Keep the `_internal` folder next to the executable.
@@ -257,7 +257,7 @@ See the [**Safe Flashing Guide**](safe-flashing.en.md) for full `esptool` comman
 
 ### Install the companion (optional)
 
-[Download the portable Windows ZIP](https://github.com/manchunx7-bit/passport-os/releases/download/v0.2.0-rc.74/AI-Passport-Studio-win64-portable.zip) · [Launch and pair](#windows-companion-ai-passport-studio)
+[Download the portable Windows ZIP](https://github.com/manchunx7-bit/passport-os/releases/download/studio-v1.0.0/AI-Passport-Studio-win64-portable.zip) · [Launch and pair](#windows-companion-ai-passport-studio)
 
 <details>
 <summary>For developers · Run Studio from source</summary>

@@ -1,6 +1,6 @@
 # 当前状态
 
-Studio 1.0.0 更新中心（本地，未发布）。启动及每 6 小时检查 GitHub Releases，托盘和侧栏分别提示客户端、固件更新。旧客户端需首次手动安装新版便携包。发布客户端时递增 `companion/studio_version.py` 中的三段版本号，可单独打 `studio-v1.0.1` 等标签，也可随固件标签发布。Windows 构建自动附加 ZIP、ZIP.sha256 和 `studio-win64.json`，三者应来自同一构建。客户端自动替换要求程序目录中只有 EXE 和 _internal。固件标签 `v<PROJECT_VER>` 触发双语构建，生成两种语言的版本化 app、full 和 SHA256.txt。已发布 rc.76 未报告语言，在线升级时手选简繁。后续固件通过 `fw_locale` 报告语言。
+Studio 1.0.0 更新中心（发布标签 `studio-v1.0.0`）。启动及每 6 小时检查 GitHub Releases，托盘和侧栏分别提示客户端、固件更新。旧客户端需首次手动安装新版便携包。发布客户端时递增 `companion/studio_version.py` 中的三段版本号，可单独打 `studio-v1.0.1` 等标签，也可随固件标签发布。Windows 构建自动附加 ZIP、ZIP.sha256 和 `studio-win64.json`，三者应来自同一构建。客户端自动替换要求程序目录中只有 EXE 和 _internal。固件标签 `v<PROJECT_VER>` 触发双语构建，生成两种语言的版本化 app、full 和 SHA256.txt。已发布 rc.76 未报告语言，在线升级时手选简繁。后续固件通过 `fw_locale` 报告语言。
 
 本次 Studio 151 项测试、主机回归、简繁 ESP-IDF 5.5.3 构建、布局和 SRAM 检查通过。未替换当前运行的 Studio，未烧录设备。
 

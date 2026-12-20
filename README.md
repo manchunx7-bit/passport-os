@@ -1,4 +1,4 @@
-**[下载电脑伴侣 AI Passport Studio（Windows 10/11 64 位，ZIP，约 32 MB）](https://github.com/manchunx7-bit/passport-os/releases/download/v0.2.0-rc.74/AI-Passport-Studio-win64-portable.zip)** · [启动与配对](#电脑伴侣-ai-passport-studio)
+**[下载电脑伴侣 AI Passport Studio（Windows 10/11 64 位，ZIP）](https://github.com/manchunx7-bit/passport-os/releases/download/studio-v1.0.0/AI-Passport-Studio-win64-portable.zip)** · [启动与配对](#电脑伴侣-ai-passport-studio)
 
 右键 ZIP 选择「全部解压」，打开解压后的文件夹，双击 `AI-Passport-Studio.exe`。无需安装 Python 或刷机。
 
@@ -49,7 +49,7 @@ Passport OS 是专为 **FoloToy AI Passport**（ESP32-C3、8 MB Flash、无 PSRA
 
 > **[v0.2.0-rc.76 预发布](https://github.com/manchunx7-bit/passport-os/releases/tag/v0.2.0-rc.76)** · [简体中文升级固件](https://github.com/manchunx7-bit/passport-os/releases/download/v0.2.0-rc.76/FoloToy-AI-Passport-v0.2.0-rc.76-app.bin) · [繁體中文升級韌體](https://github.com/manchunx7-bit/passport-os/releases/download/v0.2.0-rc.76/FoloToy-AI-Passport-v0.2.0-rc.76-zh-TW-app.bin)
 >
-> 已安装 Passport OS 的设备请用应用镜像升级，写入 `0x10000`。Studio 在线升级默认简体。使用繁體版時，請在 Studio 的韌體升級頁手動選取檔名以 `zh-TW-app.bin` 結尾的本機檔案。首次安装请查看预发布页的完整镜像。
+> 已安装 Passport OS 的设备请用应用镜像升级，写入 `0x10000`。打开 Studio 1.0.0「更新中心」，通过 USB 连接设备。在 rc.76 上请手动选择「简体中文」或「繁體中文」，核对串口后再升级。首次安装请查看预发布页的完整镜像。
 
 ## 功能一览
 
@@ -212,7 +212,7 @@ Passport OS 是专为 **FoloToy AI Passport**（ESP32-C3、8 MB Flash、无 PSRA
 
 ## 电脑伴侣 AI Passport Studio
 
-**[下载 Windows 64 位免安装包](https://github.com/manchunx7-bit/passport-os/releases/download/v0.2.0-rc.74/AI-Passport-Studio-win64-portable.zip)** · [rc.74 预发布页](https://github.com/manchunx7-bit/passport-os/releases/tag/v0.2.0-rc.74) · [SHA-256 校验文件](https://github.com/manchunx7-bit/passport-os/releases/download/v0.2.0-rc.74/AI-Passport-Studio-win64-portable.zip.sha256)
+**[下载 Windows 64 位免安装包](https://github.com/manchunx7-bit/passport-os/releases/download/studio-v1.0.0/AI-Passport-Studio-win64-portable.zip)** · [Studio 1.0.0 发布页](https://github.com/manchunx7-bit/passport-os/releases/tag/studio-v1.0.0) · [SHA-256 校验文件](https://github.com/manchunx7-bit/passport-os/releases/download/studio-v1.0.0/AI-Passport-Studio-win64-portable.zip.sha256)
 
 1. **下载**。在 Windows 10/11 电脑上点击上方链接。若从发布页下载，在 **Assets** 中选择 `AI-Passport-Studio-win64-portable.zip`。跳过设备固件 `.bin` 和源码包 `Source code`。
 2. **启动**。右键 ZIP 选择「全部解压」，打开 `AI-Passport-Studio` 文件夹，双击 `AI-Passport-Studio.exe`。请保留同目录的 `_internal` 文件夹。
@@ -257,7 +257,7 @@ Passport OS 是专为 **FoloToy AI Passport**（ESP32-C3、8 MB Flash、无 PSRA
 
 ### 安装电脑伴侣（可选）
 
-[直接下载 Windows 免安装包](https://github.com/manchunx7-bit/passport-os/releases/download/v0.2.0-rc.74/AI-Passport-Studio-win64-portable.zip) · [查看启动与配对步骤](#电脑伴侣-ai-passport-studio)
+[直接下载 Windows 免安装包](https://github.com/manchunx7-bit/passport-os/releases/download/studio-v1.0.0/AI-Passport-Studio-win64-portable.zip) · [查看启动与配对步骤](#电脑伴侣-ai-passport-studio)
 
 <details>
 <summary>开发者选项 · 从源码运行电脑伴侣</summary>
