@@ -1,9 +1,13 @@
 # -*- mode: python ; coding: utf-8 -*-
 from pathlib import Path
+import runpy
+from PyInstaller.utils.win32.versioninfo import VSVersionInfo, FixedFileInfo, StringFileInfo, StringTable, StringStruct
 from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_submodules
 
 spec_dir = Path(SPECPATH).resolve()
 companion_dir = spec_dir.parent
+version = runpy.run_path(str(companion_dir / "studio_version.py"))["STUDIO_VERSION"]
+numbers = tuple(map(int, version.split("."))) + (0,)
 
 datas = [(str(companion_dir / "ui"), "ui")]
 binaries = []
@@ -62,6 +66,10 @@ exe = EXE(
     strip=False,
     upx=False,
     console=False,
+    version=VSVersionInfo(ffi=FixedFileInfo(filevers=numbers, prodvers=numbers),
+                          kids=[StringFileInfo([StringTable("040904B0", [
+                              StringStruct("ProductName", "AI Passport Studio"),
+                              StringStruct("FileVersion", version), StringStruct("ProductVersion", version)])])]),
     icon=str(companion_dir / "ui" / "assets" / "logo.ico"),
 )
 coll = COLLECT(

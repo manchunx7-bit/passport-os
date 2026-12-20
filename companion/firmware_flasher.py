@@ -254,6 +254,7 @@ class FirmwareFlasher:
         self._cached_v5: bool | None = None
 
         self._running = False
+        self._studio_updating = False
         self._state = "idle"  # idle | running | done | error | cancelled
         self._operation = ""  # backup | upgrade | full_flash
         self._phase = ""
@@ -493,12 +494,19 @@ class FirmwareFlasher:
                 self._verified_sha256 = actual_sha
             self._append_log(f"读回校验一致：SHA256 {actual_sha}")
 
+    def reserve_for_studio(self, reserve: bool) -> bool:
+        with self._lock:
+            if reserve and (self._running or self._studio_updating):
+                return False
+            self._studio_updating = reserve
+            return True
+
     def _launch(self, operation: str, port: str, worker: Callable[[], None]) -> dict[str, Any]:
         clean_port = str(port or "").strip()
         if not clean_port:
             return {"ok": False, "error": "missing_port", "message": "请先选择设备串口。"}
         with self._lock:
-            if self._running:
+            if self._running or self._studio_updating:
                 return {"ok": False, "error": "busy", "message": "已有串口任务正在执行，请等待完成或先取消。"}
             self._running = True
             self._cancel_requested = False
@@ -595,14 +603,16 @@ class FirmwareFlasher:
         downloader: Callable[..., Path] | None = None,
         download_dir: Path | None = None,
         expected_sha256: str | None = None,
+        locale: str = "zh-CN",
+        current_version: str = "",
     ) -> dict[str, Any]:
         """Download the newest GitHub release app image, then run the safe app-only upgrade."""
-        from firmware_update import download_app_image, release_status
+        from firmware_update import download_app_image, release_status, is_newer
 
         def find():
             if release_finder:
                 return release_finder()
-            result = release_status()
+            result = release_status(channel=locale, live=True)
             if not result["ok"]:
                 raise ValueError("暂时无法确认固件版本，请重新检查更新。")
             return result["release"]
@@ -617,6 +627,8 @@ class FirmwareFlasher:
                 raise ValueError("固件版本已变化，请重新检查更新并确认。")
             if not info:
                 raise ValueError("GitHub 上没有找到可用的应用固件（*-app.bin）")
+            if is_newer(current_version, info["version"]):
+                raise ValueError("当前设备版本较新，已阻止在线降级。")
             with self._lock:
                 self._target_version = info["version"]
             self._append_log(f"最新版本 {info['version']}：{info['asset_name']}（{info['size']:,} B）")

@@ -43,7 +43,8 @@ run_firmware_checks() (
     SDKCONFIG_DEFAULTS="${repo_root}/sdkconfig.defaults" \
         idf.py -B "${validation_build_dir}" \
         -D "SDKCONFIG=${validation_build_dir}/sdkconfig" \
-        -D PASSPORT_PUBLIC_RELEASE=ON -D PASSPORT_MUSE_USE_JOLLYBOT=ON build
+        -D PASSPORT_PUBLIC_RELEASE=ON -D PASSPORT_MUSE_USE_JOLLYBOT=ON \
+        -D "PASSPORT_LOCALE=${PASSPORT_LOCALE:-zh-CN}" build
     idf.py -B "${validation_build_dir}" merge-bin \
         -o "${validation_build_dir}/FoloToy-AI-Passport-full.bin"
     python3 tools/verify_firmware.py "${validation_build_dir}" --public
@@ -51,6 +52,17 @@ run_firmware_checks() (
         (cd "${validation_build_dir}" && sha256sum "$image" > "$image.sha256")
     done
     mkdir -p "${repo_root}/build/verified-firmware"
+    local version suffix=""
+    version="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["project_version"])' "${validation_build_dir}/project_description.json")"
+    if [[ "${PASSPORT_LOCALE:-zh-CN}" == zh-TW ]]; then suffix="-zh-TW"; fi
+    for kind in app full; do
+        image=passport-os.bin
+        if [[ "$kind" == full ]]; then image=FoloToy-AI-Passport-full.bin; fi
+        install -m 0644 "${validation_build_dir}/$image" \
+            "${repo_root}/build/verified-firmware/FoloToy-AI-Passport-v${version}${suffix}-$kind.bin"
+    done
+    (cd "${repo_root}/build/verified-firmware" && sha256sum FoloToy-AI-Passport-v*.bin > SHA256.txt)
+    if [[ -n "$suffix" ]]; then return 0; fi
     for image in FoloToy-AI-Passport-full.bin passport-os.bin; do
         install -m 0644 "${validation_build_dir}/$image" "${validation_build_dir}/$image.sha256" \
             "${repo_root}/build/verified-firmware/"

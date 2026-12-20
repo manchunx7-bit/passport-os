@@ -299,6 +299,7 @@ void handle_public_discover(const cJSON *root, const cJSON *id_item,
     cJSON *rep = make_reply_base(id_item, true);
     if (!rep) return;
     cJSON_AddStringToObject(rep, "fw", esp_app_get_description()->version);
+    cJSON_AddStringToObject(rep, "fw_locale", PASSPORT_LOCALE_CODE);
     cJSON_AddStringToObject(rep, "ip", WifiManager::GetInstance().GetIpAddress().c_str());
     add_auth_identity(rep);
     uint8_t cid[companion_auth::kCidBytes];
@@ -325,6 +326,7 @@ void handle_status_or_discover(const cJSON *root, const cJSON *id_item,
     }
     auto &wifi = WifiManager::GetInstance();
     cJSON_AddStringToObject(rep, "fw", esp_app_get_description()->version);
+    cJSON_AddStringToObject(rep, "fw_locale", PASSPORT_LOCALE_CODE);
     add_auth_identity(rep);
     cJSON_AddBoolToObject(rep, "known", true);
     cJSON_AddBoolToObject(rep, "qq_music", true);

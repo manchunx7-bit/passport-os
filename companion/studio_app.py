@@ -25,6 +25,8 @@ from mic_monitor import WindowsMicMonitor, list_capture_devices, set_default_cap
 from pairing import PairingStore
 from qqmusic_device import open_music_page
 from telemetry import DeviceTelemetry
+from firmware_update import LOCALES
+from update_center import UpdateCenter, STUDIO_VERSION
 from desktop_pet import DesktopPet
 from muse_hub import (
     MuseProxyMonitor,
@@ -255,6 +257,7 @@ class StudioBackend:
             upstream_port=int(self.cfg.get("upstream_port") or 7897),
         )
         self.flasher = FirmwareFlasher()
+        self.updates = UpdateCenter(self.device, self.flasher)
         self._last_auto_ip = ""
         self._auto_lock = threading.Lock()
         self._auto_stop = False
@@ -407,6 +410,8 @@ class StudioBackend:
         return bool(port and port in probe_local_proxy_ports(port))
 
     def stop(self) -> None:
+        self.updates.stop.set()
+        self.updates.wake.set()
         self._auto_stop = True
         self._auto_wake.set()
         self._muse_sync_stop.set()
@@ -711,6 +716,7 @@ class StudioBackend:
             "telemetry": self.telemetry.summary(),
             "pet": self.pet.snapshot(),
             "firmware": self.flasher.snapshot(),
+            "updates": self.updates.snapshot(dev),
         }
 
     def set_speaker(self, *, level: int | None = None, muted: bool | None = None) -> dict[str, Any]:
@@ -1125,6 +1131,16 @@ def create_http_server(
                 self._send_json(400, {"ok": False, "error": "bad_json"})
                 return
 
+            if parsed.path == "/api/updates/check":
+                if not backend.updates.checking:
+                    backend.updates.wake.set()
+                self._send_json(200, {"ok": True})
+                return
+
+            if parsed.path == "/api/updates/install":
+                self._send_json(200, backend.updates.install(body))
+                return
+
             if parsed.path == "/api/remote/mute":
                 if type(body.get("muted")) is not bool:
                     self._send_json(400, {"ok": False, "error": "bad_args"})
@@ -1346,11 +1362,20 @@ def create_http_server(
                 return
 
             if parsed.path == "/api/firmware/online-upgrade":
+                dev = backend.device.snapshot()
+                status = dev.get("status", {}) if dev.get("online") else {}
+                locale = body.get("locale")
+                if (locale not in LOCALES or body.get("confirmed") is not True
+                        or (status.get("fw_locale") in LOCALES and status["fw_locale"] != locale)):
+                    self._send_json(200, {"ok": False, "message": "请重新确认设备和固件语言。"})
+                    return
                 self._send_json(200, backend.flasher.start_online_upgrade(
                     str(body.get("port") or ""),
                     str(body.get("backup_dir") or "").strip() or None,
                     skip_backup=bool(body.get("skip_backup", False)),
                     expected_sha256=str(body.get("sha256") or ""),
+                    locale=locale,
+                    current_version=status.get("fw", ""),
                 ))
                 return
 
@@ -1468,6 +1493,8 @@ def run_desktop_app(port: int = 0, browser_only: bool = False, headless_check: b
     if headless_check:
         import urllib.request
 
+        if os.environ.get("PASSPORT_CHECK_VERSION", STUDIO_VERSION) != STUDIO_VERSION:
+            return 1
         with urllib.request.urlopen(f"{url}api/state", timeout=2.0) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         assert "device" in data and "voice" in data and "muse_monitor" in data
@@ -1481,6 +1508,7 @@ def run_desktop_app(port: int = 0, browser_only: bool = False, headless_check: b
         os._exit(0)
 
     if browser_only:
+        backend.updates.start()
         print(f"AI Passport Studio 已在浏览器模式运行: {url}")
         webbrowser.open(url)
         try:
@@ -1591,6 +1619,12 @@ def run_desktop_app(port: int = 0, browser_only: bool = False, headless_check: b
         return True
 
     window.events.closing += _on_closing
+    marker = os.environ.pop("PASSPORT_UPDATE_MARKER", "")
+    if marker:
+        def _confirm_update():
+            if window.evaluate_js("typeof openUpdates === 'function'"):
+                Path(marker).write_text(STUDIO_VERSION, encoding="ascii")
+        window.events.loaded += _confirm_update
 
     def _tray_open(icon, item):
         win_state["visible"] = True
@@ -1608,6 +1642,10 @@ def run_desktop_app(port: int = 0, browser_only: bool = False, headless_check: b
             pass
 
     backend.pet.set_open_settings_cb(_open_pet_settings)
+
+    def _open_updates(section="studio"):
+        _tray_open(None, None)
+        window.evaluate_js(f"openUpdates({json.dumps(section)})")
 
     def _tray_mute(icon, item):
         result = backend.set_speaker()
@@ -1667,6 +1705,7 @@ def run_desktop_app(port: int = 0, browser_only: bool = False, headless_check: b
 
     tray_menu = pystray.Menu(
         pystray.MenuItem("打开 AI Passport Studio", _tray_open, default=True),
+        pystray.MenuItem("更新中心", lambda icon, item: _open_updates()),
         pystray.MenuItem("静音 / 取消静音", _tray_mute),
         pystray.Menu.SEPARATOR,
         pystray.MenuItem(
@@ -1682,16 +1721,34 @@ def run_desktop_app(port: int = 0, browser_only: bool = False, headless_check: b
         pystray.Menu.SEPARATOR,
         pystray.MenuItem("退出伴侣", _tray_quit),
     )
-    tray_icon = pystray.Icon("ai-passport-studio", build_tray_icon_image(), "AI Passport Studio", tray_menu)
+    class StudioIcon(pystray.Icon):
+        section = None
+
+        def _on_notify(self, wparam, lparam):
+            if lparam == 0x405 and self.section:  # NIN_BALLOONUSERCLICK
+                target, self.section = self.section, None
+                threading.Thread(target=_open_updates, args=(target,), daemon=True).start()
+                return 0
+            return super()._on_notify(wparam, lparam)
+
+    tray_icon = StudioIcon("ai-passport-studio", build_tray_icon_image(), "AI Passport Studio", tray_menu)
     threading.Thread(target=tray_icon.run, name="studio-tray", daemon=True).start()
 
     def _tray_notify(title: str, message: str) -> None:
         # Windows balloon / toast from the tray icon; silently skipped if unsupported.
         if getattr(tray_icon, "HAS_NOTIFICATION", True):
+            tray_icon.section = None
             tray_icon.notify(message, title)
+
+    def _update_notify(section, text):
+        if not tray_icon.visible or not tray_icon.HAS_NOTIFICATION:
+            raise RuntimeError("Tray not ready")
+        tray_icon.section = section
+        tray_icon.notify(text + "，点击查看更新。", "AI Passport Studio 有可用更新")
 
     backend.notify_cb = _tray_notify
     backend.tray_refresh_cb = tray_icon.update_menu
+    backend.updates.start(_update_notify, _win_quit)
 
     try:
         webview.start(

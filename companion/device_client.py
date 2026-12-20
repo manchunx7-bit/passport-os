@@ -451,7 +451,7 @@ class DeviceClient:
             elif not public_only:
                 self._status = resp
             elif self._key_unlocked_absent():
-                self._status = {k: resp[k] for k in ("fw", "ip") if k in resp}
+                self._status = {k: resp[k] for k in ("fw", "fw_locale", "ip") if k in resp}
 
     def _key_unlocked_absent(self) -> bool:
         # Called with self._lock held: inline the lookup without re-locking.

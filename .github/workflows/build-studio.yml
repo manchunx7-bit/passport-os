@@ -50,6 +50,7 @@ jobs:
           path: |
             dist/studio-portable/AI-Passport-Studio-win64-portable.zip
             dist/studio-portable/AI-Passport-Studio-win64-portable.zip.sha256
+            dist/studio-portable/studio-win64.json
           if-no-files-found: error
           retention-days: 14
 
@@ -69,7 +70,9 @@ jobs:
       - name: Attach portable Studio bundle to release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
+          make_latest: ${{ startsWith(github.ref_name, 'studio-') && 'false' || 'legacy' }}
           files: |
             release/AI-Passport-Studio-win64-portable.zip
             release/AI-Passport-Studio-win64-portable.zip.sha256
+            release/studio-win64.json
           fail_on_unmatched_files: true

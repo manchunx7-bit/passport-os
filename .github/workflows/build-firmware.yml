@@ -3,7 +3,7 @@ name: Build firmware
 on:
   push:
     tags:
-      - "**"
+      - "v*"
   workflow_dispatch:
 
 permissions:
@@ -38,7 +38,7 @@ jobs:
           extra_docker_args: >-
             -e CCACHE_DIR=/app/${{ github.repository }}/.ccache
             -e IDF_CCACHE_ENABLE=1
-          command: bash tools/validate.sh --firmware
+          command: bash tools/validate.sh --firmware && PASSPORT_LOCALE=zh-TW bash tools/validate.sh --firmware
 
       - name: Set artifact name
         id: artifact_name
@@ -73,4 +73,6 @@ jobs:
             release/FoloToy-AI-Passport-full.bin.sha256
             release/passport-os.bin
             release/passport-os.bin.sha256
+            release/FoloToy-AI-Passport-v*.bin
+            release/SHA256.txt
           fail_on_unmatched_files: true
