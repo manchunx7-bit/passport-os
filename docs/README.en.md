@@ -17,7 +17,7 @@ Right-click the ZIP, choose **Extract All**, then open the extracted folder and 
 **Turn FoloToy AI Passport into a practical pocket smart terminal and desktop companion**
 
 <p>
-  <a href="release-rc74.md"><img src="https://img.shields.io/badge/Version-v0.2.0--rc.74-16a34a?style=flat-square" alt="Version v0.2.0-rc.74" /></a>
+  <a href="https://github.com/manchunx7-bit/passport-os/releases/tag/v0.2.0-rc.76"><img src="https://img.shields.io/badge/Version-v0.2.0--rc.76-16a34a?style=flat-square" alt="Version v0.2.0-rc.76" /></a>
   <img src="https://img.shields.io/badge/Hardware-ESP32--C3%20%7C%208%20MB%20Flash-2563eb?style=flat-square" alt="ESP32-C3 8 MB Flash" />
   <img src="https://img.shields.io/badge/Companion-Windows%2010%2F11-0891b2?style=flat-square" alt="Windows 10/11 Companion" />
   <a href="../LICENSE"><img src="https://img.shields.io/badge/License-MIT-6b7280?style=flat-square" alt="License MIT" /></a>
@@ -47,7 +47,9 @@ Passport OS is open-source firmware for **FoloToy AI Passport** (ESP32-C3, 8 MB 
 
 </div>
 
-> Current release: **`v0.2.0-rc.74`** (name, signature, avatar, cards, Wi-Fi and Muse pairing come back automatically after a full-image or website upgrade, fixes Muse failing to connect for lack of memory, plus a round of Xiaozhi, music, reminder and settings fixes) · [Release notes (ZH)](release-rc74.md) · [Get prebuilt firmware](https://ai-passport.folotoy.cn/plays/438/?v=5579-4)
+> **[v0.2.0-rc.76 pre-release](https://github.com/manchunx7-bit/passport-os/releases/tag/v0.2.0-rc.76)** · [Simplified Chinese](https://github.com/manchunx7-bit/passport-os/releases/download/v0.2.0-rc.76/FoloToy-AI-Passport-v0.2.0-rc.76-app.bin) · [Traditional Chinese](https://github.com/manchunx7-bit/passport-os/releases/download/v0.2.0-rc.76/FoloToy-AI-Passport-v0.2.0-rc.76-zh-TW-app.bin)
+>
+> For existing Passport OS devices, use the app image at `0x10000`. Studio online updates use Simplified Chinese. To use Traditional Chinese, select the local `zh-TW-app.bin` file in Studio. The release also includes full images for first installation.
 
 ## At a Glance
 

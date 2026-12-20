@@ -17,7 +17,7 @@
 **把 FoloToy AI Passport 打造成顺手好用的随身智能终端与桌面伴侣**
 
 <p>
-  <a href="docs/release-rc74.md"><img src="https://img.shields.io/badge/Version-v0.2.0--rc.74-16a34a?style=flat-square" alt="Version v0.2.0-rc.74" /></a>
+  <a href="https://github.com/manchunx7-bit/passport-os/releases/tag/v0.2.0-rc.76"><img src="https://img.shields.io/badge/Version-v0.2.0--rc.76-16a34a?style=flat-square" alt="Version v0.2.0-rc.76" /></a>
   <img src="https://img.shields.io/badge/Hardware-ESP32--C3%20%7C%208%20MB%20Flash-2563eb?style=flat-square" alt="ESP32-C3 8 MB Flash" />
   <img src="https://img.shields.io/badge/Companion-Windows%2010%2F11-0891b2?style=flat-square" alt="Windows 10/11 Companion" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-6b7280?style=flat-square" alt="License MIT" /></a>
@@ -47,7 +47,9 @@ Passport OS 是专为 **FoloToy AI Passport**（ESP32-C3、8 MB Flash、无 PSRA
 
 </div>
 
-> 当前版本：**`v0.2.0-rc.74`**（完整镜像/官网刷机升级后自动找回名字、签名、头像、名片、Wi-Fi 与 Muse 配对，修复 Muse 内存不足连不上，小智、音乐、提醒与设置的一批体验修正）· [更新说明](docs/release-rc74.md) · [获取预编译固件](https://ai-passport.folotoy.cn/plays/438/?v=5579-4)
+> **[v0.2.0-rc.76 预发布](https://github.com/manchunx7-bit/passport-os/releases/tag/v0.2.0-rc.76)** · [简体中文升级固件](https://github.com/manchunx7-bit/passport-os/releases/download/v0.2.0-rc.76/FoloToy-AI-Passport-v0.2.0-rc.76-app.bin) · [繁體中文升級韌體](https://github.com/manchunx7-bit/passport-os/releases/download/v0.2.0-rc.76/FoloToy-AI-Passport-v0.2.0-rc.76-zh-TW-app.bin)
+>
+> 已安装 Passport OS 的设备请用应用镜像升级，写入 `0x10000`。Studio 在线升级默认简体。使用繁體版時，請在 Studio 的韌體升級頁手動選取檔名以 `zh-TW-app.bin` 結尾的本機檔案。首次安装请查看预发布页的完整镜像。
 
 ## 功能一览
 

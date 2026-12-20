@@ -80,7 +80,7 @@ PY -m esptool --chip esp32c3 --port PORT --baud 460800 read-flash 0 0x800000 pas
 curl -s "https://api.github.com/repos/manchunx7-bit/passport-os/releases?per_page=5"
 ```
 
-取列表中第一个 `draft == false` 的 release，在它的 `assets` 里找：
+选择最新的非草稿固件版本，先区分语言，再区分镜像类型。`v0.2.0-rc.76` 起，文件名含 `-zh-TW-` 的是繁体版，无语言后缀的版本化固件是简体版。优先遵循用户指定的语言，升级时保留已知的原语言，首次安装默认简体。不要仅凭文件后缀取列表中第一项。
 
 - 完整镜像：文件名以 `-full.bin` 结尾
 - 应用镜像：文件名以 `-app.bin` 结尾
@@ -105,6 +105,8 @@ Get-FileHash .\<镜像文件> -Algorithm SHA256
   cd passport-os
   bash build.sh release
   ```
+
+  构建繁体版时将最后一行换为 `PASSPORT_LOCALE=zh-TW bash build.sh release`。两种语言共用输出目录。
 
   产物：`build-public/FoloToy-AI-Passport-full.bin`（写 `0x0`）与 `build-public/passport-os.bin`（写 `0x10000`）。
 
