@@ -5,6 +5,7 @@ import sys
 import tempfile
 import time
 import unittest
+from urllib.error import HTTPError
 from unittest import mock
 
 COMPANION_DIR = Path(__file__).resolve().parent.parent
@@ -13,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from firmware_flasher import FLASH_SIZE, FirmwareFlasher  # noqa: E402
 from firmware_update import download_app_image, is_newer, latest_release, version_key  # noqa: E402
+import firmware_update as updates
 from studio_app import firmware_latest_payload  # noqa: E402
 from test_firmware_flasher import _FakePopen, _make_app_image  # noqa: E402
 
@@ -82,6 +84,78 @@ class LatestReleaseTests(unittest.TestCase):
     def test_no_app_image(self) -> None:
         releases = [_release("v0.1.0", [_asset("FoloToy-AI-Passport-full.bin", b"f")])]
         self.assertIsNone(latest_release("me/x", fetch_json=lambda url: releases, fetch_text=lambda url: ""))
+
+
+class ReleaseStatusTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.cache = Path(tmp.name)
+        self.name = "FoloToy-AI-Passport-v0.2.0-rc.76-app.bin"
+        self.digest = hashlib.sha256(b"app").hexdigest()
+        self.repo = "me/passport-os"
+        self.limit = HTTPError("https://api.github.com", 403, "Forbidden",
+                               {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "2000"}, None)
+        self.api = mock.Mock(side_effect=self.limit)
+        self.clock = mock.Mock(return_value=1000)
+        self.feed = mock.Mock(return_value={"version": "0.2.0-rc.76", "tag": "v0.2.0-rc.76",
+            "title": "v0.2.0-rc.76", "asset_name": self.name, "size": 3, "sha256": self.digest,
+            "url": "https://github.com/me/passport-os/releases/tag/v0.2.0-rc.76",
+            "download_url": "https://github.com/me/passport-os/releases/download/v0.2.0-rc.76/" + self.name})
+        self.read_feed = updates._feed_release
+        for name, obj in [("latest_release", self.api), ("_feed_release", self.feed), ("time.time", self.clock)]:
+            patch = mock.patch("firmware_update." + name, obj)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def status(self, refresh=False):
+        return updates.release_status(repo=self.repo, cache_dir=self.cache, refresh=refresh)
+
+    def test_limit_cache_manual_refresh_and_recovery(self):
+        result = self.status()
+        self.assertEqual((result["source"], result["retry_at"]), ("feed", 2000))
+        self.assertEqual(self.status(True)["source"], "cache")
+        self.clock.return_value = 1060
+        self.assertEqual(self.status()["source"], "cache")
+        self.assertEqual(self.status(True)["source"], "feed")
+        self.assertEqual(self.api.call_count, 1)
+        self.assertEqual(self.feed.call_count, 2)
+        self.clock.return_value = 1990
+        self.assertEqual(self.status()["source"], "feed")
+        self.clock.return_value = 2001
+        self.api.side_effect = None
+        self.api.return_value = self.feed.return_value
+        self.assertEqual(self.status()["source"], "api")
+        self.assertEqual(self.status()["retry_at"], 0)
+
+    def test_stale_cache_is_not_an_upgrade_and_corrupt_cache_is_ignored(self):
+        self.status()
+        self.clock.return_value = 1901
+        self.feed.side_effect = OSError("offline")
+        result = self.status()
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["source"], "stale")
+        self.assertEqual(result["release"]["asset_name"], self.name)
+        (self.cache / "firmware-release.json").write_text("{broken")
+        self.assertIsNone(self.status()["release"])
+
+    def test_retry_after_no_cache_and_no_extra_api_calls(self):
+        self.api.side_effect = HTTPError("url", 429, "", {"Retry-After":"120"}, None)
+        self.feed.side_effect = OSError("offline")
+        self.assertEqual(self.status()["retry_at"], 1120)
+        self.assertFalse(self.status(True)["ok"])
+        self.assertEqual(self.api.call_count, 1)
+
+    def test_feed_only_accepts_versioned_app_with_matching_checksum(self):
+        atom = b'<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>x/v0.1.0</id></entry><entry><id>x/v0.2.0-rc.76</id></entry></feed>'
+        with mock.patch.object(updates, "_open", side_effect=lambda *args: _Resp(atom)), \
+                mock.patch.object(updates, "_fetch_text", return_value=self.digest + "  " + self.name) as sums, \
+                mock.patch("urllib.request.urlopen") as head:
+            head.return_value.__enter__.return_value.headers = {"Content-Length": "3"}
+            self.assertEqual(self.read_feed(self.repo), self.feed.return_value)
+            sums.return_value = self.digest + "  other.bin"
+            with self.assertRaises(ValueError):
+                self.read_feed(self.repo)
 
 
 class DownloadTests(unittest.TestCase):
@@ -184,6 +258,14 @@ class OnlineUpgradeTests(unittest.TestCase):
         empty = firmware_latest_payload(lambda: None)
         self.assertTrue(empty["ok"])
         self.assertIsNone(empty["release"])
+
+    def test_changed_release_stops_before_download(self):
+        flasher = FirmwareFlasher(command_resolver=lambda: ["esptool"])
+        fetch = mock.Mock()
+        flasher.start_online_upgrade("COM3", release_finder=lambda: {"sha256": "a"*64},
+                                     expected_sha256="b"*64, downloader=fetch)
+        self.assertEqual(self._wait_done(flasher)["state"], "error")
+        fetch.assert_not_called()
 
 
 if __name__ == "__main__":

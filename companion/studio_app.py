@@ -850,19 +850,22 @@ def _save_window_screenshot(device: DeviceClient, window: Any) -> dict[str, Any]
     return {"ok": True, "path": str(path)}
 
 
-def firmware_latest_payload(finder: Callable[[], dict[str, Any] | None] | None = None) -> dict[str, Any]:
+def firmware_latest_payload(finder: Callable[[], dict[str, Any] | None] | None = None,
+                            *, refresh: bool = False) -> dict[str, Any]:
     """Newest firmware on the project's GitHub releases, for the upgrade page."""
-    from firmware_update import DEFAULT_REPO, latest_release
+    from firmware_update import DEFAULT_REPO, release_status
 
     try:
-        info = (finder or latest_release)()
-    except Exception as exc:  # network, proxy, rate limit, malformed reply
+        result = ({"ok": True, "repo": DEFAULT_REPO, "release": finder()} if finder
+                  else release_status(refresh=refresh))
+    except Exception:
         return {"ok": False, "error": "unreachable", "repo": DEFAULT_REPO,
-                "message": f"无法连接 GitHub 查询版本：{exc}"}
-    if not info:
-        return {"ok": True, "repo": DEFAULT_REPO, "release": None,
-                "message": "GitHub 上还没有可用于保留数据升级的应用固件（*-app.bin）。"}
-    return {"ok": True, "repo": DEFAULT_REPO, "release": info}
+                "message": "暂时无法查询版本，请检查网络后重试。"}
+    if not result["ok"]:
+        result["message"] = "暂时无法确认最新版本，请稍后重试。"
+    elif not result["release"]:
+        result["message"] = "GitHub 上还没有可用于保留数据升级的应用固件（*-app.bin）。"
+    return result
 
 
 def create_http_server(
@@ -1103,7 +1106,7 @@ def create_http_server(
                 return
 
             if parsed.path == "/api/firmware/latest":
-                self._send_json(200, firmware_latest_payload())
+                self._send_json(200, firmware_latest_payload(refresh=parse_qs(parsed.query).get("refresh") == ["1"]))
                 return
 
             self._send_json(404, {"ok": False, "error": "not_found"})
@@ -1347,6 +1350,7 @@ def create_http_server(
                     str(body.get("port") or ""),
                     str(body.get("backup_dir") or "").strip() or None,
                     skip_backup=bool(body.get("skip_backup", False)),
+                    expected_sha256=str(body.get("sha256") or ""),
                 ))
                 return
 

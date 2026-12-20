@@ -594,11 +594,18 @@ class FirmwareFlasher:
         release_finder: Callable[[], dict[str, Any] | None] | None = None,
         downloader: Callable[..., Path] | None = None,
         download_dir: Path | None = None,
+        expected_sha256: str | None = None,
     ) -> dict[str, Any]:
         """Download the newest GitHub release app image, then run the safe app-only upgrade."""
-        from firmware_update import download_app_image, latest_release
+        from firmware_update import download_app_image, release_status
 
-        find = release_finder or latest_release
+        def find():
+            if release_finder:
+                return release_finder()
+            result = release_status()
+            if not result["ok"]:
+                raise ValueError("暂时无法确认固件版本，请重新检查更新。")
+            return result["release"]
         fetch = downloader or download_app_image
         target_dir = Path(backup_dir).expanduser() if backup_dir else default_backup_dir()
         ddir = download_dir or default_backup_dir().parent / "firmware-downloads"
@@ -606,6 +613,8 @@ class FirmwareFlasher:
         def _work() -> None:
             self._set_progress("download", "正在查询 GitHub 最新版本…", 1)
             info = find()
+            if info and expected_sha256 is not None and (not expected_sha256 or info.get("sha256") != expected_sha256):
+                raise ValueError("固件版本已变化，请重新检查更新并确认。")
             if not info:
                 raise ValueError("GitHub 上没有找到可用的应用固件（*-app.bin）")
             with self._lock:

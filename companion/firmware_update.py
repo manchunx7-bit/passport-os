@@ -13,8 +13,13 @@ import json
 import os
 from pathlib import Path
 import re
+import tempfile
+import threading
+import time
 from typing import Any, Callable
+import urllib.error
 import urllib.request
+import xml.etree.ElementTree as ET
 
 DEFAULT_REPO = os.environ.get("PASSPORT_FIRMWARE_REPO", "manchunx7-bit/passport-os")
 API_URL = "https://api.github.com/repos/{repo}/releases?per_page=20"
@@ -22,6 +27,8 @@ APP_ASSET = re.compile(r"^FoloToy-AI-Passport-v(?P<version>\d+\.\d+\.\d+(?:-[0-9
 APP_MAX_SIZE = 0x400000
 USER_AGENT = "AI-Passport-Studio"
 TIMEOUT = 15
+CACHE_TTL = 15 * 60
+_query_lock = threading.Lock()
 
 
 def version_key(version: str) -> tuple[int, ...] | None:
@@ -56,16 +63,21 @@ def _fetch_text(url: str) -> str:
         return resp.read(64 * 1024).decode("utf-8", errors="replace")
 
 
+def _checksum(text: str, name: str) -> str | None:
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[1].lstrip("*") == name and re.fullmatch(r"[0-9a-fA-F]{64}", parts[0]):
+            return parts[0].lower()
+    return None
+
+
 def _asset_sha256(release: dict, asset: dict, fetch_text: Callable[[str], str]) -> str | None:
     digest = str(asset.get("digest") or "")
     if digest.startswith("sha256:") and re.fullmatch(r"[0-9a-f]{64}", digest[7:]):
         return digest[7:]
     for other in release.get("assets") or []:
         if other.get("name") == "SHA256.txt":
-            for line in fetch_text(other["browser_download_url"]).splitlines():
-                parts = line.split()
-                if len(parts) == 2 and parts[1].lstrip("*") == asset["name"] and re.fullmatch(r"[0-9a-fA-F]{64}", parts[0]):
-                    return parts[0].lower()
+            return _checksum(fetch_text(other["browser_download_url"]), asset["name"])
     return None
 
 
@@ -104,6 +116,126 @@ def latest_release(
     for private in ("_key", "_release", "_asset"):
         best.pop(private)
     return best
+
+
+def _feed_release(repo: str) -> dict[str, Any]:
+    # The web feed includes pre-releases and does not use the REST quota.
+    base = f"https://github.com/{repo}/releases"
+    with _open(f"{base}.atom", "application/atom+xml") as resp:
+        root = ET.fromstring(resp.read(1024 * 1024))
+    tags = [entry.findtext("{*}id", "").rsplit("/", 1)[-1] for entry in root.findall("{*}entry")]
+    versions = {version_key(tag): tag for tag in tags if re.fullmatch(r"v\d+\.\d+\.\d+(?:-rc\.\d+)?", tag)}
+    if not versions:
+        raise ValueError("No firmware release in feed")
+    tag = versions[max(versions)]
+    name = f"FoloToy-AI-Passport-{tag}-app.bin"
+    url = f"{base}/download/{tag}/{name}"
+    digest = _checksum(_fetch_text(f"{base}/download/{tag}/SHA256.txt"), name)
+    if not digest:
+        raise ValueError("Missing SHA256")
+    request = urllib.request.Request(url, method="HEAD", headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(request, timeout=TIMEOUT) as resp:
+        size = int(resp.headers.get("Content-Length", 0))
+    if not 0 < size <= APP_MAX_SIZE:
+        raise ValueError("Invalid app size")
+    return {"version": tag[1:], "tag": tag, "title": tag, "url": f"{base}/tag/{tag}",
+            "asset_name": name, "download_url": url, "size": size, "sha256": digest}
+
+
+def _rate_limit_reset(exc: Exception, now: int) -> int:
+    if not isinstance(exc, urllib.error.HTTPError) or exc.code not in (403, 429):
+        return 0
+    headers = exc.headers or {}
+    if (exc.code == 403 and headers.get("X-RateLimit-Remaining") != "0"
+            and not headers.get("Retry-After") and "rate limit" not in str(exc).lower()):
+        return 0
+    for key, base in (("Retry-After", now), ("X-RateLimit-Reset", 0)):
+        try:
+            reset = base + int(headers.get(key, ""))
+            if now < reset <= now + 86400:
+                return reset
+        except (ValueError, TypeError):
+            pass
+    return now + 60
+
+
+def _read_cache(path: Path, repo: str, now: int) -> dict:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if data["repo"] != repo or not 0 <= data["retry_at"] <= now + 86400:
+            return {}
+        item = data.get("release")
+        if item is None:
+            return {"retry_at": data["retry_at"]}
+        version = item["version"]
+        tag = f"v{version}"
+        name = f"FoloToy-AI-Passport-{tag}-app.bin"
+        base = f"https://github.com/{repo}/releases"
+        if (not isinstance(version, str) or not APP_ASSET.fullmatch(name)
+                or not version_key(version) or item["tag"] != tag or item["asset_name"] != name
+                or not re.fullmatch(r"[0-9a-f]{64}", item["sha256"])
+                or item["download_url"] != f"{base}/download/{tag}/{name}"
+                or item["url"] != f"{base}/tag/{tag}" or not 0 < item["size"] <= APP_MAX_SIZE
+                or not 0 <= data["checked_at"] <= now):
+            return {}
+        return data
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
+
+
+def _write_cache(path: Path, data: dict) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as tmp:
+            json.dump(data, tmp)
+        try:
+            os.replace(tmp.name, path)
+        finally:
+            Path(tmp.name).unlink(missing_ok=True)
+    except OSError:
+        pass  # Read-only profiles can still use live results.
+
+
+def release_status(*, refresh: bool = False, cache_dir: Path | None = None,
+                   repo: str = DEFAULT_REPO) -> dict[str, Any]:
+    if cache_dir is None:
+        from firmware_flasher import default_backup_dir
+        cache_dir = default_backup_dir().parent
+    path = cache_dir / "firmware-release.json"
+    with _query_lock:
+        now = int(time.time())
+        cache = _read_cache(path, repo, now)
+        last = cache.get("release")
+        checked = cache.get("checked_at", 0)
+        retry = cache.get("retry_at", 0)
+        limited = retry > now
+        if last and now - checked < (10 if refresh else CACHE_TTL) and not (retry and not limited):
+            return {"ok": True, "release": last, "source": "cache", "checked_at": checked,
+                    "retry_at": retry, "repo": repo}
+        source = "api"
+        try:
+            if not limited:
+                retry = 0
+                try:
+                    info = latest_release(repo)
+                except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+                    retry = _rate_limit_reset(exc, now)
+                    source = "feed"
+            else:
+                source = "feed"
+            if source == "feed":
+                info = _feed_release(repo)
+                if last and is_newer(last["version"], info["version"]):
+                    raise ValueError("Feed behind last verified release")
+        except (OSError, ValueError, KeyError, TypeError, ET.ParseError):
+            _write_cache(path, {**cache, "repo": repo, "retry_at": retry})
+            return {"ok": False, "error": "rate_limit" if retry else "unreachable",
+                    "source": "stale" if last else "offline", "release": last,
+                    "checked_at": checked, "retry_at": retry, "repo": repo}
+        verified = info if info and info.get("sha256") else None
+        _write_cache(path, {"repo": repo, "release": verified, "checked_at": now, "retry_at": retry})
+        return {"ok": True, "release": info, "source": source,
+                "checked_at": now, "retry_at": retry, "repo": repo}
 
 
 def download_app_image(

@@ -743,6 +743,8 @@
   .fw-meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--card-sub-bg); border: 0.5px solid var(--hairline); font-size: 12px; }
   .fw-meta-label { color: var(--text-secondary); display: block; font-size: 11px; }
   .fw-meta-val { font-weight: 600; word-break: break-all; }
+  #fwOnlineNotes[hidden] { display: none; }
+  #fwOnlineUpgradeBtn:disabled, #fwCheckLatestBtn:disabled { opacity: .5; cursor: not-allowed; }
   .fw-progress-track { height: 8px; border-radius: 999px; background: var(--control-bg); overflow: hidden; margin: 10px 0 6px; }
   .fw-progress-fill { height: 100%; width: 0%; border-radius: 999px; background: var(--accent); transition: width 0.2s ease; }
   .fw-log-box { margin-top: 8px; padding: 10px 12px; border-radius: 10px; background: var(--card-sub-bg); border: 0.5px solid var(--hairline); font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; line-height: 1.5; max-height: 180px; overflow-y: auto; white-space: pre-wrap; word-break: break-all; }
@@ -1616,9 +1618,9 @@
               <p class="row-desc" style="margin:6px 0 10px;">从项目 GitHub Releases 下载最新的应用固件，核对 SHA256 后只写 <code>0x10000</code>，Wi-Fi、名片、提醒与配对全部保留。需要 USB 连接；是否先整片备份沿用下方开关。</p>
               <div class="fw-meta" style="margin-top:0;">
                 <div><span class="fw-meta-label">设备当前版本</span><span id="fwOnlineDevice" class="fw-meta-val">—</span></div>
-                <div><span class="fw-meta-label">GitHub 最新版本</span><span id="fwOnlineLatest" class="fw-meta-val">尚未查询</span></div>
+                <div><span id="fwLatestLabel" class="fw-meta-label">GitHub 最新版本</span><span id="fwOnlineLatest" class="fw-meta-val">尚未查询</span></div>
               </div>
-              <p id="fwOnlineStatus" class="row-desc" style="margin:8px 0 0;"></p>
+              <p id="fwOnlineStatus" class="row-desc" role="status" style="margin:8px 0 0;"></p>
               <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;flex-wrap:wrap;">
                 <a id="fwOnlineNotes" class="btn btn-secondary" href="#" target="_blank" rel="noopener" hidden>更新说明</a>
                 <button id="fwCheckLatestBtn" class="btn btn-secondary" type="button">检查更新</button>
@@ -1863,7 +1865,7 @@ import { CHARACTER_META, CHARACTER_ORDER } from '/assets/pet/pet_characters.js';
     if (tab === 'tasks') refreshDefaultReminderTime();
     if (tab === 'firmware') {
       refreshFirmwarePorts(); refreshFirmwareStatus();
-      if (!fwLatestChecked) checkFwLatest(); else renderFwOnline();
+      checkFwLatest();
     }
   }
   document.querySelectorAll('.nav-item').forEach((b) => b.addEventListener('click', () => switchTab(b.dataset.tab)));
@@ -4217,6 +4219,8 @@ import { CHARACTER_META, CHARACTER_ORDER } from '/assets/pet/pet_characters.js';
   let fwPhase = '';
   let fwLatest = null;
   let fwLatestChecked = false;
+  let fwQuery = {};
+  let fwChecking = false;
 
   // Same ordering as firmware_update.version_key: 0.2.0-rc.74 < 0.2.0 < 0.2.1.
   function fwVersionKey(v) {
@@ -4231,33 +4235,46 @@ import { CHARACTER_META, CHARACTER_ORDER } from '/assets/pet/pet_characters.js';
   function renderFwOnline(message) {
     const current = lastState?.device?.status?.fw || '';
     $('fwOnlineDevice').textContent = current || '未知（设备未通过 Wi-Fi 连接 Studio）';
-    $('fwOnlineLatest').textContent = fwLatest ? fwLatest.version : (fwLatestChecked ? '无' : '尚未查询');
+    const stale = fwQuery.source === 'stale';
+    $('fwLatestLabel').textContent = stale ? '上次查询版本' : 'GitHub 最新版本';
+    $('fwOnlineLatest').textContent = fwLatest ? fwLatest.version :
+      (fwChecking ? '查询中…' : !fwLatestChecked ? '尚未查询' : fwQuery.ok ? '暂无固件' : '暂未获取');
     const notes = $('fwOnlineNotes');
     notes.hidden = !fwLatest?.url;
     if (fwLatest?.url) notes.href = fwLatest.url;
-    let text = message || '';
+    let text = message || fwQuery.message || '';
     if (!text && fwLatest) {
       const a = fwVersionKey(fwLatest.version), b = fwVersionKey(current);
       if (!fwLatest.sha256) text = '该版本没有提供 SHA256 校验值，暂不支持在线升级。';
       else if (!a || !b) text = `可升级到 ${fwLatest.version}。`;
       else if (fwCompare(a, b) > 0) text = `有新版本 ${fwLatest.version}，可以升级。`;
-      else text = '设备已是最新版本；如需重装可再次升级。';
+      else if (fwCompare(a, b) < 0) text = '设备版本高于发布版本，继续安装会降级。';
+      else text = '设备已是最新版本。';
+    }
+    if (!fwChecking) {
+      const localTime = ts => new Date(ts * 1000).toLocaleString('zh-CN', {month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit', second:'2-digit', hour12:false});
+      if (fwQuery.source === 'feed') text += ' 已通过备用渠道核实。';
+      if (stale || fwQuery.source === 'cache') text += ' 缓存于 ' + localTime(fwQuery.checked_at) + (stale ? '，仅供参考。' : '。');
+      if (fwQuery.retry_at * 1000 > Date.now()) text += ' GitHub 接口限流，预计 ' + localTime(fwQuery.retry_at) + ' 恢复。';
     }
     $('fwOnlineStatus').textContent = text;
     updateFwButtons(Boolean(lastState?.firmware?.running));
   }
 
-  async function checkFwLatest() {
+  async function checkFwLatest(refresh = false) {
+    if (fwChecking) return;
+    fwChecking = true;
     $('fwCheckLatestBtn').disabled = true;
     renderFwOnline('正在查询 GitHub 最新版本…');
     try {
-      const res = await apiGet('/api/firmware/latest');
-      fwLatestChecked = true;
-      fwLatest = res.ok ? res.release : null;
-      renderFwOnline(res.ok ? (res.release ? '' : res.message) : res.message);
+      fwQuery = await apiGet('/api/firmware/latest' + (refresh ? '?refresh=1' : ''));
     } catch (_) {
-      renderFwOnline('查询失败，请检查电脑网络后重试。');
+      fwQuery = {ok:false, message:'查询失败，请检查电脑网络后重试。'};
     } finally {
+      fwChecking = false;
+      fwLatestChecked = true;
+      fwLatest = fwQuery.release || null;
+      renderFwOnline();
       $('fwCheckLatestBtn').disabled = false;
     }
   }
@@ -4286,7 +4303,7 @@ import { CHARACTER_META, CHARACTER_ORDER } from '/assets/pet/pet_characters.js';
     $('fwStartUpgradeBtn').disabled = running || !port || !fwAppInfo || fwAppInfo.kind !== 'app';
     $('fwStartFullBtn').disabled = running || !port || !fwFullInfo || fwFullInfo.kind !== 'full' || $('fwFullConfirmInput').value.trim() !== 'FULL';
     // Interrupting the write phase leaves the device unable to boot.
-    $('fwOnlineUpgradeBtn').disabled = running || !port || !fwLatest || !fwLatest.sha256;
+    $('fwOnlineUpgradeBtn').disabled = running || fwChecking || !fwQuery.ok || !port || !fwLatest?.sha256;
     $('fwCancelBtn').disabled = !running || fwPhase === 'write';
     $('fwCancelBtn').title = running && fwPhase === 'write' ? '正在写入，不能中断' : '';
   }
@@ -4394,12 +4411,13 @@ import { CHARACTER_META, CHARACTER_ORDER } from '/assets/pet/pet_characters.js';
   $('fwAppPathInput').addEventListener('change', () => inspectFwFile($('fwAppPathInput').value, 'app'));
   $('fwFullPathInput').addEventListener('change', () => inspectFwFile($('fwFullPathInput').value, 'full'));
 
-  $('fwCheckLatestBtn').addEventListener('click', checkFwLatest);
+  $('fwCheckLatestBtn').addEventListener('click', () => checkFwLatest(true));
   $('fwOnlineUpgradeBtn').addEventListener('click', async () => {
-    if (!fwLatest) return;
+    if (!fwQuery.ok || !fwLatest?.sha256 || fwChecking) return;
     const backup = fwAutoBackup ? '升级前会先整片备份 8 MB。' : '注意：自动整片备份已关闭，这次不会备份。';
-    if (!window.confirm(`下载 ${fwLatest.version} 并升级？只写应用分区，资料全部保留。${backup}\n升级过程中请勿拔线。`)) return;
+    if (!window.confirm(`下载并写入简体中文版 ${fwLatest.version}？只写应用分区，资料全部保留。${backup}\n升级过程中请勿拔线。`)) return;
     const res = await apiPost('/api/firmware/online-upgrade', {
+      sha256: fwLatest.sha256,
       port: $('fwPortSelect').value,
       backup_dir: $('fwBackupDirInput').value.trim(),
       skip_backup: !fwAutoBackup,
