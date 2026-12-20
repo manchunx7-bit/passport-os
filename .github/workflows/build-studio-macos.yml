@@ -35,10 +35,10 @@ jobs:
         run: |
           test "$(uname -m)" = "${{ matrix.arch }}"
           python -m pip install -r companion/requirements.txt 'pyinstaller>=6.13,<7'
-      - name: Run Studio tests
-        run: python -m unittest discover -s companion/tests
       - name: Build and launch app
         run: bash companion/packaging/build_macos.sh
+      - name: Run Studio tests
+        run: python -m unittest discover -s companion/tests
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: studio-macos-${{ matrix.arch }}

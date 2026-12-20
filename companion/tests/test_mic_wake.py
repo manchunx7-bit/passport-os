@@ -44,6 +44,7 @@ class MicWakeTests(unittest.TestCase):
         self.engine.send_external_ptt.assert_not_called()
 
     def test_manual_stop_in_voice_with_ime_still_capturing(self):
+        self.studio.cfg['voice']['auto_virtual_mic'] = True
         self.status['status'] = {'app': 2, 'bg_mic_ready': False}
         self.assertTrue(self.studio.set_manual_bg_mic(True)['ok'])
         self.engine.send_external_ptt.assert_called_once_with(True)
@@ -62,12 +63,21 @@ class MicWakeTests(unittest.TestCase):
         self.assertEqual(self.studio._sync_pc_mic()['mode'], 'bg_mic')
 
     def test_input_method_capture_cannot_reopen_hardware_dictation(self):
+        self.studio.cfg['voice']['auto_virtual_mic'] = True
         self.apps.append('ime.exe')
         self.wave['ime_mic_settling'] = True
         self.assertFalse(self.studio._sync_pc_mic()['active'])
         self.wave['ime_mic_settling'] = False
         self.assertFalse(self.studio._sync_pc_mic()['active'])
         self.dev.rpc.assert_not_called()
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'macOS voice defaults')
+    def test_mac_uses_manual_capture_without_windows_wake(self):
+        self.apps.append('call.exe')
+        self.assertFalse(self.studio._sync_pc_mic()['active'])
+        self.assertTrue(self.studio.set_manual_bg_mic(True)['ok'])
+        self.assertTrue(self.studio._sync_pc_mic()['manual_active'])
+        self.assertFalse(self.studio.set_manual_bg_mic(False)['state']['active'])
 
     def test_manual_does_not_survive_disconnection_or_transfer_to_a_different_device(self):
         self.assertTrue(self.studio.set_manual_bg_mic(True)['ok'])
