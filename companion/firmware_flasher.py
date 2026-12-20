@@ -180,6 +180,8 @@ def inspect_firmware_image(path: str | Path) -> dict[str, Any]:
 
 
 def default_backup_dir() -> Path:
+    if sys.platform == "darwin":
+        return Path.home() / "Library/Application Support/AI Passport/backups"
     if getattr(sys, "frozen", False):
         local = os.environ.get("LOCALAPPDATA")
         base = Path(local) / "AI Passport" / "backups" if local else Path.home() / ".cache" / "ai-passport" / "backups"

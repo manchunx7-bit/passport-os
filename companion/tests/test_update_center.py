@@ -18,6 +18,7 @@ from update_center import UpdateCenter
 
 class CenterTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(mock.patch("update_center.sys.platform", "win32"))
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)

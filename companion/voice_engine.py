@@ -404,7 +404,9 @@ class _VirtualCableSink:
                     else ""
                 )
                 default_sr = int(round(float(dev.get("default_samplerate") or SAMPLE_RATE)))
-                if api_name == "Windows WASAPI":
+                if api_name == "Core Audio":
+                    target_sr = 48000
+                elif api_name == "Windows WASAPI":
                     if default_sr != 48000:
                         continue
                     target_sr = 48000
@@ -802,7 +804,7 @@ class VoiceEngine:
     def _build_pc_status_packet(self) -> bytes:
         with self._lock:
             audio_ready = bool(self._sink and self._sink.ready) if self._config["voice_mode"] == "cable" else True
-            hotkey_ready = bool(self._injector and self._injector._keys)
+            hotkey_ready = bool(self._config["inject_enabled"] and self._injector and self._injector._keys)
         return bytes([TYPE_EVENT]) + (
             json.dumps({"type": "pc.status", "audioReady": audio_ready, "hotkeyReady": hotkey_ready}) + "\n"
         ).encode("utf-8")

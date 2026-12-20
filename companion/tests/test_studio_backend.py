@@ -252,14 +252,15 @@ class VoiceAndHttpTests(unittest.TestCase):
                 backend = StudioBackend(start_background=False)
                 try:
                     cfg = backend.voice.snapshot()["config"]
-                    self.assertEqual((cfg["voice_mode"], cfg["audio_device"]), ("cable", "CABLE Input"))
+                    route = ("cable", "BlackHole 2ch" if sys.platform == "darwin" else "CABLE Input")
+                    self.assertEqual((cfg["voice_mode"], cfg["audio_device"]), route)
                     self.assertEqual(cfg["hotkey_key"], "f9")
 
                     result = backend.save_voice_config({**legacy, "hotkey_mode": "tap"})
                     self.assertTrue(result["ok"])
                     saved = json.loads(path.read_text(encoding="utf-8"))["voice"]
                     self.assertEqual(saved, result["config"])
-                    self.assertEqual((saved["voice_mode"], saved["audio_device"]), ("cable", "CABLE Input"))
+                    self.assertEqual((saved["voice_mode"], saved["audio_device"]), route)
                     self.assertEqual((saved["hotkey_key"], saved["hotkey_mode"]), ("f9", "tap"))
                 finally:
                     backend.stop()
@@ -636,7 +637,7 @@ class VoiceAndHttpTests(unittest.TestCase):
                     for config in (backend.cfg["voice"], backend.voice.snapshot()["config"],
                                    json.loads(path.read_text(encoding="utf-8"))["voice"]):
                         self.assertEqual(config["hotkey_key"], "f9")
-                        self.assertTrue(config["pc_ptt"])
+                        self.assertEqual(config["pc_ptt"], sys.platform != "darwin")
                 finally:
                     backend.stop()
 

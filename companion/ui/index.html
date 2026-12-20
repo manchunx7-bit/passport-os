@@ -165,7 +165,9 @@
   }
 
   .window-controls { justify-self: end; align-self: stretch; display: flex; }
-  .window-controls[hidden] { display: none; }
+  .window-controls[hidden], html[data-platform="mac"] [data-tab="pet"],
+  html[data-platform="mac"] .windows-only,
+  html:not([data-platform="mac"]) .mac-only { display: none; }
   .window-controls button {
     width: 46px; display: grid; place-items: center; cursor: default;
     font: 10px/1 "Segoe Fluent Icons", "Segoe MDL2 Assets";
@@ -1079,7 +1081,13 @@
           <div>
             <h2 class="section-title">收音设置</h2>
             <div class="grouped-list">
-              <div class="setting-row capture-device-row">
+              <div class="setting-row mac-only">
+                <div class="row-label">
+                  <span class="row-title">BlackHole 2ch</span>
+                  <span id="macAudioState" class="row-desc"></span>
+                </div>
+              </div>
+              <div class="setting-row capture-device-row windows-only">
                 <label class="row-title" for="captureDeviceSelect">Windows 默认麦克风</label>
                 <select id="captureDeviceSelect" class="select" aria-describedby="captureDeviceHint" disabled>
                   <option value="">正在读取麦克风…</option>
@@ -1087,14 +1095,14 @@
                 <button id="captureRefreshBtn" class="btn btn-secondary" aria-label="刷新麦克风列表" type="button">刷新</button>
                 <span id="captureDeviceHint" class="row-desc" role="status"></span>
               </div>
-              <div class="setting-row">
+              <div class="setting-row windows-only">
                 <div class="row-label">
                   <span class="row-title">自动无线麦克风</span>
                   <span id="autoMicDesc" class="row-desc">电脑软件调用麦克风时自动唤醒硬件收音</span>
                 </div>
                 <button id="autoVirtualMicSwitch" class="apple-switch" role="switch" aria-label="自动无线麦克风" aria-checked="false" disabled type="button"></button>
               </div>
-              <div class="setting-row">
+              <div class="setting-row windows-only">
                 <div class="row-label">
                   <span class="row-title">忽略系统声音设置</span>
                 </div>
@@ -1110,7 +1118,7 @@
             </div>
           </div>
           <div>
-            <h2 class="section-title">录音与快捷键</h2>
+            <h2 class="section-title">录音<span class="windows-only">与快捷键</span></h2>
             <div class="grouped-list">
               <div class="setting-row">
                 <div class="row-label"><span class="row-title">设备上键录音方式</span><span id="deviceVoiceModeHint" class="row-desc">等待设备连接</span></div>
@@ -1119,7 +1127,7 @@
                   <button class="seg-btn" data-mode="tap" aria-pressed="false" disabled type="button">点按切换</button>
                 </div>
               </div>
-              <div class="setting-row">
+              <div class="setting-row windows-only">
                 <div class="row-label">
                   <span class="row-title">语音输入快捷键</span>
                   <span id="hotkeyHint" class="row-desc" hidden></span>
@@ -1138,18 +1146,18 @@
                   <button id="hotkeyTestBtn" class="btn btn-secondary" type="button" disabled>3 秒后试按</button>
                 </div>
               </div>
-              <div class="setting-row">
+              <div class="setting-row windows-only">
                 <span class="row-title">输入法热键方式</span>
                 <div id="pttModeSeg" class="segmented" role="group" aria-label="输入法热键方式">
                   <button class="seg-btn active" data-pmode="hold" type="button">按住说话</button>
                   <button class="seg-btn" data-pmode="tap" type="button">轻按切换</button>
                 </div>
               </div>
-              <div class="setting-row">
+              <div class="setting-row windows-only">
                 <div class="row-label"><span class="row-title">电脑快捷键唤醒收音</span></div>
                 <button id="pcPttSwitch" class="apple-switch" role="switch" aria-label="电脑快捷键唤醒收音" aria-checked="false" disabled type="button"></button>
               </div>
-              <div class="setting-row">
+              <div class="setting-row windows-only">
                 <span class="row-title">硬件说话自动唤起输入法</span>
                 <button id="injectSwitch" class="apple-switch" role="switch" aria-label="硬件说话自动唤起输入法" aria-checked="false" disabled type="button"></button>
               </div>
@@ -1731,6 +1739,7 @@
 </div>
 
 <script type="module">
+  const isMac = document.documentElement.dataset.platform === 'mac';
 import { CHARACTER_META, CHARACTER_ORDER } from '/assets/pet/pet_characters.js';
 (function () {
   const THEMES = {
@@ -1899,8 +1908,8 @@ import { CHARACTER_META, CHARACTER_ORDER } from '/assets/pet/pet_characters.js';
 
   // Only the desktop host owns a window that these controls can operate.
   const windowControls = $('windowControls');
-  windowControls.hidden = !(window.chrome?.webview || window.pywebview);
-  window.addEventListener('pywebviewready', () => { windowControls.hidden = false; });
+  windowControls.hidden = isMac || !(window.chrome?.webview || window.pywebview);
+  window.addEventListener('pywebviewready', () => { windowControls.hidden = isMac; });
 
   function renderMaximizeButton(maximized) {
     const button = $('winMaxBtn');
@@ -2262,6 +2271,7 @@ import { CHARACTER_META, CHARACTER_ORDER } from '/assets/pet/pet_characters.js';
   }
 
   async function updateCaptureDevices(endpointId = '') {
+    if (isMac) return;
     if (activeTab !== 'voice' || document.hidden || captureRefresh.disabled) return;
     captureRefresh.disabled = captureSelect.disabled = true;
     captureHint.textContent = endpointId ? '正在切换默认麦克风…' : '正在读取麦克风…';
@@ -3791,6 +3801,7 @@ import { CHARACTER_META, CHARACTER_ORDER } from '/assets/pet/pet_characters.js';
     $('voiceLinkPill').className = 'pill ' + (v.bind_error ? 'pill-red' : (bgActive ? 'pill-green' : (frontLinked ? 'pill-green' : (voiceReady ? 'pill-blue' : 'pill-orange'))));
     $('voiceCablePill').textContent = v.cable_ready ? '虚拟声卡就绪' : (v.cable_error || '未检测到虚拟声卡');
     $('voiceCablePill').className = 'pill ' + (v.cable_ready ? 'pill-green' : 'pill-orange');
+    if (isMac) $('macAudioState').textContent = v.cable_ready ? '已连接' : (v.cable_error || '等待虚拟声卡');
     $('vPeak').textContent = `${Number(v.peak_dbfs ?? -96).toFixed(1)} dBFS`;
     $('vDur').textContent = `${Number(v.duration_s || 0).toFixed(1)}s`;
     const loopbackStatus = v.loopback_status || '';
@@ -4308,7 +4319,7 @@ import { CHARACTER_META, CHARACTER_ORDER } from '/assets/pet/pet_characters.js';
     $('studioCurrent').textContent = u.version;
     const last = client?.checked_at && new Date(client.checked_at * 1000).toLocaleString('zh-CN', {hour12:false});
     $('updateChecked').textContent = (last ? '上次检查 ' + last + ' · ' : '') + '启动时和每 6 小时自动检查';
-    $('studioStatus').textContent = u.message || (fwChecking ? '正在检查更新…' :
+    $('studioStatus').textContent = isMac ? 'Mac 版需手动更新' : u.message || (fwChecking ? '正在检查更新…' :
       !client?.ok ? '暂时无法确认客户端版本，请稍后重试。' :
       !rel ? '暂无带独立版本号的客户端更新。' :
       u.available.studio ? '新版本 ' + rel.version + ' · ' + (rel.size / 1048576).toFixed(1) + ' MB' +

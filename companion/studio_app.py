@@ -77,7 +77,11 @@ HOME_BAND_PATH = ASSETS_DIR / "home_band.png"
 
 
 _CONFIG_LOCK = threading.RLock()
+IS_MAC = sys.platform == "darwin"
 _STUDIO_VOICE_ROUTE = {"voice_mode": "cable", "audio_device": "CABLE Input"}
+if IS_MAC:
+    _STUDIO_VOICE_ROUTE.update(audio_device="BlackHole 2ch", pc_ptt=False,
+                               inject_enabled=False, auto_virtual_mic=False)
 
 
 def _log_warning(msg: str) -> None:
@@ -88,6 +92,8 @@ def _log_warning(msg: str) -> None:
 
 
 def _config_path() -> Path:
+    if IS_MAC:
+        return Path.home() / "Library/Application Support/AI Passport/studio-config.json"
     appdata = os.environ.get("APPDATA")
     base = Path(appdata) / "AI Passport" if appdata else Path.home() / ".config" / "ai-passport"
     return base / "studio-config.json"
@@ -106,10 +112,10 @@ def _load_config() -> dict[str, Any]:
             "hotkey_mode": "hold",
             "pc_ptt": True,
             "inject_enabled": True,
-            **_STUDIO_VOICE_ROUTE,
             "auto_capsule": True,
             "auto_virtual_mic": True,
             "ignore_system_settings": True,
+            **_STUDIO_VOICE_ROUTE,
         },
     }
     with _CONFIG_LOCK:
@@ -749,9 +755,9 @@ class StudioBackend:
             for key in updated:
                 if key in patch:
                     updated[key] = patch[key]
-            updated.update(_STUDIO_VOICE_ROUTE)
             for key in ("auto_virtual_mic", "ignore_system_settings"):
                 updated[key] = bool(patch.get(key, self.cfg["voice"].get(key, True)))
+            updated.update(_STUDIO_VOICE_ROUTE)
             try:
                 resolve_key_spec(str(updated.get("hotkey_key") or ""))
             except ValueError:
@@ -949,6 +955,8 @@ def create_http_server(
             parsed = urlparse(self.path)
             if parsed.path in ("/", "/index.html"):
                 html = ui_html_path.read_bytes()
+                if IS_MAC:
+                    html = html.replace(b"<html ", b'<html data-platform="mac" ', 1)
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Cache-Control", "no-store")
@@ -1410,6 +1418,8 @@ def create_http_server(
 
 def _log_dir_candidates() -> list[Path]:
     """Repo-local output/ first when running from source, else %LOCALAPPDATA%\\AI Passport\\logs."""
+    if IS_MAC:
+        return [Path.home() / "Library/Logs/AI Passport"]
     local = os.environ.get("LOCALAPPDATA")
     app_logs = Path(local) / "AI Passport" / "logs" if local else Path.home() / ".cache" / "ai-passport" / "logs"
     if getattr(sys, "frozen", False):
@@ -1474,14 +1484,15 @@ def _acquire_windows_single_instance() -> int | None | bool:
     return True
 
 
-def run_desktop_app(port: int = 0, browser_only: bool = False, headless_check: bool = False) -> int:
+def run_desktop_app(port: int = 0, browser_only: bool = False, headless_check: bool = False,
+                    mac_window_check: bool = False) -> int:
     mutex_handle: int | bool | None = True
     if not headless_check:
         mutex_handle = _acquire_windows_single_instance()
         if mutex_handle is None:
             return 0
     log_path = _setup_windowless_logging()
-    backend = StudioBackend(start_background=not headless_check)
+    backend = StudioBackend(start_background=not (headless_check or mac_window_check))
     window_ctrl: dict[str, Any] = {}
     server = create_http_server(backend, port=port, window_ctrl=window_ctrl)
     actual_port = int(server.server_address[1])
@@ -1502,7 +1513,11 @@ def run_desktop_app(port: int = 0, browser_only: bool = False, headless_check: b
         server.server_close()
         backend.stop()
         import webview  # noqa: F401
-        import pystray  # noqa: F401
+        if IS_MAC:
+            import sounddevice, zxingcpp  # noqa: F401
+            list_serial_ports()
+        else:
+            import pystray  # noqa: F401
         print(f"HEADLESS_STUDIO_CHECK: PASS (port={actual_port})")
         sys.stdout.flush()
         os._exit(0)
@@ -1521,7 +1536,6 @@ def run_desktop_app(port: int = 0, browser_only: bool = False, headless_check: b
         backend.stop()
         return 0
 
-    import pystray
     import webview
 
     if sys.platform == "win32":
@@ -1542,7 +1556,7 @@ def run_desktop_app(port: int = 0, browser_only: bool = False, headless_check: b
         width=1180,
         height=780,
         min_size=(940, 640),
-        frameless=True,
+        frameless=not IS_MAC,
         easy_drag=False,
         shadow=True,
         resizable=True,
@@ -1569,6 +1583,41 @@ def run_desktop_app(port: int = 0, browser_only: bool = False, headless_check: b
         return {"ok": True, "path": str(path)}
 
     window.expose(save_screenshot, pick_firmware_file, pick_backup_dir)
+
+    if IS_MAC:
+        # Cocoa owns the main loop. Closing the only window also stops the local services.
+        checked = threading.Event()
+
+        def check_window():
+            try:
+                for _ in range(40):
+                    if window.evaluate_js("""
+                        document.documentElement.dataset.platform === 'mac' &&
+                        document.getElementById('windowControls').hidden &&
+                        typeof window.pywebview.api.save_screenshot === 'function' &&
+                        typeof openUpdates === 'function' &&
+                        document.getElementById('studioCurrent').textContent.length > 0 &&
+                        !document.getElementById('topCapsuleText').textContent.includes('正在连接 Studio')
+                    """):
+                        checked.set()
+                        break
+                    time.sleep(0.25)
+            finally:
+                window.destroy()
+
+        try:
+            if mac_window_check:
+                window.events.loaded += check_window
+            else:
+                backend.updates.start()
+            webview.start(gui="cocoa")
+            return int(mac_window_check and not checked.is_set())
+        finally:
+            server.shutdown()
+            server.server_close()
+            backend.stop()
+
+    import pystray
 
     def _on_shown():
         if sys.platform == "win32":
@@ -1798,6 +1847,9 @@ def run_desktop_app(port: int = 0, browser_only: bool = False, headless_check: b
 
 
 def main() -> int:
+    if IS_MAC and getattr(sys, "frozen", False):
+        import certifi
+        os.environ.setdefault("SSL_CERT_FILE", certifi.where())
     if len(sys.argv) >= 2 and sys.argv[1] == "--pet-overlay":
         import pet_overlay
 
@@ -1809,11 +1861,13 @@ def main() -> int:
         esptool._main()
         return 0
     ap = argparse.ArgumentParser(description="AI Passport Studio 电脑伴侣桌面应用")
+    ap.add_argument("--mac-window-check", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--port", type=int, default=0, help="指定本地 UI 服务端口（默认自动分配）")
     ap.add_argument("--browser", action="store_true", help="使用系统浏览器打开而不启动桌面窗口")
     ap.add_argument("--headless-check", action="store_true", help="运行无窗口自检并退出")
     args = ap.parse_args()
-    return run_desktop_app(port=args.port, browser_only=args.browser, headless_check=args.headless_check)
+    return run_desktop_app(port=args.port, browser_only=args.browser, headless_check=args.headless_check,
+                           mac_window_check=IS_MAC and args.mac_window_check)
 
 
 if __name__ == "__main__":

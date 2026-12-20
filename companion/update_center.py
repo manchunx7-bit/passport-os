@@ -51,7 +51,8 @@ class UpdateCenter:
         self.checking = True
         try:
             results = {}
-            for channel in ("studio", *LOCALES):
+            channels = LOCALES if sys.platform == "darwin" else ("studio", *LOCALES)
+            for channel in channels:
                 if self.stop.is_set():
                     return
                 try:
@@ -108,6 +109,8 @@ class UpdateCenter:
                     message=self.message, portable=bool(self.quit and getattr(sys, "frozen", False)))
 
     def install(self, body):
+        if sys.platform == "darwin":
+            return {"ok": False, "message": "Mac 版请手动更新。"}
         with self.lock:
             result = self.results.get("studio", {})
             info = result.get("release") or {}
