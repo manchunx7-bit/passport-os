@@ -8,7 +8,7 @@ python -m PyInstaller --noconfirm --clean --distpath "$dir" companion/packaging/
 cd "$dir"
 app="AI Passport Studio.app"
 bin="$app/Contents/MacOS/AI Passport Studio"
-lipo -verify_arch "$arch" "$bin"
+lipo "$bin" -verify_arch "$arch"
 codesign --force --deep --sign - "$app"
 codesign --verify --deep --strict "$app"
 "$bin" --headless-check
