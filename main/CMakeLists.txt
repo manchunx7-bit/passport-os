@@ -41,6 +41,7 @@ idf_component_register(
         "fonts/buddy_font_16.c"
         "fonts/ui_font_20.c"
         "fonts/ui_digits_32.c"
+        "fonts/ui_digits_48.c"
         "apps/podcast/app_podcast.cc"
         "apps/podcast/podcast_catalog.cc"
         "apps/audiobook/app_audiobook.cc"
@@ -137,6 +138,7 @@ idf_component_register(
         esp_http_server
         spiffs
         lwip
+        esp_rom
 )
 target_link_options(${COMPONENT_LIB} INTERFACE
     "-Wl,--undefined=__wrap_opus_encoder_create,--undefined=__wrap_opus_encoder_destroy"

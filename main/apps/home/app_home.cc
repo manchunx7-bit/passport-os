@@ -93,7 +93,6 @@ constexpr char kTag[] = "app_home";
 constexpr int kMargin = 12;
 constexpr int kContentW = 240 - kMargin * 2;  // 216
 constexpr int kInfoLeft = 118; // Visible left edge of time, date and location pin.
-constexpr int kClockSlotOffset[5] = {0, 27, 55, 62, 89};
 
 constexpr int64_t kWeatherFirstDelayMs = 15000;
 // 亮屏时天气每 15 分钟自动刷新(Open-Meteo 当前值本身按 15 分钟更新);
@@ -158,24 +157,35 @@ std::atomic<bool> s_force_weather{false};
 int64_t s_manual_weather_ms = -30000;
 uint8_t s_detail_mode = 0;
 lv_obj_t *s_screen = nullptr;
-lv_obj_t *s_glu_value = nullptr;       // 血糖数值(ui_digits_32 标签,如 "5.6" / "12.3")
-lv_obj_t *s_glu_unit = nullptr;        // 单位 mmol/L 或 mg/dL 小字
-lv_obj_t *s_glu_title = nullptr;       // 左上角 "实时血糖"
-lv_obj_t *s_glu_trend = nullptr;       // 趋势中文(平稳 / 上升 / 快速下降 ...)
-lv_obj_t *s_glu_time = nullptr;        // 更新时间 文本
-lv_obj_t *s_glu_hint = nullptr;        // 未配置 / 等待数据 提示
+lv_obj_t *s_clk_text = nullptr;        // 顶部左:当前时钟 "23:41"
+lv_obj_t *s_wx_text = nullptr;         // 顶部右:天气 "晴 18℃"
+lv_obj_t *s_glu_when = nullptr;        // 采样行 "12月8日 23:41 · 3 分钟前"
+lv_obj_t *s_glu_value = nullptr;       // 血糖大读数(ui_digits_48)
+lv_obj_t *s_glu_delta = nullptr;       // 与上一条相比的差值 "-0.2"
+lv_obj_t *s_glu_unit = nullptr;        // 单位 mmol/L 或 mg/dL
+lv_obj_t *s_glu_hint = nullptr;        // 未配置 / 等待数据 / 鉴权失败 提示
+lv_obj_t *s_glu_arrow_a = nullptr;     // 趋势箭头的杆 + 头(第一组)
+lv_obj_t *s_glu_arrow_b = nullptr;
+lv_obj_t *s_glu_arrow_c = nullptr;     // 双箭头时的第二组
+lv_obj_t *s_glu_arrow_d = nullptr;
+lv_obj_t *s_glu_curve = nullptr;       // 近 4 小时曲线
+lv_obj_t *s_glu_curve_lo = nullptr;    // 目标范围上下限
+lv_obj_t *s_glu_curve_hi = nullptr;
+lv_obj_t *s_glu_card_box[3] = {nullptr, nullptr, nullptr};
+lv_obj_t *s_glu_card_label[3] = {nullptr, nullptr, nullptr};
+lv_obj_t *s_glu_card_value[3] = {nullptr, nullptr, nullptr};
 uint32_t s_glu_version_seen = 0;
 uint32_t s_glu_color = 0;               // 数值当前颜色(按 mmol/L 阈值)
+lv_point_precise_t s_arrow_pts[4][4];   // 箭头折线点(绝对坐标,由 refresh 填)
+lv_point_precise_t s_curve_pts[HOME_GLUCOSE_CURVE_POINTS];
+lv_point_precise_t s_curve_lo_pts[2];
+lv_point_precise_t s_curve_hi_pts[2];
 lv_obj_t *s_lbl_date = nullptr;
 lv_obj_t *s_wifi_bars[3] = {nullptr, nullptr, nullptr};
 ui_pixel_battery_t s_batt = {nullptr, nullptr};
 lv_obj_t *s_band_img = nullptr;        // 底部艺术底图
 bool s_share_visible = false;
 uint8_t s_share_index = 0;
-lv_obj_t *s_clk_slots[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
-lv_obj_t *s_clk_colon[2] = {nullptr, nullptr};   // 冒号两点,每秒呼吸
-char s_clk_slot_char[5] = {0, 0, 0, 0, 0};       // 各槽当前字符,变化才重绘
-bool s_clk_colon_on = false;
 lv_obj_t *s_lbl_name = nullptr;
 lv_obj_t *s_lbl_sig = nullptr;
 lv_obj_t *s_wicon_zone = nullptr;    // Weather glyph: 22×22, drawn without child objects.
@@ -365,36 +375,6 @@ const uint8_t kDigitGlyphs[11][7] = {
     {0x00, 0x00, 0x00, 0x0E, 0x00, 0x00, 0x00},  // '-' 占位
 };
 
-// Draw the same pixel glyph directly. A digit no longer owns 10-25 child
-// objects, and a minute change no longer frees/reallocates their styles.
-void draw_digit_event(lv_event_t *event) {
-    auto *slot = static_cast<lv_obj_t *>(lv_event_get_target(event));
-    const char c = *static_cast<const char *>(lv_event_get_user_data(event));
-    lv_area_t origin;
-    lv_obj_get_coords(slot, &origin);
-    lv_draw_rect_dsc_t ink;
-    lv_draw_rect_dsc_init(&ink);
-    ink.bg_color = lv_color_hex(kClock);
-    ink.bg_opa = LV_OPA_COVER;
-    int idx = kDashGlyphIdx;
-    if (c >= '0' && c <= '9') idx = c - '0';
-    // The panel is refreshed in 12-row bands; only queue dots inside this band.
-    lv_layer_t *layer = lv_event_get_layer(event);
-    const lv_area_t clip = layer->_clip_area;
-    for (int r = 0; r < 7; ++r) {
-        const int y = origin.y1 + r * kCell;
-        if (y > clip.y2) break;
-        if (y + kDot - 1 < clip.y1) continue;
-        for (int col = 0; col < 5; ++col) {
-            if (kDigitGlyphs[idx][r] & (0x10 >> col)) {
-                const int x = origin.x1 + col * kCell;
-                const lv_area_t dot = {x, y, x + kDot - 1, y + kDot - 1};
-                lv_draw_rect(layer, &ink, &dot);
-            }
-        }
-    }
-}
-
 // ---- 血糖面板 ----
 // 趋势用中文文字表达,与 Nightscout direction 一一对应。
 static const char *glucose_trend_text(uint8_t trend) {
@@ -423,27 +403,199 @@ static uint32_t glucose_color(uint16_t mmol_x10) {
     return ui_theme_color_on_dark(UI_COLOR_SUCCESS);
 }
 
+// ---- 血糖主区 ----
+// 版面(240×320):顶部两行小字 / 48px 大读数 + 趋势箭头 + 差值 / 单位 /
+// 近 4 小时曲线 / IOB·COB·BASAL 三张卡片。
+constexpr int kGluValueX = 39, kGluValueY = 66, kGluValueW = 120, kGluValueH = 56;
+constexpr int kArrowBoxX = 165, kArrowBoxY = 66, kArrowBoxSize = 36;
+constexpr int kGluUnitY = 124;
+constexpr int kCurveX = 18, kCurveY = 152, kCurveW = 204, kCurveH = 84;
+constexpr int kCardY = 242, kCardW = 66, kCardH = 40, kCardGap = 6;
+constexpr int kCurveLo = 39, kCurveHi = 100;   // 目标范围 3.9–10.0 mmol/L
+
+// 趋势箭头:每个方向由一根杆 + 一个 V 形头组成,都是 lv_line。
+// 双箭头再画一组,沿垂直方向偏移。坐标相对箭头盒(36×36,中心 18,18)。
+static void arrow_group(lv_obj_t *shaft, lv_obj_t *head, lv_point_precise_t *pts,
+                        float cx, float cy, float dx, float dy, uint32_t color) {
+    const float half = 16.0f, hl = 11.0f, hw = 7.0f;
+    const float tx = cx - dx * half, ty = cy - dy * half;   // 尾
+    const float px = cx + dx * half, py = cy + dy * half;   // 尖
+    const float nx = -dy, ny = dx;                          // 垂线
+    pts[0] = {(lv_value_precise_t)tx, (lv_value_precise_t)ty};
+    pts[1] = {(lv_value_precise_t)px, (lv_value_precise_t)py};
+    pts[2] = {(lv_value_precise_t)(px - dx * hl + nx * hw), (lv_value_precise_t)(py - dy * hl + ny * hw)};
+    pts[3] = {(lv_value_precise_t)px, (lv_value_precise_t)py};
+    pts[4] = {(lv_value_precise_t)(px - dx * hl - nx * hw), (lv_value_precise_t)(py - dy * hl - ny * hw)};
+    lv_line_set_points(shaft, pts, 2);
+    lv_line_set_points(head, pts + 2, 3);
+    lv_obj_set_style_line_color(shaft, lv_color_hex(color), 0);
+    lv_obj_set_style_line_color(head, lv_color_hex(color), 0);
+    lv_obj_remove_flag(shaft, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_remove_flag(head, LV_OBJ_FLAG_HIDDEN);
+}
+
+void glucose_arrow_refresh(uint8_t trend, uint32_t color) {
+    if (!s_glu_arrow_a) return;
+    // 第二组默认隐藏;只有双箭头时显示
+    lv_obj_add_flag(s_glu_arrow_c, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(s_glu_arrow_d, LV_OBJ_FLAG_HIDDEN);
+    if (trend == HOME_GLUCOSE_TREND_NONE) {
+        lv_obj_add_flag(s_glu_arrow_a, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_glu_arrow_b, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    float dx = 0, dy = 0;
+    bool twin = false;
+    switch (trend) {
+        case HOME_GLUCOSE_TREND_DOUBLE_UP: dx = 0; dy = -1; twin = true; break;
+        case HOME_GLUCOSE_TREND_SINGLE_UP: dx = 0; dy = -1; break;
+        case HOME_GLUCOSE_TREND_FORTY_FIVE_UP: dx = 0.7071f; dy = -0.7071f; break;
+        case HOME_GLUCOSE_TREND_FLAT: dx = 1; dy = 0; break;
+        case HOME_GLUCOSE_TREND_FORTY_FIVE_DOWN: dx = 0.7071f; dy = 0.7071f; break;
+        case HOME_GLUCOSE_TREND_SINGLE_DOWN: dx = 0; dy = 1; break;
+        case HOME_GLUCOSE_TREND_DOUBLE_DOWN: dx = 0; dy = 1; twin = true; break;
+        default: break;
+    }
+    const float cx = kArrowBoxSize / 2.0f, cy = kArrowBoxSize / 2.0f;
+    arrow_group(s_glu_arrow_a, s_glu_arrow_b, s_arrow_pts[0], cx, cy, dx, dy, color);
+    if (twin) {
+        // 沿垂直方向错开 8px,形成 ⇈ / ⇊
+        const float nx = -dy * 8.0f, ny = dx * 8.0f;
+        arrow_group(s_glu_arrow_c, s_glu_arrow_d, s_arrow_pts[1], cx + nx, cy + ny, dx, dy, color);
+    }
+}
+
+// 曲线:横轴均匀铺满曲线宽度,纵轴按数据自适应(至少覆盖 4.0 mmol/L),
+// 这样平稳期也能看出起伏。超出可视范围的读数被钳到底/顶。
+void glucose_curve_refresh(const home_glucose_t &g, uint32_t color) {
+    if (!s_glu_curve) return;
+    const int n = g.curve_count;
+    if (n < 2) {
+        lv_obj_add_flag(s_glu_curve, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_glu_curve_lo, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_glu_curve_hi, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    int lo = g.curve[0], hi = g.curve[0];
+    for (int i = 1; i < n; ++i) {
+        if (g.curve[i] < lo) lo = g.curve[i];
+        if (g.curve[i] > hi) hi = g.curve[i];
+    }
+    if (hi - lo < 40) {           // 至少 4.0 mmol/L 的纵向跨度
+        const int mid = (hi + lo) / 2;
+        lo = mid - 20;
+        hi = mid + 20;
+    }
+    const int pad = (hi - lo) / 6;
+    lo -= pad;
+    hi += pad;
+
+    // 坐标相对曲线框(子对象),不要再加框的绝对位置
+    const int x0 = 5, x1 = kCurveW - 5;
+    const int y0 = 8, y1 = kCurveH - 8;
+    auto to_y = [&](int v) {
+        if (v < lo) v = lo;
+        if (v > hi) v = hi;
+        return y1 - (int)((long)(v - lo) * (y1 - y0) / (hi - lo));
+    };
+    for (int i = 0; i < n; ++i) {
+        s_curve_pts[i].x = (lv_value_precise_t)(x0 + (long)i * (x1 - x0) / (n - 1));
+        s_curve_pts[i].y = (lv_value_precise_t)to_y(g.curve[i]);
+    }
+    lv_line_set_points(s_glu_curve, s_curve_pts, (uint32_t)n);
+    lv_obj_set_style_line_color(s_glu_curve, lv_color_hex(color), 0);
+    lv_obj_remove_flag(s_glu_curve, LV_OBJ_FLAG_HIDDEN);
+
+    // 目标范围两条参考线;出了画面就藏起来,不画到框外
+    auto range_line = [&](lv_obj_t *line, lv_point_precise_t *pts, int v) {
+        if (v < lo || v > hi) {
+            lv_obj_add_flag(line, LV_OBJ_FLAG_HIDDEN);
+            return;
+        }
+        pts[0] = {(lv_value_precise_t)x0, (lv_value_precise_t)to_y(v)};
+        pts[1] = {(lv_value_precise_t)x1, (lv_value_precise_t)to_y(v)};
+        lv_line_set_points(line, pts, 2);
+        lv_obj_remove_flag(line, LV_OBJ_FLAG_HIDDEN);
+    };
+    range_line(s_glu_curve_lo, s_curve_lo_pts, kCurveLo);
+    range_line(s_glu_curve_hi, s_curve_hi_pts, kCurveHi);
+}
+
+// 三张指标卡:取不到值显示 --,不拿 0 冒充。
+void glucose_cards_refresh(const home_glucose_t &g) {
+    char buf[16];
+    if (s_glu_card_value[0]) {
+        if (g.has_iob) std::snprintf(buf, sizeof(buf), "%.1fU", g.iob);
+        else std::snprintf(buf, sizeof(buf), "--");
+        lv_label_set_text(s_glu_card_value[0], buf);
+    }
+    if (s_glu_card_value[1]) {
+        if (g.has_cob) std::snprintf(buf, sizeof(buf), "%.0fg", g.cob);
+        else std::snprintf(buf, sizeof(buf), "--");
+        lv_label_set_text(s_glu_card_value[1], buf);
+    }
+    if (s_glu_card_value[2]) {
+        if (g.has_basal) std::snprintf(buf, sizeof(buf), "%.2f", g.basal);
+        else std::snprintf(buf, sizeof(buf), "--");
+        lv_label_set_text(s_glu_card_value[2], buf);
+    }
+}
+
 void glucose_panel_refresh() {
     if (!s_glu_value) return;
     home_glucose_t g;
     home_glucose_get(&g);
     const uint32_t color = g.valid ? glucose_color(g.mmol_x10) : kPhos;
     s_glu_color = color;
+
     if (g.valid) {
         char buf[8];
         glucose_format(g.mmol_x10, g.unit_mgdl, buf, sizeof(buf));
         lv_label_set_text(s_glu_value, buf);
         lv_label_set_text(s_glu_unit, g.unit_mgdl ? "mg/dL" : "mmol/L");
-        lv_label_set_text(s_glu_trend, glucose_trend_text((uint8_t)g.trend));
+        if (g.has_delta) {
+            const int d = g.delta_x10;
+            const int mag = d < 0 ? -d : d;
+            std::snprintf(buf, sizeof(buf), "%s%d.%d", d < 0 ? "-" : "+", mag / 10, mag % 10);
+            lv_label_set_text(s_glu_delta, buf);
+        } else {
+            lv_label_set_text(s_glu_delta, "");
+        }
     } else {
         lv_label_set_text(s_glu_value, "");
         lv_label_set_text(s_glu_unit, "");
-        lv_label_set_text(s_glu_trend, "");
+        lv_label_set_text(s_glu_delta, "");
     }
     lv_obj_set_style_text_color(s_glu_value, lv_color_hex(color), 0);
     lv_obj_set_style_text_color(s_glu_unit, lv_color_hex(color), 0);
-    lv_obj_set_style_text_color(s_glu_trend, lv_color_hex(color), 0);
-    // 未配置 / 等待数据提示;有数据时隐藏
+    lv_obj_set_style_text_color(s_glu_delta, lv_color_hex(color), 0);
+    glucose_arrow_refresh(g.valid ? (uint8_t)g.trend : HOME_GLUCOSE_TREND_NONE, color);
+    glucose_curve_refresh(g, color);
+    glucose_cards_refresh(g);
+
+    // 采样行:月日 + 时:分,再加距今多久
+    if (s_glu_when) {
+        char buf[64];
+        if (g.valid && g.sample_epoch) {
+            time_t t = (time_t)g.sample_epoch + time_sync_tz_offset_sec();
+            struct tm tmv;
+            gmtime_r(&t, &tmv);
+            char ago[32] = "";
+            const time_t now = time(nullptr);
+            if (now > (time_t)g.sample_epoch && home_clock_valid()) {
+                long mins = (long)((now - (time_t)g.sample_epoch) / 60);
+                if (mins < 1) std::snprintf(ago, sizeof(ago), " · 刚刚");
+                else if (mins < 60) std::snprintf(ago, sizeof(ago), " · %ld 分钟前", mins);
+                else std::snprintf(ago, sizeof(ago), " · %ld 小时前", mins / 60);
+            }
+            std::snprintf(buf, sizeof(buf), "%d月%d日 %02d:%02d%s", tmv.tm_mon + 1, tmv.tm_mday,
+                          tmv.tm_hour, tmv.tm_min, ago);
+        } else {
+            std::snprintf(buf, sizeof(buf), "尚未取到读数");
+        }
+        lv_label_set_text(s_glu_when, buf);
+    }
+
     if (s_glu_hint) {
         if (!g.configured) {
             lv_label_set_text(s_glu_hint, "未配置");
@@ -455,116 +607,124 @@ void glucose_panel_refresh() {
             lv_obj_add_flag(s_glu_hint, LV_OBJ_FLAG_HIDDEN);
         }
     }
-    // 更新时间:有数据时显示采样 "时:分"
-    if (s_glu_time) {
-        if (g.valid && g.sample_epoch) {
-            time_t t = (time_t)g.sample_epoch + time_sync_tz_offset_sec();
-            struct tm tmv;
-            gmtime_r(&t, &tmv);
-            char buf[8];
-            snprintf(buf, sizeof(buf), "%02d:%02d", tmv.tm_hour, tmv.tm_min);
-            lv_label_set_text(s_glu_time, buf);
-        } else {
-            lv_label_set_text(s_glu_time, "");
-        }
-    }
 }
 
-void glucose_panel_create(lv_obj_t *zone) {
-    const int w = 96;
-    // 左上角标题,与更新时间同样式
-    s_glu_title = make_label(zone, &buddy_font_16, kPhosDim, LV_TEXT_ALIGN_LEFT);
-    lv_label_set_text(s_glu_title, "实时血糖");
-    lv_obj_set_size(s_glu_title, w, 18);
-    lv_obj_set_pos(s_glu_title, 0, 0);
-    // 数值:Montserrat 32 数字字库,居中
-    s_glu_value = make_label(zone, &ui_digits_32, kPhos, LV_TEXT_ALIGN_CENTER);
+void glucose_panel_create(lv_obj_t *parent) {
+    // 顶部左:当前时钟;顶部右:天气
+    s_clk_text = make_label(parent, &lv_font_montserrat_16, kPhos, LV_TEXT_ALIGN_LEFT);
+    lv_obj_set_pos(s_clk_text, 18, 27);
+    lv_obj_set_size(s_clk_text, 60, 20);
+    lv_label_set_text(s_clk_text, "--:--");
+
+    s_wx_text = make_label(parent, &buddy_font_16, kPhosDim, LV_TEXT_ALIGN_RIGHT);
+    lv_obj_set_pos(s_wx_text, 118, 27);
+    lv_obj_set_size(s_wx_text, 104, 20);
+    lv_label_set_long_mode(s_wx_text, LV_LABEL_LONG_MODE_DOTS);
+    lv_label_set_text(s_wx_text, "");
+
+    // 采样行
+    s_glu_when = make_label(parent, &buddy_font_16, kPhosDim, LV_TEXT_ALIGN_CENTER);
+    lv_obj_set_pos(s_glu_when, 10, 47);
+    lv_obj_set_size(s_glu_when, 220, 20);
+    lv_label_set_long_mode(s_glu_when, LV_LABEL_LONG_MODE_CLIP);
+    lv_label_set_text(s_glu_when, "");
+
+    // 大读数(右对齐,箭头贴在它右侧)
+    s_glu_value = make_label(parent, &ui_digits_48, kPhos, LV_TEXT_ALIGN_RIGHT);
+    lv_obj_set_pos(s_glu_value, kGluValueX, kGluValueY);
+    lv_obj_set_size(s_glu_value, kGluValueW, kGluValueH);
     lv_label_set_text(s_glu_value, "");
-    lv_obj_set_size(s_glu_value, w, 38);
-    lv_obj_set_pos(s_glu_value, 0, 20);
-    // 单位:16px 小字
-    s_glu_unit = make_label(zone, &buddy_font_16, kPhos, LV_TEXT_ALIGN_CENTER);
+
+    // 箭头盒:两根杆 + 两套头,双箭头时才用到后两个
+    lv_obj_t *box = px_container(parent, kArrowBoxX, kArrowBoxY, kArrowBoxSize, kArrowBoxSize);
+    s_glu_arrow_a = lv_line_create(box);
+    s_glu_arrow_b = lv_line_create(box);
+    s_glu_arrow_c = lv_line_create(box);
+    s_glu_arrow_d = lv_line_create(box);
+    lv_obj_t *lines[4] = {s_glu_arrow_a, s_glu_arrow_b, s_glu_arrow_c, s_glu_arrow_d};
+    for (lv_obj_t *ln : lines) {
+        lv_obj_set_style_line_width(ln, 4, 0);
+        lv_obj_set_style_line_rounded(ln, true, 0);
+        lv_obj_add_flag(ln, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    // 差值
+    s_glu_delta = make_label(parent, &lv_font_montserrat_14, kPhos, LV_TEXT_ALIGN_CENTER);
+    lv_obj_set_pos(s_glu_delta, kArrowBoxX - 6, kGluValueY + 38);
+    lv_obj_set_size(s_glu_delta, kArrowBoxSize + 12, 18);
+    lv_label_set_text(s_glu_delta, "");
+
+    // 单位
+    s_glu_unit = make_label(parent, &buddy_font_16, kPhos, LV_TEXT_ALIGN_CENTER);
+    lv_obj_set_pos(s_glu_unit, 10, kGluUnitY);
+    lv_obj_set_size(s_glu_unit, 220, 20);
     lv_label_set_text(s_glu_unit, "");
-    lv_obj_set_size(s_glu_unit, w, 18);
-    lv_obj_set_pos(s_glu_unit, 0, 56);
-    // 趋势中文:数值下方、更新时间上方,居中
-    s_glu_trend = make_label(zone, &buddy_font_16, kPhos, LV_TEXT_ALIGN_CENTER);
-    lv_label_set_text(s_glu_trend, "");
-    lv_obj_set_size(s_glu_trend, w, 18);
-    lv_obj_set_pos(s_glu_trend, 0, 78);
-    // 提示文字:未配置 / 等待数据,占据数值行
-    s_glu_hint = make_label(zone, &buddy_font_16, kPhosDim, LV_TEXT_ALIGN_CENTER);
+
+    // 提示(未配置 / 等待数据 / 鉴权失败)
+    s_glu_hint = make_label(parent, &buddy_font_16, kPhosDim, LV_TEXT_ALIGN_CENTER);
+    lv_obj_set_pos(s_glu_hint, 10, kGluValueY + 16);
+    lv_obj_set_size(s_glu_hint, 220, 20);
     lv_label_set_long_mode(s_glu_hint, LV_LABEL_LONG_MODE_CLIP);
-    lv_obj_set_size(s_glu_hint, w, 20);
-    lv_obj_set_pos(s_glu_hint, 0, 29);
-    // 更新时间
-    s_glu_time = make_label(zone, &buddy_font_16, kPhosDim, LV_TEXT_ALIGN_CENTER);
-    lv_obj_set_size(s_glu_time, w, 20);
-    lv_obj_set_pos(s_glu_time, 0, 100);
-    lv_label_set_text(s_glu_time, "");
+    lv_obj_add_flag(s_glu_hint, LV_OBJ_FLAG_HIDDEN);
+
+    // 曲线框
+    lv_obj_t *cbox = px_container(parent, kCurveX, kCurveY, kCurveW, kCurveH);
+    lv_obj_set_style_radius(cbox, 4, 0);
+    lv_obj_set_style_border_width(cbox, 1, 0);
+    lv_obj_set_style_border_color(cbox, lv_color_hex(kPhosBorder), 0);
+    lv_obj_set_style_bg_color(cbox, lv_color_hex(ui_theme_color_on_dark(UI_COLOR_SURFACE)), 0);
+    lv_obj_set_style_bg_opa(cbox, LV_OPA_COVER, 0);
+    s_glu_curve = lv_line_create(cbox);
+    s_glu_curve_lo = lv_line_create(cbox);
+    s_glu_curve_hi = lv_line_create(cbox);
+    lv_obj_set_style_line_width(s_glu_curve, 2, 0);
+    lv_obj_set_style_line_rounded(s_glu_curve, true, 0);
+    for (lv_obj_t *ln : {s_glu_curve_lo, s_glu_curve_hi}) {
+        lv_obj_set_style_line_width(ln, 1, 0);
+        lv_obj_set_style_line_color(ln, lv_color_hex(kPhosBorder), 0);
+    }
+
+    // 三张指标卡
+    const int cards_x0 = (240 - (kCardW * 3 + kCardGap * 2)) / 2;
+    const char *labels[3] = {"IOB", "COB", "BASAL"};
+    for (int i = 0; i < 3; ++i) {
+        lv_obj_t *card = px_container(parent, cards_x0 + i * (kCardW + kCardGap), kCardY, kCardW, kCardH);
+        lv_obj_set_style_radius(card, 4, 0);
+        lv_obj_set_style_border_width(card, 1, 0);
+        lv_obj_set_style_border_color(card, lv_color_hex(kPhosBorder), 0);
+        lv_obj_set_style_bg_color(card, lv_color_hex(ui_theme_color_on_dark(UI_COLOR_SURFACE)), 0);
+        lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+        s_glu_card_box[i] = card;
+
+        lv_obj_t *lab = make_label(card, &lv_font_montserrat_10, kPhosDim, LV_TEXT_ALIGN_CENTER);
+        lv_obj_set_pos(lab, 0, 4);
+        lv_obj_set_size(lab, kCardW, 14);
+        lv_label_set_text(lab, labels[i]);
+        s_glu_card_label[i] = lab;
+
+        lv_obj_t *val = make_label(card, &lv_font_montserrat_16, kPhos, LV_TEXT_ALIGN_CENTER);
+        lv_obj_set_pos(val, 0, 18);
+        lv_obj_set_size(val, kCardW, 20);
+        lv_label_set_long_mode(val, LV_LABEL_LONG_MODE_CLIP);
+        lv_label_set_text(val, "--");
+        s_glu_card_value[i] = val;
+    }
+
     glucose_panel_refresh();
 }
 
-// 数字槽重绘 + 日期 + 冒号每秒呼吸(时钟区唯一的逐秒动作,只动 opa 不重排)
+// 顶部时钟:只更新文本,不再逐秒重绘点阵槽。
 void update_clock_labels() {
-    char hh[3] = "--";
-    char mm[3] = "--";
-    char date_buf[24];
-    const bool valid = home_clock_valid();
-    if (valid) {
+    if (!s_clk_text) return;
+    if (home_clock_valid()) {
         char time_buf[8];
         home_clock_format_time(time_buf, sizeof(time_buf));
-        hh[0] = time_buf[0];
-        hh[1] = time_buf[1];
-        mm[0] = time_buf[3];
-        mm[1] = time_buf[4];
-        char ymd[16];
-        char week[8];
-        home_clock_format_date(ymd, sizeof(ymd));
-        home_clock_format_weekday(week, sizeof(week));
-        std::snprintf(date_buf, sizeof(date_buf), "%s %s", ymd, week);
+        lv_label_set_text(s_clk_text, time_buf);
     } else {
-        // 未校时一律显示占位符。时间只能来自 SNTP 或 PC 校时,设备自己没有可信来源。
-        std::snprintf(date_buf, sizeof(date_buf), "等待校时");
-    }
-
-    // The leading '1' and unsynchronized dash have one empty pixel column.
-    // Shift the whole clock as a group so its visible ink starts at kInfoLeft,
-    // retaining the existing spacing between digits and colon.
-    const int clock_inset = (hh[0] == '1' || hh[0] == '-') ? kCell : 0;
-    for (int i = 0; i < 5; ++i) {
-        const int x = kInfoLeft + kClockSlotOffset[i] - clock_inset;
-        if (s_clk_slots[i] && lv_obj_get_x(s_clk_slots[i]) != x)
-            lv_obj_set_x(s_clk_slots[i], x);
-    }
-    const char digits[4] = {hh[0], hh[1], mm[0], mm[1]};
-    const int slot_map[4] = {0, 1, 3, 4};   // 槽 2 是冒号
-    for (int i = 0; i < 4; ++i) {
-        const int slot = slot_map[i];
-        if (s_clk_slots[slot] && s_clk_slot_char[slot] != digits[i]) {
-            s_clk_slot_char[slot] = digits[i];
-            lv_obj_invalidate(s_clk_slots[slot]);
-        }
-    }
-    ui_pixel_label_set_text(s_lbl_date, date_buf);
-    lv_font_glyph_dsc_t first_glyph{};
-    const uint32_t first_codepoint = valid ? static_cast<uint8_t>(date_buf[0]) : 0x7b49; // 等
-    const int date_inset = lv_font_get_glyph_dsc(&buddy_font_16, &first_glyph, first_codepoint, 0)
-        ? first_glyph.ofs_x : 0;
-    // The subset glyph for 等 also has one transparent column inside its box.
-    lv_obj_set_x(s_lbl_date, kInfoLeft - date_inset - (valid ? 0 : 1));
-
-    s_clk_colon_on = !s_clk_colon_on;
-    for (lv_obj_t *dot : s_clk_colon) {
-        if (dot) {
-            lv_obj_set_style_opa(dot, s_clk_colon_on ? LV_OPA_COVER : LV_OPA_30, 0);
-        }
+        lv_label_set_text(s_clk_text, "--:--");
     }
 }
 
-// 电量画成一个 24×12 的迷你电池:外框 + 按 SOC 伸缩的内条 + 右侧百分比数字。
-// 比单纯的 "78%" 多占了两个对象,但一眼能读出剩余量,是值得的。
-// 顶栏电池与 Wi-Fi 信号都用共享像素构件,与 Launcher/AI语音 顶栏一致。
 void update_battery_label() {
     ui_pixel_battery_set_on_dark(&s_batt, bsp_battery_soc());
 
@@ -579,87 +739,24 @@ void update_battery_label() {
     ui_pixel_wifi_bars_set(s_wifi_bars, bars, color);
 }
 
-// 天气拆三段:城市(弱) / 天气短语(次) / 温度(强调色 + 20px 数字)。
-// 温度用 montserrat 而不是中文字库,是因为 "24°" 这种字形的数字比中文点阵细腻得多。
+// 顶部右侧只显示"天气短语 + 温度",城市写在资料里,首页不再重复。
 void update_weather_labels(const home_profile_t *prof) {
-    if (!s_ui_alive.load() || s_lbl_city == nullptr) return;
-    char pm_line[32];
-    home_air_quality_label(WifiManager::GetInstance().IsConnected(), pm_line, sizeof(pm_line));
-    if (s_lbl_stat) lv_label_set_text(s_lbl_stat, pm_line);
+    if (!s_ui_alive.load() || !s_wx_text) return;
     if (prof->lat[0] == '\0') {
-        lv_label_set_text(s_lbl_city, "未设城市");
-        lv_label_set_text(s_lbl_wtext, "");
-        lv_label_set_text(s_lbl_temp, "--");
-        if (s_lbl_humidity) lv_label_set_text(s_lbl_humidity, "湿度 --");
-        if (s_lbl_feels) lv_label_set_text(s_lbl_feels, "体感 --");
+        lv_label_set_text(s_wx_text, "");
         return;
     }
     home_weather_t w;
-    const bool ok = home_weather_get(&w);
-    lv_label_set_text(s_lbl_city, prof->city);
-    if (ok && w.valid) {
-        lv_label_set_text(s_lbl_wtext, home_weather_code_text(w.code));
-        char t[12];
-        std::snprintf(t, sizeof(t), "%d°", static_cast<int>(w.temp_c));
-        lv_label_set_text(s_lbl_temp, t);
-
-        char h[20];
-        std::snprintf(h, sizeof(h), "湿度 %u%%", (unsigned)w.humidity);
-        if (s_lbl_humidity) lv_label_set_text(s_lbl_humidity, h);
-
-        int feels = static_cast<int>(w.temp_c);
-        if (w.temp_c >= 25 && w.humidity > 60) {
-            feels += (w.humidity - 60) / 12;
-        } else if (w.temp_c < 15 && w.wind_kmh > 15) {
-            feels -= (w.wind_kmh - 15) / 10;
-        }
-        char f[20];
-        std::snprintf(f, sizeof(f), "体感 %d°", feels);
-        if (s_lbl_feels) lv_label_set_text(s_lbl_feels, f);
-
-    } else {
-        lv_label_set_text(s_lbl_wtext, s_weather_fetching ? "更新" : "暂无");
-        lv_label_set_text(s_lbl_temp, "--");
-        if (s_lbl_humidity) lv_label_set_text(s_lbl_humidity, "湿度 --");
-        if (s_lbl_feels) lv_label_set_text(s_lbl_feels, "体感 --");
-    }
-}
-
-// 天气卡风级行:风向 + 蒲福风级 (例如:北风 3级)。
-void update_wind_line() {
-    if (!s_ui_alive.load() || s_lbl_wind == nullptr) return;
-    if (s_lbl_stat) {
-        char line[32];
-        home_air_quality_label(WifiManager::GetInstance().IsConnected(), line, sizeof(line));
-        ui_pixel_label_set_text(s_lbl_stat, line);
-    }
-    home_weather_t w;
     if (home_weather_get(&w) && w.valid) {
-        char line[40];
-        const int64_t now = static_cast<int64_t>(std::time(nullptr));
-        const bool unknown_age = w.updated_at == 0 || !home_clock_valid();
-        const bool stale = unknown_age
-            ? !WifiManager::GetInstance().IsConnected()
-            : now - static_cast<int64_t>(w.updated_at) >= kWeatherStaleSec;
-        if (stale) {
-            char age[24];
-            home_weather_age_text(w.updated_at, unknown_age ? 0 : now, age, sizeof(age));
-            if (unknown_age) std::snprintf(line, sizeof(line), "%s", age);
-            else std::snprintf(line, sizeof(line), "%s更新", age);
-        } else {
-            std::snprintf(line, sizeof(line), "%s %d级",
-                          home_weather_wind_dir_text(w.wind_dir),
-                          home_weather_beaufort(w.wind_kmh));
-        }
-        ui_pixel_label_set_text(s_lbl_wind, line);
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), "%s %d°", home_weather_code_text(w.code),
+                      static_cast<int>(w.temp_c));
+        lv_label_set_text(s_wx_text, buf);
     } else {
-        ui_pixel_label_set_text(s_lbl_wind, "风向 --");
+        lv_label_set_text(s_wx_text, s_weather_fetching ? "更新中" : "");
     }
 }
 
-// 底部一行在"操作提示 / 上传提示 / 详情"之间轮换(下键切换),
-// 上传模式优先级最高 —— 那时用户正盯着手机扫码,必须立刻看到 URL。
-// 按键提示用暗色退后(与其他页面一致);IP/PM2.5/上传地址等信息行保持亮色。
 void footer_set(const char *text, const lv_font_t *font, uint32_t color) {
     if (lv_obj_get_style_text_font(s_lbl_footer, LV_PART_MAIN) != font)
         lv_obj_set_style_text_font(s_lbl_footer, font, 0);
@@ -675,7 +772,7 @@ void update_footer_label() {
     }
 
     if (s_detail_mode == 1) {
-        footer_set("长按上换图 · 长按下设置", &buddy_font_16, kPhosDim);
+        footer_set("长按上刷新 · 长按下设置", &buddy_font_16, kPhosDim);
         return;
     }
     if (s_detail_mode == 2) {
@@ -717,8 +814,8 @@ void update_footer_label() {
 }
 
 void apply_profile(const home_profile_t *prof) {
-    lv_label_set_text(s_lbl_name, prof->name[0] ? prof->name : "未设置姓名");
-    lv_label_set_text(s_lbl_sig, prof->signature[0] ? prof->signature : "未设置签名");
+    // 姓名/签名不再上首页,资料只影响天气与血糖配置。
+    (void)prof;
     refresh_weather_ui();
 }
 
@@ -732,46 +829,6 @@ lv_obj_t *make_label(lv_obj_t *parent, const lv_font_t *font, uint32_t color,
 }
 
 // Passport paper details are drawn on demand without retained child objects.
-void draw_passport_details(lv_event_t *event) {
-    pixel_scene::Ink ink(event);
-    // Open portrait and perforated seam replace retained decoration objects.
-    const uint32_t surface = ui_theme_color_on_dark(UI_COLOR_SURFACE);
-    const bool studio = ui_theme_is_studio();
-    if (studio) {
-        ink.rbox(116, 32, 118, 93, surface, 8, kPhosBorder, 1);
-        ink.rbox(116, 128, 118, 108, surface, 8, kPhosBorder, 1);
-    } else {
-        ink.box(116, 32, 118, 93, surface);
-        ink.box(116, 128, 118, 108, surface);
-    }
-    // 9x12 outlined map pin: stepped crown, open center and tapered tip.
-    // Center y=110.5 matches the visible city glyphs (y=104..117).
-    // Draw with the page, avoiding two retained decoration objects.
-    const uint32_t pin = studio ? UI_SECONDARY : kPhos;
-    ink.box(kInfoLeft + 2, 105, 5, 1, pin);
-    ink.box(kInfoLeft + 1, 106, 1, 1, pin); ink.box(kInfoLeft + 7, 106, 1, 1, pin);
-    ink.box(kInfoLeft + 0, 107, 1, 4, pin); ink.box(kInfoLeft + 8, 107, 1, 4, pin);
-    ink.box(kInfoLeft + 3, 108, 3, 2, kPhosDim);
-    ink.box(kInfoLeft + 1, 111, 1, 1, pin); ink.box(kInfoLeft + 7, 111, 1, 1, pin);
-    ink.box(kInfoLeft + 2, 112, 1, 1, pin); ink.box(kInfoLeft + 6, 112, 1, 1, pin);
-    ink.box(kInfoLeft + 3, 113, 1, 1, pin); ink.box(kInfoLeft + 5, 113, 1, 1, pin);
-    ink.box(kInfoLeft + 4, 114, 1, 3, pin);
-    for (int y = 34; y < 234; y += 8) ink.box(110, y, 1, 3, kPhosBorder);
-    ink.box(14, 32, 14, 2, kPhosBorder); ink.box(14, 32, 2, 12, kPhosBorder);
-    ink.box(88, 158, 14, 2, kPhosBorder); ink.box(100, 148, 2, 12, kPhosBorder);
-    if (studio) {
-        ink.rbox(14, 172, 22, 3, UI_ACCENT, 1);
-        ink.rbox(40, 172, 12, 3, UI_SECONDARY, 1);
-        ink.rbox(56, 172, 8, 3, UI_TERTIARY, 1);
-        ink.box(68, 173, 34, 1, kPhosBorder);
-    } else {
-        ink.box(14, 172, 24, 2, kPhos);
-        ink.box(42, 172, 60, 1, kPhosBorder);
-    }
-    for (int i = 0; i < 18; ++i) ink.box(14 + i * 5, 226, i % 3 ? 1 : 2, i % 4 ? 5 : 8, kPhosBorder);
-    ink.box(120, 162, 110, 1, kPhosBorder);
-}
-
 void create_ui() {
     s_screen = lv_obj_create(nullptr);
     lv_obj_set_style_pad_all(s_screen, 0, 0);
@@ -791,96 +848,9 @@ void create_ui() {
     lv_obj_t *passport = ui_pixel_label(s_screen, "PASSPORT", &lv_font_montserrat_14, kPhosDim);
     lv_obj_set_pos(passport, 42, 4);
 
-    lv_obj_add_event_cb(s_screen, draw_passport_details, LV_EVENT_DRAW_MAIN, nullptr);
 
-    // ---- 左侧区:血糖面板 + 姓名 + 签名 (自由站立,通透无盒) ----
-    // 面板区 96×138,自上而下:趋势箭头(15×15) / 数值+单位(点阵 25×35) / 更新时间(16px)
-    lv_obj_t *zone = px_container(s_screen, 12, 30, 96, 138);
-    lv_obj_set_style_border_width(zone, 0, 0);
-    lv_obj_set_style_bg_opa(zone, LV_OPA_TRANSP, 0);
-
-    glucose_panel_create(zone);
-
-    s_lbl_name = make_label(s_screen, &buddy_font_16, kPhos, LV_TEXT_ALIGN_LEFT);
-    lv_obj_set_style_text_letter_space(s_lbl_name, UI_LS_BODY, 0);
-    lv_obj_set_size(s_lbl_name, 90, 20);
-    lv_label_set_long_mode(s_lbl_name, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_pos(s_lbl_name, 14, 182);
-
-    s_lbl_sig = make_label(s_screen, &buddy_font_16, kPhosDim, LV_TEXT_ALIGN_LEFT);
-    lv_obj_set_size(s_lbl_sig, 90, 20);
-    lv_label_set_long_mode(s_lbl_sig, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_pos(s_lbl_sig, 14, 204);
-    lv_label_set_text(s_lbl_name, "未设置姓名");
-    lv_label_set_text(s_lbl_sig, "未设置签名");
-
-    // Clock sits 14px below the status bar; date and city form a compact group.
-    for (int i = 0; i < 5; ++i) {
-        s_clk_slots[i] = px_container(s_screen, kInfoLeft + kClockSlotOffset[i], 40,
-                                      i == 2 ? 4 : kDigitW, kClockH);
-        if (i != 2) lv_obj_add_event_cb(s_clk_slots[i], draw_digit_event,
-                                       LV_EVENT_DRAW_MAIN, &s_clk_slot_char[i]);
-    }
-    s_clk_colon[0] = px_block(s_clk_slots[2], 0, 7, 4, 4, kClock);
-    s_clk_colon[1] = px_block(s_clk_slots[2], 0, 21, 4, 4, kClock);
-
-    // Keep 6px between the 35px clock and its date line.
-    s_lbl_date = make_label(s_screen, &buddy_font_16, kPhos, LV_TEXT_ALIGN_LEFT);
-    lv_obj_set_width(s_lbl_date, 114);
-    lv_obj_set_pos(s_lbl_date, kInfoLeft, 81);
-
-    // Four clear pixels separate the outlined pin from the city name.
-    s_lbl_city = make_label(s_screen, &buddy_font_16, kPhosDim, LV_TEXT_ALIGN_LEFT);
-    lv_obj_set_pos(s_lbl_city, 131, 102);
-    lv_obj_set_size(s_lbl_city, 93, 20);
-    lv_label_set_long_mode(s_lbl_city, LV_LABEL_LONG_MODE_DOTS);
-
-    // ---- 右下环境气象区 (x114..234, y124..236: 经典三行大字版式) ----
-    // 行 1: 天气图标 + 大温度 + 天气状态
-    s_wicon_zone = px_container(s_screen, 116, 135, 22, 22);
-    lv_obj_add_event_cb(s_wicon_zone, draw_weather_icon_event, LV_EVENT_DRAW_MAIN, nullptr);
-    s_lbl_temp = make_label(s_screen, &lv_font_montserrat_20, kTemperature, LV_TEXT_ALIGN_LEFT);
-    lv_obj_set_pos(s_lbl_temp, 142, 134);
-    lv_obj_set_size(s_lbl_temp, 42, 24);
-    lv_label_set_long_mode(s_lbl_temp, LV_LABEL_LONG_MODE_CLIP);
-
-    s_lbl_wtext = make_label(s_screen, &buddy_font_16, kWeatherAccent, LV_TEXT_ALIGN_LEFT);
-    // Three full-width Chinese glyphs need 48px even without tracking.
-    // Bound the height as well: DOTS on a content-height label can still wrap.
-    lv_obj_set_pos(s_lbl_wtext, 186, 137);
-    lv_obj_set_size(s_lbl_wtext, 48, 20);
-    lv_obj_set_style_text_letter_space(s_lbl_wtext, 0, 0);
-    lv_label_set_long_mode(s_lbl_wtext, LV_LABEL_LONG_MODE_DOTS);
-
-    // 三行垂直清晰气象指标 (y=170, 192, 214), 采用 16px buddy_font_16，舒适清晰
-    s_lbl_humidity = make_label(s_screen, &buddy_font_16, kPhosDim, LV_TEXT_ALIGN_LEFT);
-    lv_obj_set_pos(s_lbl_humidity, 118, 170);
-    lv_obj_set_size(s_lbl_humidity, 112, 20);
-    lv_label_set_long_mode(s_lbl_humidity, LV_LABEL_LONG_MODE_DOTS);
-
-    s_lbl_wind = make_label(s_screen, &buddy_font_16, kPhosDim, LV_TEXT_ALIGN_LEFT);
-    lv_obj_set_pos(s_lbl_wind, 118, 192);
-    lv_obj_set_size(s_lbl_wind, 112, 20);
-    lv_label_set_long_mode(s_lbl_wind, LV_LABEL_LONG_MODE_DOTS);
-
-    s_lbl_stat = make_label(s_screen, &buddy_font_16, kPhosDim, LV_TEXT_ALIGN_LEFT);
-    lv_obj_set_pos(s_lbl_stat, 118, 214);
-    lv_obj_set_size(s_lbl_stat, 112, 20);
-    lv_label_set_long_mode(s_lbl_stat, LV_LABEL_LONG_MODE_DOTS);
-
-    s_lbl_feels = nullptr;
-
-    lv_label_set_text(s_lbl_temp, "--");
-    lv_label_set_text(s_lbl_wtext, "");
-    lv_label_set_text(s_lbl_humidity, "湿度 --");
-    lv_label_set_text(s_lbl_stat, "PM2.5 --");
-    ui_pixel_label_set_text(s_lbl_wind, "风向 --");
-
-    // ---- 底部艺术底图 (y240..320):A8 alpha 图 + 磷光绿 recolor,全宽出血 ----
-    s_band_img = lv_image_create(s_screen);
-    lv_image_set_src(s_band_img, &s_band_dsc[s_band_index]);
-    lv_obj_set_pos(s_band_img, 0, 240);
-    lv_obj_set_style_image_recolor(s_band_img, lv_color_hex(kBand), 0);
+    // ---- 血糖主区:时钟/天气/大读数/箭头/差值/曲线/指标卡 ----
+    glucose_panel_create(s_screen);
 
     // ---- 按键提示:底黑条 + 1px 细分隔线 + 提拉 6px 安全边距 ----
     px_block(s_screen, 0, 292, 240, 1, kPhosBorder);
@@ -1097,7 +1067,6 @@ void home_task(void *arg) {
             if (s_ui_alive.load() && app_registry_screen_is_on() && !s_share_visible) {
                 update_clock_labels();
                 update_battery_label();
-                update_wind_line();
                 // 底部行每秒重算:上传模式下它会把刚拿到的 IP 补进 URL,
                 // 避免"Wi-Fi 刚连上还没拿到地址"时显示成空的 http://。
                 update_footer_label();
@@ -1263,7 +1232,6 @@ void home_start() {
     apply_profile(&prof);
     update_clock_labels();
     update_battery_label();
-    update_wind_line();
     update_footer_label();
     lv_scr_load(s_screen);
     bsp_lvgl_unlock();
@@ -1312,18 +1280,21 @@ void home_stop() {
         lv_obj_delete(s_screen);
     }
     s_screen = nullptr;
+    s_clk_text = nullptr;
+    s_wx_text = nullptr;
+    s_glu_when = nullptr;
     s_glu_value = nullptr;
+    s_glu_delta = nullptr;
     s_glu_unit = nullptr;
-    s_glu_trend = nullptr;
-    s_glu_time = nullptr;
     s_glu_hint = nullptr;
-    s_lbl_date = nullptr;
+    s_glu_arrow_a = s_glu_arrow_b = s_glu_arrow_c = s_glu_arrow_d = nullptr;
+    s_glu_curve = s_glu_curve_lo = s_glu_curve_hi = nullptr;
+    for (lv_obj_t *&c : s_glu_card_box) c = nullptr;
+    for (lv_obj_t *&c : s_glu_card_label) c = nullptr;
+    for (lv_obj_t *&c : s_glu_card_value) c = nullptr;
     for (lv_obj_t *&bar : s_wifi_bars) bar = nullptr;
     s_batt = {nullptr, nullptr};
     s_band_img = nullptr;
-    for (lv_obj_t *&slot : s_clk_slots) slot = nullptr;
-    for (lv_obj_t *&dot : s_clk_colon) dot = nullptr;
-    std::memset(s_clk_slot_char, 0, sizeof(s_clk_slot_char));
     s_lbl_name = nullptr;
     s_lbl_sig = nullptr;
     s_wicon_zone = nullptr;
@@ -1357,15 +1328,15 @@ void home_on_key(uint8_t btn, app_btn_event_t event, uint16_t mv) {
         return;
     }
 
-    // 长按 UP = 无线麦快捷键说话（最近有伴侣连接时），否则切换底部艺术底图。
+    // 长按 UP = 无线麦快捷键说话（最近有伴侣连接时），否则立即拉一次血糖。
     if (btn == BSP_BTN_UP && event == BTN_EVT_LONG) {
         if (s_share_visible) return;
         if (bg_mic_pc_recent() && bg_mic_start_hw_ptt()) {
             return;
         }
-        bsp_lvgl_lock(-1);
-        band_art_next();
-        bsp_lvgl_unlock();
+        // 底部艺术图已从首页移除，长按改为手动刷新血糖（清掉节流，下一轮循环立即拉）。
+        s_glu_version_seen = 0;
+        home_glucose_resume();
         return;
     }
 

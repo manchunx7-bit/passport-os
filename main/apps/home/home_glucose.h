@@ -16,6 +16,7 @@ extern "C" {
 #define HOME_GLUCOSE_UNIT_MGDL 1
 #define HOME_GLUCOSE_STALE_SECONDS 900  /* 15 分钟无新数据视为过期 */
 #define HOME_GLUCOSE_INTERVAL_MS (2 * 60 * 1000) /* 2 分钟拉取一次 */
+#define HOME_GLUCOSE_CURVE_POINTS 48 /* 4 小时 / 5 分钟一条 */
 
 typedef struct {
     char url[HOME_GLUCOSE_URL_MAX];
@@ -43,6 +44,22 @@ typedef struct {
     home_glucose_trend_t trend;
     uint32_t sample_epoch; /* Nightscout 该条数据的 date,秒 */
     uint32_t fetched_epoch; /* 设备最近一次成功拉取的时间,秒 */
+
+    /* 与上一条读数的差,真值单位 mmol×10;无第二条读数时 has_delta 为 false */
+    bool has_delta;
+    int16_t delta_x10;
+
+    /* 近 4 小时曲线:curve[0] 最旧,…,curve[curve_count-1] 最新。真值 mmol×10 */
+    uint8_t curve_count;
+    uint16_t curve[HOME_GLUCOSE_CURVE_POINTS];
+
+    /* 泵指标,来自 Nightscout devicestatus;缺失时 has_* 为 false */
+    bool has_iob;
+    bool has_cob;
+    bool has_basal;
+    float iob;    /* 活性胰岛素 U */
+    float cob;    /* 活性碳水 g */
+    float basal;  /* 当前基础率 U/h */
 } home_glucose_t;
 
 /* 打开 NVS 读配置;未写入过的字段为空。 */
