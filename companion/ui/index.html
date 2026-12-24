@@ -1741,6 +1741,9 @@
 <script type="module">
   const isMac = document.documentElement.dataset.platform === 'mac';
 import { CHARACTER_META, CHARACTER_ORDER } from '/assets/pet/pet_characters.js';
+  // WebKit before Safari 16 (older Intel Macs) lacks these two.
+  AbortSignal.timeout ||= (ms) => { const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal; };
+  CanvasRenderingContext2D.prototype.roundRect ||= function (x, y, w, h) { this.rect(x, y, w, h); };
 (function () {
   const THEMES = {
     0: { name: '经典绿',   bg: '#03120B', surface: '#091E14', border: '#37694B', text: '#A8EDBB', dim: '#80AF90', accent: '#8CF5A6', clock: '#A8EDBB', band: '#8CF5A6', temp: '#A8EDBB', weatherAccent: '#8CF5A6', tones: ['#03120B', '#3A5B46', '#71A480', '#A8EDBB'] },

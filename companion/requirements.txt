@@ -6,4 +6,6 @@ sounddevice>=0.4.7
 pyserial>=3.5
 pythonnet>=3.0; sys_platform == "win32"
 certifi; sys_platform == "darwin"
+# Last release with an Intel Mac wheel; newer ones compile against the build machine's Homebrew OpenSSL.
+cryptography==48.0.1; sys_platform == "darwin" and platform_machine == "x86_64"
 esptool>=4.7,<6

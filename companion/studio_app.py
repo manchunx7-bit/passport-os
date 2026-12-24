@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import math
 import os
+import platform
 from pathlib import Path
 import sys
 import tempfile
@@ -955,6 +956,8 @@ def create_http_server(
             parsed = urlparse(self.path)
             if parsed.path in ("/", "/index.html"):
                 html = ui_html_path.read_bytes()
+                if page_seen := (window_ctrl or {}).get("page_seen"):
+                    page_seen()
                 if IS_MAC:
                     html = html.replace(b"<html ", b'<html data-platform="mac" ', 1)
                 self.send_response(200)
@@ -1014,6 +1017,8 @@ def create_http_server(
                 return
 
             if parsed.path == "/api/state":
+                if ui_seen := (window_ctrl or {}).get("ui_seen"):
+                    ui_seen()
                 state = backend.state_payload()
                 is_maximized = (window_ctrl or {}).get("is_maximized")
                 if is_maximized:
@@ -1484,6 +1489,38 @@ def _acquire_windows_single_instance() -> int | None | bool:
     return True
 
 
+def _attach_mac_webview(window: Any) -> bool:
+    """Show the page while it loads; pywebview otherwise leaves the window blank until loading ends."""
+    from webview.platforms.cocoa import BrowserView
+
+    view = BrowserView.instances[window.uid]
+    if not view.webview.window():
+        view.window.setContentView_(view.webview)
+        view.window.makeFirstResponder_(view.webview)
+    return view.webview.window() is not None
+
+
+def _watch_mac_page(page_seen: threading.Event, ui_seen: threading.Event, closed: threading.Event,
+                    reload_page: Any, open_browser: Any, log_path: Path, timeout: float = 12.0) -> str:
+    """Reload once if the page script never calls the local API, then fall back to the browser."""
+    for attempt in (1, 2):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if ui_seen.wait(0.1):
+                return "ready"
+            if closed.is_set():
+                return "closed"
+        try:  # Finder-launched apps have no useful stderr, so write the log file directly.
+            with open(log_path, "a", encoding="utf-8") as log:
+                log.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} Mac page not ready, attempt {attempt}: "
+                          f"macOS {platform.mac_ver()[0]} {platform.machine()}, "
+                          f"page_requested={page_seen.is_set()}\n")
+        except OSError:
+            pass
+        (reload_page if attempt == 1 else open_browser)()
+    return "browser"
+
+
 def run_desktop_app(port: int = 0, browser_only: bool = False, headless_check: bool = False,
                     mac_window_check: bool = False) -> int:
     mutex_handle: int | bool | None = True
@@ -1492,7 +1529,7 @@ def run_desktop_app(port: int = 0, browser_only: bool = False, headless_check: b
         if mutex_handle is None:
             return 0
     log_path = _setup_windowless_logging()
-    backend = StudioBackend(start_background=not (headless_check or mac_window_check))
+    backend = StudioBackend(start_background=not headless_check)
     window_ctrl: dict[str, Any] = {}
     server = create_http_server(backend, port=port, window_ctrl=window_ctrl)
     actual_port = int(server.server_address[1])
@@ -1586,12 +1623,25 @@ def run_desktop_app(port: int = 0, browser_only: bool = False, headless_check: b
 
     if IS_MAC:
         # Cocoa owns the main loop. Closing the only window also stops the local services.
-        checked = threading.Event()
+        checked, attached, closed = threading.Event(), threading.Event(), threading.Event()
+        page_seen, ui_seen = threading.Event(), threading.Event()
+        window_ctrl.update(page_seen=page_seen.set, ui_seen=ui_seen.set)
+
+        def attach_page():
+            if _attach_mac_webview(window):
+                attached.set()
+
+        def open_in_browser():
+            window.set_title("AI Passport Studio · 已在浏览器中打开，请保留此窗口")
+            webbrowser.open(url)
+
+        window.events.before_show += attach_page
+        window.events.closed += closed.set
 
         def check_window():
             try:
                 for _ in range(40):
-                    if window.evaluate_js("""
+                    if attached.is_set() and ui_seen.is_set() and window.evaluate_js("""
                         document.documentElement.dataset.platform === 'mac' &&
                         document.getElementById('windowControls').hidden &&
                         typeof window.pywebview.api.save_screenshot === 'function' &&
@@ -1610,6 +1660,8 @@ def run_desktop_app(port: int = 0, browser_only: bool = False, headless_check: b
                 window.events.loaded += check_window
             else:
                 backend.updates.start()
+                threading.Thread(target=_watch_mac_page, name="studio-mac-page", daemon=True, args=(
+                    page_seen, ui_seen, closed, lambda: window.load_url(url), open_in_browser, log_path)).start()
             webview.start(gui="cocoa")
             return int(mac_window_check and not checked.is_set())
         finally:

@@ -9,6 +9,10 @@ cd "$dir"
 app="AI Passport Studio.app"
 bin="$app/Contents/MacOS/AI Passport Studio"
 lipo "$bin" -verify_arch "$arch"
+if grep -rlE '/(usr/local|opt/homebrew)/Cellar/' "$app/Contents/Frameworks"; then
+  echo "Homebrew libraries only run on the build machine's macOS version or newer" >&2
+  exit 1
+fi
 codesign --force --deep --sign - "$app"
 codesign --verify --deep --strict "$app"
 "$bin" --headless-check
