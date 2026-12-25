@@ -104,6 +104,8 @@ class DeviceClient:
         self._muse: dict[str, Any] = {}
         self._reminders: dict[str, Any] = {"items": [], "rev": -1}
         self._lists: dict[str, Any] = {"lists": [], "active_list": None, "rev": -1}
+        # Studio 当前查看/写入的清单;0 = 让固件自己选(第一个清单)。
+        self._active_list_id: int = 0
         self._profile: dict[str, Any] = {}
 
         self._screen_rgb = bytearray(SCREEN_W * SCREEN_H * 3)
@@ -486,6 +488,17 @@ class DeviceClient:
                 self._reset_voice_locked()
             return self._voice_session
 
+    def select_list(self, list_id: int) -> dict[str, Any]:
+        """切换 Studio 正在查看和写入的清单(list_id=0 让固件回落到第一个清单)。"""
+        lid = max(0, int(list_id or 0))
+        res = self.rpc("lists_get", {"list_id": lid} if lid else {}, timeout=1.0, retries=1)
+        if res.get("ok"):
+            with self._lock:
+                self._active_list_id = lid
+                self._lists = res
+                self._last_list_rev = _as_int(res.get("rev", -1), -1)
+        return res
+
     def refresh_all(self) -> None:
         if not self.device_ip:
             return
@@ -550,7 +563,8 @@ class DeviceClient:
                     self._last_rem_rev = _as_int(r.get("rev", rem_rev), rem_rev)
 
         if list_rev != self._last_list_rev or _as_int(self._lists.get("rev", -1), -1) < 0:
-            l = self.rpc("lists_get", timeout=0.9, retries=1)
+            params = {"list_id": self._active_list_id} if self._active_list_id else {}
+            l = self.rpc("lists_get", params, timeout=0.9, retries=1)
             if l.get("ok"):
                 with self._lock:
                     if self._view_peer != peer:
@@ -745,7 +759,7 @@ class DeviceClient:
         return {"ok": True, "bytes": total, "chunks": seq}
 
     def capture_wifi_screen(
-        self, timeout: float = 2.8, target_ip: str | None = None, *, automatic: bool = False
+        self, timeout: float = 5.0, target_ip: str | None = None, *, automatic: bool = False
     ) -> tuple[bytes | None, dict[str, Any]]:
         """Capture real 240x320 LVGL screen frame over Wi-Fi UDP 33334."""
         ip = target_ip or self.device_ip
@@ -771,8 +785,18 @@ class DeviceClient:
                 return None, self._auth_failure(ack)
             break
 
-        if rx_packets == 0 or (ack or {}).get("error") == "capture_yielded":
-            return None, {"ok": False, "error": (ack or {}).get("error") or "capture_timeout"}
+        expected = int((ack or {}).get("packets") or 160)
+        # 只收到零星几个包时必须判定失败:frame_buf 是用上一帧初始化的,
+        # 缺的部分会保留旧画面,合成出来的 PNG 看着"正常"其实是上一屏。
+        if rx_packets == 0 or rx_packets < expected * 0.6:
+            return None, {
+                "ok": False,
+                "error": (ack or {}).get("error") or "capture_incomplete",
+                "packets": rx_packets,
+                "expected": expected,
+            }
+        if (ack or {}).get("error") == "capture_yielded":
+            return None, {"ok": False, "error": "capture_yielded"}
 
         img = Image.frombytes("RGB", (SCREEN_W, SCREEN_H), bytes(frame_buf))
         out = io.BytesIO()

@@ -17,6 +17,10 @@ esp_err_t nvs_settings_set_tz_hour(int8_t hour);
 esp_err_t nvs_settings_get_tz_min(int16_t *minutes);
 esp_err_t nvs_settings_set_tz_min(int16_t minutes);
 
+// 最后一次校时的 UTC 秒(离线重启后续时用);未存过返回 ESP_ERR_NVS_NOT_FOUND
+esp_err_t nvs_settings_get_clock_epoch(int64_t *epoch_sec);
+esp_err_t nvs_settings_set_clock_epoch(int64_t epoch_sec);
+
 void nvs_settings_factory_reset(void);   // 清 "app" 命名空间
 
 #ifdef __cplusplus

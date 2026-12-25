@@ -103,6 +103,9 @@ std::atomic<State> s_reported_state{State::Disconnected};
 
 // 控制任务私有状态
 State s_cur_state = State::Disconnected;
+// 本轮说完待提交对话回顾:等事件队列里的 AiSentence 消费完再落库,
+// 否则 tts.stop 的同步状态回调会赶在正文到达之前提交空文本。
+bool s_pending_commit = false;
 bool s_connect_pending = false;
 int64_t s_connect_started_ms = 0;
 int64_t s_thinking_since_ms = 0;
@@ -230,6 +233,11 @@ void on_state_changed(State st) {
     // the speaking face/waveform until the existing bounded drain finishes.
     if (old == State::Speaking && st != State::Speaking) {
         xiaozhi::AudioService::GetInstance().StopPlayback();
+        // 一轮说完了。注意这里**不能直接提交**:tts.stop 触发的 SetState 是同步回调,
+        // 而携带回复正文的 tts.sentence_start 只是投递到事件队列(Publish 异步)。
+        // 直接提交会拿到空的 AI 文本(真机表现:历史里只有"你说"),所以只置标志,
+        // 等事件队列消费完再提交(见控制循环里的 s_pending_commit)。
+        s_pending_commit = true;
     }
     if (st == State::Listening && old != st) s_listening_since_ms = now_ms();
     if (st != State::Listening) s_listening_since_ms = 0;
@@ -757,6 +765,8 @@ void handle_proto_event(const Event &ev) {
 
     case EvType::AiSentence:
         xiaozhi::ui_set_ai_text(ev.text);
+        // 屏幕上每句替换显示,历史里要保留整轮,所以另存一份累计
+        xiaozhi::ui_append_turn_ai(ev.text);
         break;
 
     case EvType::LlmEmotion:
@@ -940,6 +950,11 @@ void control_task(void *arg) {
         while (xQueueReceive(s_proto_q, &pev, 0) == pdTRUE) {
             handle_proto_event(pev);
             did_work = true;
+        }
+        // 队列已清空:AiSentence 都已消费,这时提交才能拿到完整回复文本
+        if (s_pending_commit) {
+            s_pending_commit = false;
+            xiaozhi::ui_commit_turn();
         }
 
         bool stop_requested = false;
@@ -1148,6 +1163,22 @@ void xiaozhi_app_on_key(uint8_t btn, app_btn_event_t event, uint16_t mv) {
         return;
     }
     if (!s_app_active) return;
+
+    // 对话回顾:长按上键进入/退出翻看。必须放在下面的 CLICK 过滤之前,
+    // 否则 LONG 事件会被直接丢掉。这条路径只碰 UI(内部加锁),不依赖协议。
+    if (event == BTN_EVT_LONG && btn == BSP_BTN_UP) {
+        xiaozhi::ui_history_toggle();
+        return;
+    }
+    // 翻看历史时不响应音量/说话键,避免看着旧对话却把当前一轮切掉
+    if (xiaozhi::ui_history_active()) {
+        if (event != BTN_EVT_CLICK) return;
+        if (btn == BSP_BTN_UP) xiaozhi::ui_history_move(1);        // 往更早翻
+        else if (btn == BSP_BTN_DOWN) xiaozhi::ui_history_move(-1); // 往更新翻
+        else if (btn == BSP_BTN_OK) xiaozhi::ui_history_toggle();   // 退出回实时
+        return;
+    }
+
     // 协议单例还没构造好之前不碰它：按键任务只有 3072 字节栈，而构造 Protocol
     // 会走 NVS 写入（SPI-Flash 擦写）这条很深的调用链。
     if (!s_protocol_ready) return;

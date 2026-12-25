@@ -14,11 +14,48 @@
 #include "lvgl.h"
 #include <esp_log.h>
 #include <cstdio>
+#include <cstring>
 #include "app_locale.h"
 
 namespace xiaozhi {
 
 namespace {
+
+// 小智回复偶尔含字体子集里没有的字符(生僻字、箭头、带圈数字、某些符号等),
+// LVGL 会把它们画成方框。按实际字形表逐字检查,缺字换成 '?',其余原样保留。
+// 比手工枚举 emoji 区间可靠:display_text.h 的 display_drops() 只覆盖常见 emoji。
+static bool has_glyph(uint32_t cp) {
+    lv_font_glyph_dsc_t dsc{};
+    return lv_font_get_glyph_dsc(&buddy_font_16, &dsc, cp, 0) && !dsc.is_placeholder;
+}
+
+static std::string sanitize_font(const std::string &text) {
+    std::string out;
+    out.reserve(text.size());
+    size_t i = 0;
+    while (i < text.size()) {
+        const auto lead = static_cast<unsigned char>(text[i]);
+        const size_t len = lead < 0x80 ? 1 : (lead >> 5) == 0x6 ? 2 :
+                           (lead >> 4) == 0xE ? 3 : (lead >> 3) == 0x1E ? 4 : 0;
+        bool valid = len != 0 && i + len <= text.size();
+        uint32_t cp = len == 1 ? lead : len == 2 ? (lead & 0x1F) :
+                      len == 3 ? (lead & 0x0F) : (lead & 0x07);
+        for (size_t k = 1; valid && k < len; ++k) {
+            const auto next = static_cast<unsigned char>(text[i + k]);
+            valid = (next & 0xC0) == 0x80;
+            cp = (cp << 6) | (next & 0x3F);
+        }
+        if (!valid) {  // 坏字节原样透传,交给 LVGL 处理
+            out.push_back(text[i++]);
+            continue;
+        }
+        if (cp < 0x20 || cp == 0x7F) { i += len; continue; }  // 控制字符
+        if (has_glyph(cp)) out.append(text.data() + i, len);
+        else out.push_back('?');
+        i += len;
+    }
+    return out;
+}
 
 // 状态点颜色:与整机状态色语义一致(墨/纸/草/黄/红/天蓝)
 #define kTextMain (UI_TEXT)
@@ -39,6 +76,9 @@ lv_obj_t *s_user_text_label = nullptr;
 lv_obj_t *s_ai_text_label = nullptr;
 lv_obj_t *s_hint_label = nullptr;
 lv_obj_t *s_companion = nullptr;
+// 首次进入小智提示一次"长按上键可翻看记录";非空表示提示还在显示,
+// 这段时间内 ui_set_state() 不改写底部文案,否则会被状态流转冲掉。
+lv_timer_t *s_tip_timer = nullptr;
 State s_face_state = State::Idle;
 uint32_t s_badge_color = 0;
 face::Animator s_face_animator;
@@ -58,6 +98,32 @@ bool s_text_expanded = false;
 
 constexpr size_t kMaxTextBytes = 1200;  // up to 400 three-byte Han characters
 constexpr int kTextLineSpace = 4;
+
+// ---- 对话回顾 ----
+// 只放 RAM:SPIFFS 空间不够(分区余量约 10KB),而且"回顾本次对话"是临时需求,
+// 断电清空反而符合语义。每条截到 360 字节,5 轮×2 条≈3.5KB。
+constexpr int kHistoryTurns = 5;
+constexpr size_t kHistoryTextBytes = 360;
+
+struct HistoryTurn {
+    std::string user;
+    std::string ai;
+};
+
+HistoryTurn s_history[kHistoryTurns];
+int s_history_count = 0;   // 有效轮数(<= kHistoryTurns)
+int s_history_head = 0;    // 最近一轮在环形数组里的下标
+int s_history_view = -1;   // -1=实时;>=0=正在看倒数第 view 轮
+std::string s_live_user;   // 进入翻看前的实时内容,退出时还原
+std::string s_live_ai;
+// 本轮完整回复:tts 的 sentence_start 逐句替换屏幕文本,这里单独累计供回顾用。
+// 新一轮用户说话(ui_set_user_text)时清空。
+std::string s_turn_ai;
+
+// view=0 是最近一轮,view=1 是上一轮
+int history_index(int view) {
+    return (s_history_head - view + kHistoryTurns * 2) % kHistoryTurns;
+}
 
 int text_height_for_lines(int lines) {
     return lines * buddy_font_16.line_height + (lines - 1) * kTextLineSpace;
@@ -190,6 +256,31 @@ void scroll_to_bottom_locked() {
     }
 }
 
+// 把倒数第 s_history_view 轮刷到屏幕上。会顺带覆盖 s_user_text/s_ai_reply_buffer,
+// 让 conversation_layout() 的"有没有内容"判断自动跟着历史走。
+void apply_history_locked() {
+    if (s_history_view < 0 || s_history_count <= 0) return;
+    const HistoryTurn &t = s_history[history_index(s_history_view)];
+    s_user_text = t.user;
+    s_ai_reply_buffer = t.ai;
+    if (s_user_text.empty()) {
+        lv_obj_add_flag(s_user_text_label, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_remove_flag(s_user_text_label, LV_OBJ_FLAG_HIDDEN);
+        std::string u = "历史 " + std::to_string(s_history_view + 1) + "/" +
+                        std::to_string(s_history_count) + " 你说: " + s_user_text;
+        lv_label_set_text(s_user_text_label, u.c_str());
+    }
+    // 必须显式取消隐藏:ui_clear_text() 会把 ai label 藏起来,只 set_text 不解除
+    // 隐藏的话,翻看时只能看到"你说",看不到"小智"(真机就是这个表现)。
+    lv_obj_remove_flag(s_ai_text_label, LV_OBJ_FLAG_HIDDEN);
+    std::string a = "小智: " + s_ai_reply_buffer;
+    lv_label_set_text(s_ai_text_label, a.c_str());
+    if (s_hint_label) lv_label_set_text(s_hint_label, "上下翻记录 · 确定返回");
+    conversation_layout();
+    scroll_to_bottom_locked();
+}
+
 // 所有"改文案"的操作都走这里：先加锁、再加一次指针校验。
 // 返回 false 表示控件已销毁（应用正在退出），调用方静默丢弃即可。
 bool begin_update(uint32_t timeout_ms) {
@@ -204,8 +295,20 @@ bool begin_update(uint32_t timeout_ms) {
 } // namespace
 
 void ui_init() {
-    if (!bsp_lvgl_lock(1000)) return;
+    // 同 ui_show:首页刷屏期间锁竞争激烈,单次 1000ms 容易失败导致界面不建
+    bool locked = false;
+    for (int i = 0; i < 6 && !locked; ++i) {
+        locked = bsp_lvgl_lock(pdMS_TO_TICKS(500));
+    }
+    if (!locked) {
+        ESP_LOGW("xz_ui", "ui_init: LVGL lock timeout, UI not built");
+        return;
+    }
 
+    if (s_tip_timer) {
+        lv_timer_delete(s_tip_timer);
+        s_tip_timer = nullptr;
+    }
     if (s_volume_timer) {
         lv_timer_delete(s_volume_timer);
         s_volume_timer = nullptr;
@@ -236,6 +339,10 @@ void ui_init() {
     s_face_state = State::Idle;
     s_user_text.clear();
     s_ai_reply_buffer.clear();
+    // 重建界面时清掉翻看状态(历史缓冲保留,下次进来还能翻)
+    s_history_view = -1;
+    s_live_user.clear();
+    s_live_ai.clear();
     s_text_expanded = false;
 
     s_screen = lv_obj_create(nullptr);
@@ -328,6 +435,16 @@ void ui_init() {
 
     s_default_hint = PASSPORT_TR("确定说话 · 上下音量", "確定說話 · 上下音量");
     s_hint_label = ui_pixel_footer(s_screen, s_default_hint, PASSPORT_TR("长按确定返回", "長按確定返回"), &buddy_font_16);
+    // 每次进入小智提示一次可翻看记录,8 秒后回到默认文案。
+    // 不做"只显示一次":错过那一次就再也没有入口,反而不如每次进来都提一句。
+    ui_pixel_label_set_text(s_hint_label, PASSPORT_TR("长按上键翻看记录", "長按上鍵翻看記錄"));
+    s_tip_timer = lv_timer_create([](lv_timer_t *) {
+        s_tip_timer = nullptr;
+        if (s_hint_label && s_history_view < 0) {
+            ui_pixel_label_set_text(s_hint_label, s_default_hint);
+        }
+    }, 8000, nullptr);
+    if (s_tip_timer) lv_timer_set_repeat_count(s_tip_timer, 1);
     s_status_timer = lv_timer_create([](lv_timer_t *) {
         if (s_screen && app_registry_screen_is_on()) refresh_status_bar();
     }, 5000, nullptr);
@@ -340,11 +457,25 @@ void ui_init() {
 }
 
 void ui_show() {
-    if (!bsp_lvgl_lock(1000)) return;
+    // 上层(首页)切走时可能还在刷屏、长时间占着 LVGL 锁。原先只等 1000ms,
+    // 抢不到就静默返回 —— 结果是 app 在后台正常运行、屏幕却还停在首页
+    // (程序化切换 app 时必现,手动双击通常没事,因为那时首页已经静止)。
+    bool locked = false;
+    for (int i = 0; i < 6 && !locked; ++i) {
+        locked = bsp_lvgl_lock(pdMS_TO_TICKS(500));
+    }
+    if (!locked) {
+        ESP_LOGW("xz_ui", "ui_show: LVGL lock timeout, screen not switched");
+        return;
+    }
     if (s_screen == nullptr) {
         bsp_lvgl_unlock();
         ui_init();
-        if (!bsp_lvgl_lock(1000)) return;
+        locked = false;
+        for (int i = 0; i < 6 && !locked; ++i) {
+            locked = bsp_lvgl_lock(pdMS_TO_TICKS(500));
+        }
+        if (!locked) return;
     }
     if (s_screen) lv_screen_load(s_screen);
     bsp_lvgl_unlock();
@@ -352,6 +483,10 @@ void ui_show() {
 
 void ui_hide() {
     if (!bsp_lvgl_lock(1000)) return;
+    if (s_tip_timer) {
+        lv_timer_delete(s_tip_timer);
+        s_tip_timer = nullptr;
+    }
     if (s_volume_timer) {
         lv_timer_delete(s_volume_timer);
         s_volume_timer = nullptr;
@@ -395,7 +530,11 @@ void ui_set_state(State state) {
     s_default_hint = state == State::Listening ? PASSPORT_TR("确定结束 · 上下音量", "確定結束 · 上下音量") :
                      state == State::Speaking || state == State::Thinking ?
                      PASSPORT_TR("确定停止 · 上下音量", "確定停止 · 上下音量") : PASSPORT_TR("确定说话 · 上下音量", "確定說話 · 上下音量");
-    ui_pixel_label_set_text(s_hint_label, s_default_hint);
+    // 翻看历史时保持"上下翻记录 · 确定返回";首次进入的引导提示也在这 8 秒内
+    // 不能被状态流转(Idle→Listening 等)冲掉。两者都为假才写默认文案。
+    if (s_history_view < 0 && s_tip_timer == nullptr) {
+        ui_pixel_label_set_text(s_hint_label, s_default_hint);
+    }
     ui_pixel_text_color(s_status_label,
         state == State::Error || state == State::Disconnected ? UI_DANGER :
         state == State::Connecting || state == State::Thinking ? UI_WARNING : UI_TEXT);
@@ -452,9 +591,18 @@ void ui_set_status_text(const std::string &text) {
 
 void ui_set_user_text(const std::string &text) {
     if (!begin_update(200)) return;
+    s_turn_ai.clear();   // 新的用户发言 = 新一轮,清掉上一轮累计的回复
+    std::string built = "你说: ";
+    passport::append_utf8_tail(built, sanitize_font(passport::fold_display_text(text)), kMaxTextBytes);
+    if (s_history_view >= 0) {
+        // 正在翻看历史:实时内容只进影子,退出翻看时再一次性接回屏幕,
+        // 否则云端继续回话会把用户正在读的那一轮顶掉。
+        s_live_user = built;
+        bsp_lvgl_unlock();
+        return;
+    }
     lv_obj_remove_flag(s_user_text_label, LV_OBJ_FLAG_HIDDEN);
-    s_user_text = PASSPORT_TR("你说: ", "你說: ");
-    passport::append_utf8_tail(s_user_text, passport::fold_display_text(text), kMaxTextBytes);
+    s_user_text = built;
     lv_label_set_text(s_user_text_label, s_user_text.c_str());
     conversation_layout();
     scroll_to_bottom_locked();
@@ -463,9 +611,14 @@ void ui_set_user_text(const std::string &text) {
 
 void ui_set_ai_text(const std::string &text) {
     if (!begin_update(200)) return;
-    lv_obj_remove_flag(s_ai_text_label, LV_OBJ_FLAG_HIDDEN);
-    const std::string folded = passport::fold_display_text(text);
+    const std::string folded = sanitize_font(passport::fold_display_text(text));
     const auto tail = passport::utf8_tail(folded, kMaxTextBytes);
+    if (s_history_view >= 0) {
+        s_live_ai.assign(tail.data(), tail.size());
+        bsp_lvgl_unlock();
+        return;
+    }
+    lv_obj_remove_flag(s_ai_text_label, LV_OBJ_FLAG_HIDDEN);
     s_ai_reply_buffer.assign(tail.data(), tail.size());
     std::string display = "小智: " + s_ai_reply_buffer;
     lv_label_set_text(s_ai_text_label, display.c_str());
@@ -476,9 +629,14 @@ void ui_set_ai_text(const std::string &text) {
 
 void ui_append_ai_text(const std::string &text) {
     if (!begin_update(200)) return;
+    if (s_history_view >= 0) {
+        passport::append_utf8_tail(s_live_ai, sanitize_font(passport::fold_display_text(text)), kMaxTextBytes);
+        bsp_lvgl_unlock();
+        return;
+    }
     lv_obj_remove_flag(s_ai_text_label, LV_OBJ_FLAG_HIDDEN);
 
-    passport::append_utf8_tail(s_ai_reply_buffer, passport::fold_display_text(text), kMaxTextBytes);
+    passport::append_utf8_tail(s_ai_reply_buffer, sanitize_font(passport::fold_display_text(text)), kMaxTextBytes);
     std::string display = "小智: " + s_ai_reply_buffer;
     lv_label_set_text(s_ai_text_label, display.c_str());
     conversation_layout();
@@ -494,6 +652,12 @@ void ui_set_hint(const std::string &text) {
 
 void ui_set_volume(unsigned percent) {
     if (!begin_update(200)) return;
+    // 启动时会同步一次音量,若直接写会把"长按上键翻看记录"的引导提示冲掉
+    // (提示只显示 5 秒,被冲掉就等于从没出现过)。
+    if (s_tip_timer != nullptr) {
+        bsp_lvgl_unlock();
+        return;
+    }
     lv_label_set_text_fmt(s_hint_label, "音量 %u%%", percent);
     if (s_volume_timer) {
         lv_timer_reset(s_volume_timer);
@@ -511,6 +675,11 @@ void ui_set_volume(unsigned percent) {
 
 void ui_clear_text() {
     if (!begin_update(200)) return;
+    // 新对话开始:退出翻看状态,否则退出时会拿空的影子内容覆盖屏幕
+    s_history_view = -1;
+    s_live_user.clear();
+    s_live_ai.clear();
+    s_turn_ai.clear();
     s_ai_reply_buffer.clear();
     s_user_text.clear();
     lv_label_set_text(s_user_text_label, s_user_text.c_str());
@@ -520,6 +689,98 @@ void ui_clear_text() {
     s_text_expanded = false;
     show_companion(true);
     lv_obj_scroll_to_y(s_msg_container, 0, LV_ANIM_OFF);
+    bsp_lvgl_unlock();
+}
+
+// ---- 对话回顾 ----
+
+void ui_append_turn_ai(const std::string &text) {
+    if (!begin_update(200)) return;
+    const std::string folded = sanitize_font(passport::fold_display_text(text));
+    // 句间补一个空格,避免两个句子直接粘在一起(不额外加换行,历史区高度有限)
+    if (!s_turn_ai.empty()) passport::append_utf8_tail(s_turn_ai, " ", kHistoryTextBytes + 8);
+    passport::append_utf8_tail(s_turn_ai, folded, kHistoryTextBytes);
+    bsp_lvgl_unlock();
+}
+
+void ui_commit_turn(void) {
+    if (!begin_update(200)) return;
+    if (!s_user_text.empty() || !s_ai_reply_buffer.empty() || !s_turn_ai.empty()) {
+        // 状态抖动可能让同一条提交两次,内容相同就跳过
+        // s_user_text 带"你说: "前缀(ui_set_user_text 写入时加的),存历史要剥掉,
+        // 否则历史里再加一次前缀会变成"你说: 你说: ..."
+        std::string user_only = s_user_text;
+        const char *kUserPrefix = "你说: ";
+        if (user_only.rfind(kUserPrefix, 0) == 0) user_only.erase(0, std::strlen(kUserPrefix));
+        // 优先用整轮累计(s_turn_ai):s_ai_reply_buffer 只是最后一句
+        const std::string &ai_full = s_turn_ai.empty() ? s_ai_reply_buffer : s_turn_ai;
+        const bool dup = s_history_count > 0 &&
+                         s_history[history_index(0)].user == user_only &&
+                         s_history[history_index(0)].ai == ai_full;
+        if (!dup) {
+            s_history_head = (s_history_head + 1) % kHistoryTurns;
+            HistoryTurn &slot = s_history[s_history_head];
+            const auto u = passport::utf8_tail(user_only, kHistoryTextBytes);
+            const auto a = passport::utf8_tail(ai_full, kHistoryTextBytes);
+            slot.user.assign(u.data(), u.size());
+            slot.ai.assign(a.data(), a.size());
+            if (s_history_count < kHistoryTurns) ++s_history_count;
+        }
+        // 本轮已入账,立刻清空累计。不能只靠 ui_set_user_text 清:服务端主动说话
+        // (告别语、提醒播报)没有 stt 报文,那样会把上一轮的回复粘到这一轮里。
+        s_turn_ai.clear();
+    }
+    bsp_lvgl_unlock();
+}
+
+bool ui_history_active(void) { return s_history_view >= 0; }
+
+bool ui_history_toggle(void) {
+    if (!begin_update(200)) return false;
+    bool entered = false;
+    if (s_history_view >= 0) {
+        // 退出翻看:还原实时内容。翻看期间实时更新都写在 s_live_*,这里一次性接回。
+        s_history_view = -1;
+        s_user_text = s_live_user;
+        s_ai_reply_buffer = s_live_ai;
+        s_live_user.clear();
+        s_live_ai.clear();
+        if (s_user_text.empty()) {
+            lv_obj_add_flag(s_user_text_label, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_remove_flag(s_user_text_label, LV_OBJ_FLAG_HIDDEN);
+            std::string u = "你说: " + s_user_text;
+            lv_label_set_text(s_user_text_label, u.c_str());
+        }
+        if (s_ai_reply_buffer.empty()) {
+            lv_obj_add_flag(s_ai_text_label, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_remove_flag(s_ai_text_label, LV_OBJ_FLAG_HIDDEN);
+            std::string a = "小智: " + s_ai_reply_buffer;
+            lv_label_set_text(s_ai_text_label, a.c_str());
+        }
+        if (s_hint_label) lv_label_set_text(s_hint_label, s_default_hint);
+        conversation_layout();
+        scroll_to_bottom_locked();
+    } else if (s_history_count > 0) {
+        s_live_user = s_user_text;
+        s_live_ai = s_ai_reply_buffer;
+        s_history_view = 0;
+        apply_history_locked();
+        entered = true;
+    }
+    bsp_lvgl_unlock();
+    return entered;
+}
+
+void ui_history_move(int delta) {
+    if (s_history_view < 0) return;
+    if (!begin_update(200)) return;
+    const int next = s_history_view + delta;
+    if (next >= 0 && next < s_history_count) {
+        s_history_view = next;
+        apply_history_locked();
+    }
     bsp_lvgl_unlock();
 }
 

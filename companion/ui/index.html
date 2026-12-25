@@ -1486,10 +1486,32 @@
         </div>
 
         <div id="panel-lists" style="display:none;">
+          <!-- 1. 先选清单:所有事项操作都作用于"当前清单",所以选择放在最上面 -->
+          <div class="card" style="padding:12px 14px;margin-bottom:12px;">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              <span style="font-size:13px;opacity:.65;">清单</span>
+              <div id="listPicker" style="display:flex;gap:8px;flex-wrap:wrap;flex:1;min-width:160px;"></div>
+              <button id="listNewToggle" class="btn btn-secondary" type="button" style="font-size:13px;padding:5px 12px;">+ 新建</button>
+            </div>
+            <form id="listCreateForm" style="display:none;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px;">
+              <input id="listTitleInput" aria-label="新清单名称" class="input" type="text" maxlength="24" placeholder="新清单名称，如：购物清单…" style="flex:1;min-width:170px;" />
+              <button class="btn btn-primary" type="submit">创建</button>
+              <button id="listCreateCancel" class="btn btn-secondary" type="button">取消</button>
+            </form>
+          </div>
+
+          <!-- 2. 当前清单是谁 + 唯一删除入口 -->
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 2px 10px;">
+            <span id="listHeaderTitle" style="font-size:13px;font-weight:500;"></span>
+            <button id="listDeleteBtn" class="btn btn-secondary" type="button" style="display:none;font-size:13px;padding:5px 12px;">删除此清单</button>
+          </div>
+
+          <!-- 3. 往当前清单加事项(无清单时整条隐藏,避免"加了不知道去哪") -->
           <form id="listForm" class="card task-compose">
             <input id="listInput" required aria-label="清单事项" class="input" type="text" placeholder="添加文字清单事项…" style="flex:1;min-width:220px;" />
             <button class="btn btn-primary" type="submit">加入清单</button>
           </form>
+
           <div id="checklistBox" class="grouped-list"></div>
         </div>
       </section>
@@ -2952,13 +2974,111 @@ import { CHARACTER_META, CHARACTER_ORDER } from '/assets/pet/pet_characters.js';
       repeat_days: Number(days), utc_offset_min: -dueDate.getTimezoneOffset() }, '提醒已添加');
     if (ok && input.value.trim() === title && date.value === when && repeat.value === days) { input.value = ''; defaultReminderTime(); }
   };
+  let selectedListId = 0;
   $('listForm').onsubmit = async (e) => {
     e.preventDefault();
     const input = $('listInput'), text = input.value.trim();
     if (!text) { taskFeedback('请填写清单事项'); input.focus(); return; }
-    const listId = lastState?.device?.lists?.active_list?.id || 0;
+    const listId = selectedListId || lastState?.device?.lists?.active_list?.id || 0;
+    // 没有清单时无处可加:提示先建一份,而不是让设备侧静默失败
+    if (!listId) { taskFeedback('还没有清单，先点「+ 新建」创建一份'); return; }
     if (await submitTask('list', { action: 'add', list_id: listId, text }, '已加入清单') && input.value.trim() === text) input.value = '';
   };
+  // 新建清单:固件允许 5 个清单,标题最长 48 字节(界面限 24 字以防多字节溢出)。
+  // 新建清单默认收起,点"+ 新建"才展开,避免和"加入清单"两张表单并排抢注意力。
+  $('listNewToggle').onclick = () => {
+    const f = $('listCreateForm');
+    const show = f.style.display === 'none' || !f.style.display;
+    f.style.display = show ? 'flex' : 'none';
+    if (show) $('listTitleInput').focus();
+  };
+  $('listCreateCancel').onclick = () => {
+    $('listCreateForm').style.display = 'none';
+    $('listTitleInput').value = '';
+  };
+  $('listCreateForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const input = $('listTitleInput'), title = input.value.trim();
+    if (!title) { taskFeedback('请填写清单名称'); input.focus(); return; }
+    if (taskBusy || !deviceReady()) return;
+    const ok = await submitTask('list', { action: 'create', title }, '清单已创建');
+    if (!ok) return;
+    input.value = '';
+    $('listCreateForm').style.display = 'none';
+    const created = (lastState?.device?.lists?.lists || []).find(l => l.title === title);
+    if (created) {
+      selectedListId = Number(created.id) || 0;
+      try { await apiPost('/api/lists/select', { list_id: selectedListId }); await refreshState(); } catch (_) {}
+      renderTasks(lastState.device);
+    }
+  };
+  async function selectList(id) {
+    selectedListId = Number(id) || 0;
+    try { await apiPost('/api/lists/select', { list_id: selectedListId }); } catch (_) { return; }
+    try { await refreshState(); } catch (_) {}
+    renderTasks(lastState.device);
+  }
+  function renderListPicker(dev) {
+    const box = $('listPicker');
+    if (!box) return;
+    const lists = dev?.lists?.lists || [];
+    const activeId = Number(dev?.lists?.active_list?.id || 0);
+    if (activeId && !selectedListId) selectedListId = activeId;
+    box.replaceChildren();
+    if (!lists.length) {
+      const hint = document.createElement('span');
+      hint.style.cssText = 'font-size:13px;opacity:.6;';
+      hint.textContent = '还没有清单，点右侧「+ 新建」';
+      box.append(hint);
+      renderListHeader(dev);
+      return;
+    }
+    lists.forEach(l => {
+      const sel = Number(l.id) === Number(selectedListId || activeId);
+      const b = document.createElement('button');
+      b.type = 'button'; b.dataset.id = String(l.id);
+      b.className = 'btn ' + (sel ? 'btn-primary' : 'btn-secondary');
+      b.style.cssText = 'font-size:13px;padding:5px 12px;';
+      const left = Math.max(0, Number(l.count) - Number(l.done || 0));
+      b.textContent = `${l.title} · ${left}/${l.count}`;
+      b.onclick = () => selectList(l.id);
+      box.append(b);
+    });
+    renderListHeader(dev);
+  }
+
+  // 当前清单单独一行:名称 + 删除入口。删除只作用于这一份,
+  // 不再在每个清单胶囊上挂 ×(密、易误点,确认按钮还会把整行挤换行)。
+  function renderListHeader(dev) {
+    const title = $('listHeaderTitle'), del = $('listDeleteBtn'), form = $('listForm');
+    if (!title || !del || !form) return;
+    const al = dev?.lists?.active_list;
+    const lists = dev?.lists?.lists || [];
+    if (!al || !lists.length) {
+      // 没有清单时把"加入事项"整条藏起来:否则输入框看着能用,实际无处可加
+      title.textContent = lists.length ? '选择一份清单查看' : '还没有清单，点「+ 新建」创建第一份';
+      del.style.display = 'none';
+      form.style.display = 'none';
+      return;
+    }
+    const doneCount = (al.items || []).filter(i => i.done).length;
+    const total = Number(al.count || 0);
+    title.textContent = `${al.title} · 待办 ${Math.max(0, total - doneCount)} / ${total}`;
+    del.style.display = '';
+    form.style.display = '';
+    // placeholder 跟随当前清单,一眼看出这条会加到哪
+    const input = $('listInput');
+    if (input) input.placeholder = `添加到「${al.title}」…`;
+    if (!confirmation || confirmation.trigger !== del) del.textContent = '删除此清单';
+    // 删除确认带上项数,避免把有内容的清单当空壳误删
+    const warn = total > 0
+      ? `确认删除「${al.title}」？清单内 ${total} 项也会一起删除`
+      : `确认删除「${al.title}」`;
+    del.onclick = () => confirmTask(del, warn, async () => {
+      const ok = await submitTask('list', { action: 'delete', list_id: Number(al.id) }, '清单已删除');
+      if (ok) selectedListId = 0;
+    });
+  }
   function pomoAction(action, message) { return submitTask('pomodoro', { action }, message); }
   $('pomoStartBtn').onclick = () => pomoAction('start', '专注已开始');
   $('pomoPauseBtn').onclick = () => lastState.device.status.pomo.status === 2 ? pomoAction('resume', '计时已继续') : pomoAction('pause', '计时已暂停');
@@ -3026,8 +3146,11 @@ import { CHARACTER_META, CHARACTER_ORDER } from '/assets/pet/pet_characters.js';
     const wait = deviceNeedsPairing(dev) ? '请先在总览中配对设备' : online ? '正在读取设备…' : '设备连接后会自动同步';
     renderTaskRows($('remindersList'), rem, 'reminder', 0, readyRem ? '还没有提醒' : wait);
     renderTaskRows($('checklistBox'), items, 'list', active?.id || 0, readyList ? '还没有清单事项' : wait);
+    renderListPicker(dev);
     if (confirmation && !confirmation.trigger.isConnected) cancelTaskConfirmation();
-    const count = rem.filter(r => r.status === 1).length + items.filter(i => !i.done).length;
+    // 徽标只统计"有时间的提醒":清单是长期待办,混进来会让加一条提醒后数字跳好几个,
+    // 看起来像提醒把清单也算了。
+    const count = rem.filter(r => r.status === 1).length;
     $('navTaskBadge').textContent = count || '';
     $('reminderForm').querySelector('button').disabled = !readyRem || taskBusy;
     $('listForm').querySelector('button').disabled = !readyList || taskBusy;

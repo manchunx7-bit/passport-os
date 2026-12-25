@@ -212,6 +212,10 @@ void request_xiaozhi_conversation_locked(xiaozhi_listen_mode_t mode) {
 esp_pm_lock_handle_t s_display_awake_lock = nullptr;
 std::atomic<int64_t> s_last_activity_us{0};
 std::atomic<uint16_t> s_screen_timeout_seconds{60};
+// 熄屏前的请求亮度(未乘 master 上限)。app 可能临时调暗(如收音机亮度菜单),
+// 唤醒时若固定写 100 会丢掉它,所以熄屏前存、唤醒时还原。
+std::atomic<uint8_t> s_brightness_before_blank{100};
+
 // Relative to the user's brightness. Only change the PWM under the LVGL lock.
 std::atomic<uint8_t> s_idle_level{100};
 
@@ -762,28 +766,33 @@ void app_registry_dispatch_key(uint8_t btn, app_btn_event_t event, uint16_t mv) 
     if (xiaozhi_shortcut) s_wake_gate = {};
     if (wake_gate_consume(&s_wake_gate, event == BTN_EVT_PRESS)) return;
 
-    // 1. 熄屏唤醒护栏：如果屏幕已休眠，第一按只点亮屏幕，不透传给业务
+    // 1. 熄屏唤醒护栏:待机时只有【长按上键】或【双击确定键(小智快捷键)】能亮屏,
+    //    其余按键一律忽略 —— 避免放包里被误触点亮。
+    //    双击确定键要连带启动小智,所以亮屏后继续往下走,不 return。
     if (!s_screen_on.load(std::memory_order_acquire)) {
-        if (event == BTN_EVT_PRESS || event == BTN_EVT_CLICK || xiaozhi_shortcut) {
-            // 先唤醒面板(SLPOUT+DISPON,内部含 120ms 稳定等待),再开背光,
-            // 恢复 LVGL 刷新并补一次整屏重绘(睡眠期间的刷屏被面板丢弃过)。
-            wake_gate_arm(&s_wake_gate);
-            if (!bsp_lvgl_lock(500)) return;
-            if (s_display_awake_lock) esp_pm_lock_acquire(s_display_awake_lock);
-            bsp_display_power(true);
-            bsp_display_backlight(100);
-            s_screen_on.store(true, std::memory_order_release);
-            s_last_activity_us.store(now, std::memory_order_release);
-            {
-                resume_target_refresh(lv_display_get_default());
-                lv_obj_t *scr = lv_screen_active();
-                if (scr) lv_obj_invalidate(scr);
-                bsp_lvgl_unlock();
-            }
-            ESP_LOGI(TAG, "Screen woken up by key press");
-            if (!xiaozhi_shortcut) return;
-            s_wake_gate = {};
+        const bool up_long = (btn == BSP_BTN_UP && event == BTN_EVT_LONG);
+        if (!up_long && !xiaozhi_shortcut) return;
+        // 吞掉这次唤醒按键的后续 RELEASE/LONG_UP;小智快捷键会在下面解除。
+        wake_gate_arm(&s_wake_gate);
+        if (!bsp_lvgl_lock(500)) return;
+        if (s_display_awake_lock) esp_pm_lock_acquire(s_display_awake_lock);
+        bsp_display_power(true);
+        // 还原熄屏前的亮度,而不是固定 100(否则 app 临时调暗的设置会被覆盖)
+        const uint8_t restore_pct = s_brightness_before_blank.load(std::memory_order_acquire);
+        s_idle_level.store(100);
+        bsp_display_backlight(restore_pct ? restore_pct : 100);
+        s_screen_on.store(true, std::memory_order_release);
+        s_last_activity_us.store(now, std::memory_order_release);
+        {
+            resume_target_refresh(lv_display_get_default());
+            lv_obj_t *scr = lv_screen_active();
+            if (scr) lv_obj_invalidate(scr);
+            bsp_lvgl_unlock();
         }
+        ESP_LOGI(TAG, "Screen woken up by %s",
+                 up_long ? "long UP press" : "XiaoZhi double-click");
+        if (up_long) return;
+        s_wake_gate = {};  // 小智快捷键:放开闸门,让双击的后续事件正常派发
     }
 
     s_last_activity_us.store(now, std::memory_order_release);
@@ -933,6 +942,8 @@ void app_registry_tick(void) {
                 bsp_lvgl_unlock();
                 return;
             }
+            if (s_idle_level.load() == 100)
+                s_brightness_before_blank.store(bsp_display_get_backlight(), std::memory_order_release);
             bsp_display_backlight(0);
             s_idle_level.store(100);
             bsp_display_power(false); // DISPOFF+SLPIN 面板真睡眠,只关背光会有内容残影
@@ -950,6 +961,25 @@ void app_registry_keep_awake(void) {
     // 只续期不唤醒:屏幕已熄灭时刷新计时也无副作用(仍是熄灭态),
     // 下一次真正的按键依旧走"第一按仅唤醒"护栏。
     s_last_activity_us.store(esp_timer_get_time(), std::memory_order_release);
+}
+
+void app_registry_blank_now(void) {
+    // 与 app_registry_tick() 的自动息屏共用同一套收尾:持 LVGL 锁串行化,
+    // 避免 DISPOFF/SLPIN 插进 DMA 传输中间。
+    if (!s_screen_on.load(std::memory_order_acquire)) return;
+    if (!bsp_lvgl_lock(200)) return;
+    if (s_idle_level.load() == 100)
+        s_brightness_before_blank.store(bsp_display_get_backlight(), std::memory_order_release);
+    bsp_display_backlight(0);
+    s_idle_level.store(100);
+    bsp_display_power(false);
+    lv_timer_t *refr = lv_display_get_refr_timer(lv_display_get_default());
+    if (refr) lv_timer_pause(refr);
+    s_screen_on.store(false, std::memory_order_release);
+    s_last_activity_us.store(esp_timer_get_time(), std::memory_order_release);
+    if (s_display_awake_lock) esp_pm_lock_release(s_display_awake_lock);
+    bsp_lvgl_unlock();
+    ESP_LOGI(TAG, "Screen blanked by standby");
 }
 
 bool app_registry_sound_notice(void) {
@@ -974,13 +1004,15 @@ bool app_registry_wake_for_notice(void) {
     if (!s_screen_on.load(std::memory_order_acquire)) {
         if (s_display_awake_lock) esp_pm_lock_acquire(s_display_awake_lock);
         bsp_display_power(true);
-        bsp_display_backlight(100);
+        const uint8_t restore_pct = s_brightness_before_blank.load(std::memory_order_acquire);
+        s_idle_level.store(100);
+        bsp_display_backlight(restore_pct ? restore_pct : 100);
         s_screen_on.store(true, std::memory_order_release);
         resume_target_refresh(lv_display_get_default());
         lv_obj_invalidate(lv_screen_active());
         ESP_LOGI(TAG, "Screen woken for visual notice; foreground unchanged");
     }
-    set_idle_level(100);
+    s_idle_level.store(100);
     s_last_activity_us.store(esp_timer_get_time(), std::memory_order_release);
     return true;
 }

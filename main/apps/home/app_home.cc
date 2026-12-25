@@ -718,19 +718,17 @@ void update_footer_label() {
         return;
     }
     if (s_detail_mode == 3) {
+        // 来源声明并进这一页:数值旁直接标"CAMS估算",比单独占一页声明更有用
+        // (PM2.5 是 CAMS 模型推算值,不是本地监测站实测)。
         home_air_quality_t air;
         if (WifiManager::GetInstance().IsConnected() && home_air_quality_get(&air)) {
             char line[48];
-            std::snprintf(line, sizeof(line), "PM2.5 %u.%u ug/m3",
+            std::snprintf(line, sizeof(line), "PM2.5 %u.%u · CAMS估算",
                           (unsigned)(air.pm25_x10 / 10), (unsigned)(air.pm25_x10 % 10));
-            footer_set(line, &lv_font_montserrat_14, kPhos);
+            footer_set(line, &buddy_font_16, kPhos);
         } else {
             footer_set(PASSPORT_TR("PM2.5 暂无数据", "PM2.5 暫無資料"), &buddy_font_16, kPhos);
         }
-        return;
-    }
-    if (s_detail_mode == 4) {
-        footer_set("Open-Meteo/CAMS 估算", &buddy_font_16, kPhos);
         return;
     }
     footer_set(PASSPORT_TR("上名片 · 下详情 · 确定应用", "上名片 · 下詳情 · 確定應用"), &buddy_font_16, kPhosDim);
@@ -1136,6 +1134,9 @@ void home_task(void *arg) {
             home_clock_stop();
             clock_on = false;
         }
+        // 定期把当前时间写入 NVS:设备无 RTC 电池,断电重启靠它续时,
+        // 没网也不会掉回 "--:--"(内部 2 分钟节流,不会频繁写 flash)。
+        time_sync_periodic_save();
 
         // 资料(含头像)变化:先在锁外做文件 IO,再持锁更新 UI。
         const uint32_t profile_ver = home_profile_version();
@@ -1467,8 +1468,13 @@ void home_on_key(uint8_t btn, app_btn_event_t event, uint16_t mv) {
             toggle_share_view();
             return;
         }
-        // 操作提示、手势、网络/天气、PM2.5 单位及数据来源。
-        s_detail_mode = static_cast<uint8_t>((s_detail_mode + 1) % 5);
+        // 操作提示、手势、网络/天气、PM2.5(含 CAMS 来源标注)。共 4 页。
+        s_detail_mode = static_cast<uint8_t>((s_detail_mode + 1) % 4);
+        // 立即刷新底部文案,不用等下一秒的人头 tick —— 否则按键后页面像没响应
+        if (bsp_lvgl_lock(200)) {
+            update_footer_label();
+            bsp_lvgl_unlock();
+        }
     } else {
         return;
     }
