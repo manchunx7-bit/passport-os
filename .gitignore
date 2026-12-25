@@ -31,3 +31,6 @@ companion/.venv/
 companion/__pycache__/
 companion/tests/__pycache__/
 .playwright-cli/
+
+# 固件/源码备份产物，体积大，不进版本库
+backups/
