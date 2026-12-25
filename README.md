@@ -19,7 +19,7 @@ Mac 用户打开苹果菜单 →「关于本机」。看到「芯片 Apple M…�
 **把 FoloToy AI Passport 打造成顺手好用的随身智能终端与桌面伴侣**
 
 <p>
-  <a href="https://github.com/manchunx7-bit/passport-os/releases/tag/v0.2.0-rc.76"><img src="https://img.shields.io/badge/Version-v0.2.0--rc.76-16a34a?style=flat-square" alt="Version v0.2.0-rc.76" /></a>
+  <a href="https://github.com/manchunx7-bit/passport-os/releases/tag/v0.2.0-rc.77"><img src="https://img.shields.io/badge/Version-v0.2.0--rc.77-16a34a?style=flat-square" alt="Version v0.2.0-rc.77" /></a>
   <img src="https://img.shields.io/badge/Hardware-ESP32--C3%20%7C%208%20MB%20Flash-2563eb?style=flat-square" alt="ESP32-C3 8 MB Flash" />
   <img src="https://img.shields.io/badge/Companion-Windows%20%2B%20macOS-0891b2?style=flat-square" alt="Windows 与 macOS 电脑伴侣" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-6b7280?style=flat-square" alt="License MIT" /></a>
@@ -49,7 +49,7 @@ Passport OS 是专为 **FoloToy AI Passport**（ESP32-C3、8 MB Flash、无 PSRA
 
 </div>
 
-> **[v0.2.0-rc.76 预发布](https://github.com/manchunx7-bit/passport-os/releases/tag/v0.2.0-rc.76)** · [简体中文升级固件](https://github.com/manchunx7-bit/passport-os/releases/download/v0.2.0-rc.76/FoloToy-AI-Passport-v0.2.0-rc.76-app.bin) · [繁體中文升級韌體](https://github.com/manchunx7-bit/passport-os/releases/download/v0.2.0-rc.76/FoloToy-AI-Passport-v0.2.0-rc.76-zh-TW-app.bin)
+> **[v0.2.0-rc.77 预发布](https://github.com/manchunx7-bit/passport-os/releases/tag/v0.2.0-rc.77)** · [简体中文升级固件](https://github.com/manchunx7-bit/passport-os/releases/download/v0.2.0-rc.77/FoloToy-AI-Passport-v0.2.0-rc.77-app.bin) · [繁體中文升級韌體](https://github.com/manchunx7-bit/passport-os/releases/download/v0.2.0-rc.77/FoloToy-AI-Passport-v0.2.0-rc.77-zh-TW-app.bin)
 >
 > 已安装 Passport OS 的设备请用应用镜像升级，写入 `0x10000`。打开 Studio 1.0.0「更新中心」，通过 USB 连接设备。在 rc.76 上请手动选择「简体中文」或「繁體中文」，核对串口后再升级。首次安装请查看预发布页的完整镜像。
 

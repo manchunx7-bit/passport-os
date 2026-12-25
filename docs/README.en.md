@@ -19,7 +19,7 @@ On a Mac, open the Apple menu and choose **About This Mac**. Choose Apple silico
 **Turn FoloToy AI Passport into a practical pocket smart terminal and desktop companion**
 
 <p>
-  <a href="https://github.com/manchunx7-bit/passport-os/releases/tag/v0.2.0-rc.76"><img src="https://img.shields.io/badge/Version-v0.2.0--rc.76-16a34a?style=flat-square" alt="Version v0.2.0-rc.76" /></a>
+  <a href="https://github.com/manchunx7-bit/passport-os/releases/tag/v0.2.0-rc.77"><img src="https://img.shields.io/badge/Version-v0.2.0--rc.77-16a34a?style=flat-square" alt="Version v0.2.0-rc.77" /></a>
   <img src="https://img.shields.io/badge/Hardware-ESP32--C3%20%7C%208%20MB%20Flash-2563eb?style=flat-square" alt="ESP32-C3 8 MB Flash" />
   <img src="https://img.shields.io/badge/Companion-Windows%20%2B%20macOS-0891b2?style=flat-square" alt="Windows and macOS companion" />
   <a href="../LICENSE"><img src="https://img.shields.io/badge/License-MIT-6b7280?style=flat-square" alt="License MIT" /></a>
@@ -49,7 +49,7 @@ Passport OS is open-source firmware for **FoloToy AI Passport** (ESP32-C3, 8 MB 
 
 </div>
 
-> **[v0.2.0-rc.76 pre-release](https://github.com/manchunx7-bit/passport-os/releases/tag/v0.2.0-rc.76)** · [Simplified Chinese](https://github.com/manchunx7-bit/passport-os/releases/download/v0.2.0-rc.76/FoloToy-AI-Passport-v0.2.0-rc.76-app.bin) · [Traditional Chinese](https://github.com/manchunx7-bit/passport-os/releases/download/v0.2.0-rc.76/FoloToy-AI-Passport-v0.2.0-rc.76-zh-TW-app.bin)
+> **[v0.2.0-rc.77 pre-release](https://github.com/manchunx7-bit/passport-os/releases/tag/v0.2.0-rc.77)** · [Simplified Chinese](https://github.com/manchunx7-bit/passport-os/releases/download/v0.2.0-rc.77/FoloToy-AI-Passport-v0.2.0-rc.77-app.bin) · [Traditional Chinese](https://github.com/manchunx7-bit/passport-os/releases/download/v0.2.0-rc.77/FoloToy-AI-Passport-v0.2.0-rc.77-zh-TW-app.bin)
 >
 > For existing Passport OS devices, use the app image at `0x10000`. Connect over USB and open Update Center in Studio 1.0.0. For rc.76, select Simplified or Traditional Chinese manually and check the serial port before upgrading. The release also includes full images for first installation.
 
