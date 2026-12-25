@@ -10,6 +10,7 @@ import struct
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -20,6 +21,7 @@ sys.path.insert(0, str(COMPANION_DIR))
 
 from PIL import Image
 
+import device_client
 from device_client import DeviceClient
 from mic_monitor import WindowsMicMonitor, filter_active_sessions
 from muse_hub import MuseProxyMonitor, _is_usable_lan_ipv4
@@ -84,6 +86,17 @@ class PortraitEncoderTests(unittest.TestCase):
 
 
 class DeviceClientTests(unittest.TestCase):
+    def test_slow_power_saving_replies_keep_the_device_online(self) -> None:
+        # Two lost polls in a row (1.2 s apart, each waiting out its timeout).
+        client = DeviceClient()
+        client._apply_status("127.0.0.2", {"ok": True, "battery": 80})
+        seen = client._last_seen_ts
+        self.assertGreater(device_client.STATUS_TIMEOUT_SEC, 1.03)  # listen interval 10
+        with mock.patch("device_client.time.monotonic", return_value=seen + 8.0):
+            self.assertTrue(client.online() and client.snapshot()["online"])
+        with mock.patch("device_client.time.monotonic", return_value=seen + 10.5):
+            self.assertFalse(client.online() or client.snapshot()["online"])
+
     def test_switch_devices_with_equal_revisions_drops_previous_content(self) -> None:
         for authenticated in (False, True):
             with self.subTest(authenticated=authenticated):
@@ -240,6 +253,36 @@ class MuseHubTests(unittest.TestCase):
         finally:
             mon.stop()
             echo.close()
+
+
+    def test_connect_monitor_survives_a_slow_reader(self) -> None:
+        # More than the socket buffers hold: writes must wait, not drop the tunnel.
+        size = 4 * 1024 * 1024
+        with socket.create_server(("127.0.0.1", 0)) as upstream:
+            target = upstream.getsockname()[1]
+
+            def _send() -> None:
+                conn, _ = upstream.accept()
+                with conn:
+                    conn.sendall(b"x" * size)
+
+            threading.Thread(target=_send, daemon=True).start()
+            mon = MuseProxyMonitor(listen_port=0, upstream_port=0)
+            port = mon.start(0)
+            try:
+                with mock.patch("muse_hub.MUSE_CONNECT_ALLOWLIST", frozenset({("127.0.0.1", target)})), \
+                        socket.create_connection(("127.0.0.1", port), timeout=5.0) as s:
+                    s.sendall(f"CONNECT 127.0.0.1:{target} HTTP/1.1\r\n\r\n".encode("ascii"))
+                    got = s.recv(39)
+                    self.assertTrue(got.startswith(b"HTTP/1.1 200"), got)
+                    time.sleep(0.5)
+                    total = 0
+                    while chunk := s.recv(65536):
+                        self.assertEqual(chunk.strip(b"x"), b"")
+                        total += len(chunk)
+                    self.assertEqual(total, size)
+            finally:
+                mon.stop()
 
 
 class VoiceAndHttpTests(unittest.TestCase):

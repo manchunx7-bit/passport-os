@@ -34,6 +34,8 @@ class MuseConnectPolicyTests(unittest.TestCase):
     def test_target_allowlist(self) -> None:
         self.assertTrue(is_allowed_connect_target(MUSE_CLOUD_HOST, MUSE_CLOUD_PORT))
         self.assertTrue(is_allowed_connect_target("HATCH.metaaivm.com.", 443))
+        self.assertTrue(is_allowed_connect_target("api.muse.ai", 443))  # account login, before the chat link
+        self.assertFalse(is_allowed_connect_target("api.muse.ai", 80))
         self.assertFalse(is_allowed_connect_target(MUSE_CLOUD_HOST, 80))
         self.assertFalse(is_allowed_connect_target(MUSE_CLOUD_HOST, 22))
         self.assertFalse(is_allowed_connect_target("evil.metaaivm.com", 443))

@@ -409,6 +409,7 @@ class WindowsMicMonitor:
         self._ignore_system_settings = bool(ignore_system_settings)
         self._on_change = on_change
         self._poll_interval = max(0.03, float(poll_interval))
+        self._fast = True
         self._lock = threading.Lock()
         self._running = False
         self._thread: threading.Thread | None = None
@@ -430,6 +431,10 @@ class WindowsMicMonitor:
             self._apps = apps
             self._ignored_apps = ignored
             self._active_sessions = norm
+
+    def set_fast(self, fast: bool) -> None:
+        """Poll quickly only while the sessions start the microphone; otherwise once a second."""
+        self._fast = bool(fast)
 
     def start(self) -> None:
         if not self._supported:
@@ -520,7 +525,7 @@ class WindowsMicMonitor:
                 except Exception as exc:
                     with self._lock:
                         self._error = str(exc)
-                time.sleep(self._poll_interval)
+                time.sleep(self._poll_interval if self._fast else 1.0)
         finally:
             if com_ok:
                 try:

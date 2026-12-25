@@ -252,6 +252,7 @@ class StudioBackend:
             on_change=lambda _apps: self._auto_wake.set(),
             poll_interval=0.06,
         )
+        self.mic_monitor.set_fast(bool(self.cfg["voice"].get("auto_virtual_mic", True)))
         self.muse_monitor = MuseProxyMonitor(
             listen_port=int(self.cfg.get("monitor_port") or 17897),
             upstream_port=int(self.cfg.get("upstream_port") or 7897),
@@ -762,6 +763,7 @@ class StudioBackend:
                 self.cfg["voice"] = updated
             self.voice.update_config(updated)
             self.device.set_voice_realtime(bool(updated.get("pc_ptt") or updated["auto_virtual_mic"]))
+            self.mic_monitor.set_fast(updated["auto_virtual_mic"])
             if "ignore_system_settings" in patch:
                 self.mic_monitor.set_ignore_system_settings(updated["ignore_system_settings"])
             return {"ok": True, "config": updated}

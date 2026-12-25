@@ -35,6 +35,11 @@ _SCREEN_MAGIC = 0xA2
 _AVATAR_PULL_MAGIC = 0xA3
 _FLAG_FIRST = 0x01
 _FLAG_LAST = 0x02
+# On battery the device's Wi-Fi wakes about once a second (listen interval 10), so
+# a reply can take just over 1 s. Wait for it, and let two polls get lost before
+# calling the device offline.
+STATUS_TIMEOUT_SEC = 1.5
+ONLINE_WINDOW_SEC = 10.0
 SCREEN_W = 240
 SCREEN_H = 320
 _CONTROL_OPS = {"app_open", "app_set_enabled", "settings_set", "xiaozhi_converse", "xiaozhi_end",
@@ -156,7 +161,7 @@ class DeviceClient:
 
     def online(self) -> bool:
         with self._lock:
-            return bool(self._device_ip) and (time.monotonic() - self._last_seen_ts) < 6.0
+            return bool(self._device_ip) and (time.monotonic() - self._last_seen_ts) < ONLINE_WINDOW_SEC
 
     def _alloc_id(self) -> int:
         with self._lock:
@@ -492,7 +497,7 @@ class DeviceClient:
         if not self.paired():
             # Keep the link alive and learn whether the device still knows us.
             pub = self.rpc("discover", {"cid": self._pairing.client_id.hex()} if self._pairing else None,
-                           timeout=0.9, retries=1)
+                           timeout=STATUS_TIMEOUT_SEC, retries=1)
             if pub.get("ok"):
                 self._apply_status(self.device_ip, pub)
             return
@@ -506,7 +511,7 @@ class DeviceClient:
         if key and len(identity[2]) == NONCE_BYTES:
             params["voice_challenge"] = challenge.hex()
             params["voice_realtime"] = realtime
-        st = self.rpc("status", params, timeout=0.9, retries=1)
+        st = self.rpc("status", params, timeout=STATUS_TIMEOUT_SEC, retries=1)
         if not st.get("ok"):
             return
         self._apply_status(self.device_ip, st)
@@ -933,7 +938,7 @@ class DeviceClient:
         auth = self.auth_snapshot()
         with self._lock:
             return {
-                "online": bool(self._device_ip) and (time.monotonic() - self._last_seen_ts) < 6.0,
+                "online": bool(self._device_ip) and (time.monotonic() - self._last_seen_ts) < ONLINE_WINDOW_SEC,
                 "ip": self._device_ip,
                 "status": dict(self._status),
                 "muse": dict(self._muse),

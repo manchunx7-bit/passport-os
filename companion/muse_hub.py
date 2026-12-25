@@ -17,7 +17,11 @@ from typing import Any
 MUSE_CLOUD_HOST = "hatch.metaaivm.com"
 MUSE_CLOUD_PORT = 443
 # The LAN CONNECT forwarder only tunnels to Muse cloud endpoints.
-MUSE_CONNECT_ALLOWLIST: frozenset[tuple[str, int]] = frozenset({(MUSE_CLOUD_HOST, MUSE_CLOUD_PORT)})
+# The device asks the account API which cloud VM to use before it opens the chat
+# link, so both must pass (VM_API_DEFAULT_BASE_URL in the firmware's vm_api.h).
+MUSE_API_HOST = "api.muse.ai"
+MUSE_CONNECT_ALLOWLIST: frozenset[tuple[str, int]] = frozenset({
+    (MUSE_CLOUD_HOST, MUSE_CLOUD_PORT), (MUSE_API_HOST, MUSE_CLOUD_PORT)})
 _ALLOWED_CLIENT_NETS = tuple(
     ipaddress.ip_network(n)
     for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "127.0.0.0/8", "::1/128")
@@ -498,8 +502,10 @@ class _ConnectHandler(socketserver.StreamRequestHandler):
             self.wfile.flush()
 
             client_sock = self.connection
-            client_sock.setblocking(False)
-            remote_sock.setblocking(False)
+            # select() says when to read. Writes may wait for a slow peer: a
+            # non-blocking sendall() fails once the socket buffer is full.
+            client_sock.settimeout(15.0)
+            remote_sock.settimeout(15.0)
             with monitor.tunnel_scope():
                 socks = [client_sock, remote_sock]
                 while monitor.running():
