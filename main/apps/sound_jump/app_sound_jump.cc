@@ -39,8 +39,13 @@ lv_obj_t *text(lv_obj_t *parent,const char *s,int x,int y,int w,int h,const lv_f
 }
 void rect(lv_layer_t *layer,int x,int y,int w,int h,uint32_t color){
  if(w<=0||h<=0)return;
+ lv_area_t a={x,y,x+w-1,y+h-1};
+ // Each 12-row band replays the scene: skip shapes outside it instead of
+ // queueing draw tasks LVGL would discard (as pixel_scene::Ink does).
+ const lv_area_t &clip=layer->_clip_area;
+ if(a.x2<clip.x1||a.x1>clip.x2||a.y2<clip.y1||a.y1>clip.y2)return;
  lv_draw_rect_dsc_t d;lv_draw_rect_dsc_init(&d);d.bg_color=lv_color_hex(color);d.bg_opa=LV_OPA_COVER;
- lv_area_t a={x,y,x+w-1,y+h-1};lv_draw_rect(layer,&d,&a);
+ lv_draw_rect(layer,&d,&a);
 }
 void draw(lv_event_t *e){
  lv_layer_t *layer=lv_event_get_layer(e);lv_area_t a;lv_obj_get_coords(arena,&a);
@@ -63,7 +68,7 @@ void draw(lv_event_t *e){
   if(p.kind==SJ_MOVING){block(x+8,y+29,4,2,top);block(x+p.w-12,y+29,4,2,top);}
   if(p.spike)for(int k=0;k<2;k++)for(int row=0;row<6;row++)block(x+p.spike+k*8+3-row/2,y-12+row*2,2+row,2,red);
   if(sj_is_checkpoint(&game,i)||i+1==l->count){
-   int fx=x+p.w-10;block(fx,y-32,2,32,ui_theme_get()==UI_THEME_PLAYFUL?gold:UI_TEXT);
+   int fx=x+p.w-10;block(fx,y-32,2,32,ui_theme_is_light()?gold:UI_TEXT);
    block(fx-13,y-32,13,9,i==game.checkpoint?mint:gold);block(fx-9,y-23,9,3,i==game.checkpoint?mint:gold);
   }
   if(i>0&&i+1<l->count&&!(game.notes&(1u<<i))){
@@ -207,7 +212,7 @@ void start(){
  track=ui_pixel_panel_create(screen,16,259,208,6,UI_BORDER);lv_obj_set_style_border_width(track,0,0);
  meter=ui_pixel_panel_create(screen,16,259,2,6,gold);lv_obj_set_style_border_width(meter,0,0);
  ready_rule=text(screen,PASSPORT_TR("长声跳远，短声跳近", "長聲跳遠，短聲跳近"),12,91,216,22,&buddy_font_16,
-                 ui_theme_get()==UI_THEME_PLAYFUL?gold:UI_TEXT);
+                 ui_theme_is_light()?gold:UI_TEXT);
  lv_obj_set_style_text_align(ready_rule,LV_TEXT_ALIGN_CENTER,0);
  auto *rule=ui_pixel_panel_create(screen,12,272,216,1,UI_BORDER);lv_obj_set_style_border_width(rule,0,0);
  footer=text(screen,"",12,276,216,20,&buddy_font_16,UI_TEXT);

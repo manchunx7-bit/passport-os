@@ -18,11 +18,12 @@
    D=$(mktemp -d)
    flags=(-ffunction-sections -fdata-sections -DLV_CONF_INCLUDE_SIMPLE -I"$L" -I"$V"
           -Itests/reminder_mocks -Imain -Imain/ui -Imain/fonts)
-   for f in main/fonts/{buddy_font_16,ui_digits_32}.c main/ui/ui_pixel.c; do
+   for f in main/fonts/{buddy_font_16,ui_digits_32,ui_soft_channel}.c main/ui/{ui_pixel,ui_soft,ui_soft_fill}.c \
+            main/apps/podcast/tape_art.c; do
        cc -O1 "${flags[@]}" -c "$f" -o "$D/$(basename "$f").o"
    done
    c++ -std=c++20 -g -fsanitize=address,undefined "${flags[@]}" -Icomponents/bsp/include \
-       -Itests/pomodoro_mocks tests/test_daily_app_keys.cc "$D"/{buddy_font_16,ui_digits_32,ui_pixel}.c.o \
+       -Itests/pomodoro_mocks tests/test_daily_app_keys.cc "$D"/*.c.o \
        "$A" -Wl,--gc-sections -lm -o "$D/app-keys"
    "$D/app-keys"
 */
@@ -71,6 +72,7 @@ static std::vector<unsigned> requested_pages;
 static std::string played_url;
 static uint8_t volume = 50;
 static lv_obj_t *idle_screen;
+static uint32_t flushed_px;
 
 bool bsp_lvgl_lock(int) { ++lock_depth; return true; }
 void bsp_lvgl_unlock() { assert(lock_depth); --lock_depth; }
@@ -107,7 +109,8 @@ bool podcast::fetch_page(uint32_t album, unsigned page, const std::atomic<bool> 
         ep.id = (page - 1) * kPageSize + i + 1;
         ep.duration = 60;
         std::snprintf(ep.title, sizeof(ep.title), "第%u集", ep.id);
-        std::snprintf(ep.url, sizeof(ep.url), "track-%u", ep.id);
+        ep.url = std::make_unique<char[]>(16);
+        std::snprintf(ep.url.get(), 16, "track-%u", ep.id);
     }
     return true;
 }
@@ -138,6 +141,15 @@ static void tick(unsigned ms = 1100) {
     monotonic_us += int64_t(ms) * 1000;
     lv_tick_inc(ms);
     lv_timer_handler();  // invokes the timer registered by the actual app's start hook
+}
+// The once-a-second check must not repaint a page on which nothing changed.
+static void stays_still() {
+    tick();
+    tick();
+    flushed_px = 0;
+    for (int i = 0; i < 3; ++i) tick();
+    if (flushed_px) std::printf("idle page repainted %u px\n", unsigned(flushed_px));
+    assert(!flushed_px);
 }
 static void finish_request() {
     assert(worker);
@@ -234,8 +246,11 @@ static void test_reminders() {
     assert(reminders::make_rule(127, due, 0, &rule));
     assert(reminders::create_repeating("散步", due, rule, &id, &err));
     tick();
+    see("散步");
+    stays_still();
     press(app, BSP_BTN_OK);
     see("确定完成本次 · 下键删除");
+    stays_still();
     // Another client advances the occurrence before the next screen refresh.
     assert(reminders::change(id, false, 0, &err));
     revision = reminders::revision();
@@ -263,11 +278,14 @@ static void test_lists() {
     assert(lists::create("买菜", items, 2, &home, &err));
     assert(lists::create("工作", items, 2, &work, &err));
     app.start();
+    stays_still();
     press(app, BSP_BTN_DOWN);
     press(app, BSP_BTN_OK);
+    stays_still();
     press(app, BSP_BTN_DOWN);
     press(app, BSP_BTN_OK);
     see("米");
+    stays_still();
     press(app, BSP_BTN_OK);  // mark, then reopen to undo on the same row
     press(app, BSP_BTN_OK);
     see("确定改为待完成 · 下键删除");
@@ -317,6 +335,7 @@ static void test_media(const passport_app_t &app) {
     catalog_ok = true;
     press(app, BSP_BTN_OK);
     finish_request();
+    stays_still();              // a list that keeps repainting holds the lock and drops keys
     press(app, BSP_BTN_DOWN);  // second album stays selected on refresh failure
     catalog_ok = false;
     press(app, BSP_BTN_UP, BTN_EVT_LONG);
@@ -333,6 +352,7 @@ static void test_media(const passport_app_t &app) {
     page_ok = true;
     press(app, BSP_BTN_OK);
     finish_request();
+    stays_still();
     press(app, BSP_BTN_UP, BTN_EVT_LONG);
     assert(!worker);            // no page before page 1
     press(app, BSP_BTN_DOWN);   // second track
@@ -389,7 +409,10 @@ int main(int argc, char **argv) {
     static uint16_t draw_buffer[240 * 16];
     lv_display_set_color_format(display, LV_COLOR_FORMAT_RGB565);
     lv_display_set_buffers(display, draw_buffer, nullptr, sizeof(draw_buffer), LV_DISPLAY_RENDER_MODE_PARTIAL);
-    lv_display_set_flush_cb(display, [](lv_display_t *d, const lv_area_t *, uint8_t *) { lv_display_flush_ready(d); });
+    lv_display_set_flush_cb(display, [](lv_display_t *d, const lv_area_t *a, uint8_t *) {
+        flushed_px += lv_area_get_size(a);
+        lv_display_flush_ready(d);
+    });
     idle_screen = lv_screen_active();
     const std::string_view only = argc > 1 ? argv[1] : "";
     if (argc > 2 || !(only.empty() || only == "reminders" || only == "lists" ||
@@ -400,7 +423,13 @@ int main(int argc, char **argv) {
     }
     if (only.empty() || only == "reminders") test_reminders();
     if (only.empty() || only == "lists") test_lists();
-    if (only.empty() || only == "podcast") test_media(g_podcast_app);
+    if (only.empty() || only == "podcast") {
+        for (auto theme : {UI_THEME_CLASSIC, UI_THEME_DAY, UI_THEME_NIGHT}) {
+            ui_theme_set(theme);
+            test_media(g_podcast_app);
+        }
+        ui_theme_set(UI_THEME_CLASSIC);
+    }
     if (only.empty() || only == "audiobook") test_media(g_audiobook_app);
     lv_deinit();
     return 0;

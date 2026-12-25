@@ -12,7 +12,8 @@ extern "C" {
 void settings_bootstrap(void);
 void settings_tick(void);
 
-// Shared by Settings and app volume keys; applies and persists only volume.
+// App volume keys: applies at once; settings_tick() persists it 1.5 s after the
+// last change so a burst of presses costs one NVS commit.
 void settings_set_volume(uint8_t percent);
 // Input-task APIs: persist first; failure leaves the applied setting unchanged.
 bool settings_save_volume(uint8_t percent);

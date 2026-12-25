@@ -14,6 +14,8 @@ typedef enum {
     UI_THEME_PLAYFUL = 2,
     UI_THEME_NEON = 3,
     UI_THEME_STUDIO = 4,
+    UI_THEME_DAY = 5,
+    UI_THEME_NIGHT = 6,
     UI_THEME_COUNT,
 } ui_theme_t;
 
@@ -37,7 +39,12 @@ typedef enum {
 void ui_theme_set(ui_theme_t theme);
 ui_theme_t ui_theme_get(void);
 bool ui_theme_is_classic(void);
+// Rounded component family: 曜石工坊 and the two soft themes share its shapes.
 bool ui_theme_is_studio(void);
+// 日光 / 静夜: gradient home and app grid.
+bool ui_theme_is_soft(void);
+// Light ground, so ink-coloured art and text must be dark.
+bool ui_theme_is_light(void);
 bool ui_theme_is_multicolor(void);
 uint32_t ui_theme_color(ui_color_role_t role);
 // Dark artwork scenes keep the same hues with foregrounds suited to a dark ground.
@@ -80,7 +87,7 @@ ui_portrait_style_t ui_portrait_style_get(size_t index);
 
 #define UI_SKY        UI_BG
 #define UI_SKY_DARK   (ui_theme_is_multicolor() ? UI_SECONDARY : UI_ACCENT)
-#define UI_INK        (ui_theme_get() == UI_THEME_PLAYFUL ? UI_TEXT : UI_ON_ACCENT)
+#define UI_INK        (ui_theme_is_light() ? UI_TEXT : UI_ON_ACCENT)
 #define UI_PAPER      UI_SURFACE
 #define UI_GRASS      UI_SUCCESS
 #define UI_GRASS_DARK UI_SUCCESS

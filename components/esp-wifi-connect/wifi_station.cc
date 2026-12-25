@@ -85,6 +85,10 @@ void WifiStation::Stop() {
         esp_event_handler_instance_unregister(IP_EVENT, IP_EVENT_STA_GOT_IP, instance_got_ip_);
         instance_got_ip_ = nullptr;
     }
+    if (instance_lost_ip_ != nullptr) {
+        esp_event_handler_instance_unregister(IP_EVENT, IP_EVENT_STA_LOST_IP, instance_lost_ip_);
+        instance_lost_ip_ = nullptr;
+    }
 
     // Stop timer
     if (timer_handle_ != nullptr) {
@@ -92,6 +96,12 @@ void WifiStation::Stop() {
         esp_timer_delete(timer_handle_);
         timer_handle_ = nullptr;
     }
+    if (dhcp_timer_ != nullptr) {
+        esp_timer_stop(dhcp_timer_);
+        esp_timer_delete(dhcp_timer_);
+        dhcp_timer_ = nullptr;
+    }
+    dhcp_timed_out_.store(false);
 
     // Now safe to stop scan, disconnect and stop WiFi (no event callbacks will fire)
     esp_wifi_scan_stop();
@@ -164,6 +174,11 @@ void WifiStation::Start() {
                                                         &WifiStation::IpEventHandler,
                                                         this,
                                                         &instance_got_ip_));
+    ESP_ERROR_CHECK(esp_event_handler_instance_register(IP_EVENT,
+                                                        IP_EVENT_STA_LOST_IP,
+                                                        &WifiStation::IpEventHandler,
+                                                        this,
+                                                        &instance_lost_ip_));
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
 
     // Setup the timer to scan WiFi.
@@ -182,6 +197,17 @@ void WifiStation::Start() {
         .skip_unhandled_events = false
     };
     ESP_ERROR_CHECK(esp_timer_create(&timer_args, &timer_handle_));
+    const esp_timer_create_args_t dhcp_args = {
+        .callback = [](void* arg) {
+            static_cast<WifiStation *>(arg)->OnDhcpTimeout();
+        },
+        .arg = this,
+        .dispatch_method = ESP_TIMER_TASK,
+        .name = "WiFiDhcpTimer",
+        .skip_unhandled_events = false
+    };
+    ESP_ERROR_CHECK(esp_timer_create(&dhcp_args, &dhcp_timer_));
+    dhcp_timed_out_.store(false);
     // STA_START can arrive immediately; its scan/error path needs the timer.
     connect_queue_.clear();
     reconnect_count_ = 0;
@@ -338,7 +364,9 @@ void WifiStation::StartConnect() {
     // A driver in a transitional state can refuse these calls. Never abort the
     // device or wait for an event that will not come: re-rank on the next scan.
     esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &wifi_config);
-    reconnect_count_ = 0;
+    // Not in the scan: hidden, or simply not here. Each try scans every channel
+    // for about 2.4 s, so give it two instead of six; the next cycle tries again.
+    reconnect_count_ = ap_record.channel != 0 ? 0 : MAX_RECONNECT_COUNT - 1;
     if (err == ESP_OK) err = esp_wifi_connect();
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "Connect to %s not started: %s", ssid_.c_str(), esp_err_to_name(err));
@@ -438,6 +466,20 @@ void WifiStation::UpdateScanInterval() {
     }
 }
 
+// esp_timer task. Only flag and disconnect here; the event task owns the
+// reconnect/queue state and finishes the decision on STA_DISCONNECTED.
+void WifiStation::OnDhcpTimeout() {
+    if (IsConnected()) return;
+    ESP_LOGW(TAG, "Associated but no IP after %d s, reconnecting", kDhcpTimeoutSeconds);
+    dhcp_timed_out_.store(true);
+    const esp_err_t err = esp_wifi_disconnect();
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "DHCP timeout disconnect failed: %s", esp_err_to_name(err));
+        dhcp_timed_out_.store(false);
+        ScheduleNextScan();
+    }
+}
+
 // Static event handler functions
 void WifiStation::WifiEventHandler(void* arg, esp_event_base_t event_base, int32_t event_id, void* event_data) {
     auto* this_ = static_cast<WifiStation*>(arg);
@@ -448,6 +490,10 @@ void WifiStation::WifiEventHandler(void* arg, esp_event_base_t event_base, int32
         this_->HandleScanResult();
     } else if (event_id == WIFI_EVENT_STA_DISCONNECTED) {
         xEventGroupClearBits(this_->event_group_, WIFI_EVENT_CONNECTED);
+        if (this_->dhcp_timer_) esp_timer_stop(this_->dhcp_timer_);
+        // No IP from this AP: one fresh association, then the next candidate.
+        if (this_->dhcp_timed_out_.exchange(false))
+            this_->reconnect_count_ = std::max(this_->reconnect_count_, MAX_RECONNECT_COUNT - 1);
         
         // Notify disconnected callback only once when transitioning from connected to disconnected
         bool was_connected = this_->was_connected_;
@@ -482,12 +528,30 @@ void WifiStation::WifiEventHandler(void* arg, esp_event_base_t event_base, int32
                  this_->scan_current_interval_microseconds_ / 1000 / 1000);
         this_->ScheduleNextScan();
     } else if (event_id == WIFI_EVENT_STA_CONNECTED) {
+        // Associated; DHCP must finish within kDhcpTimeoutSeconds (GOT_IP stops it).
+        if (this_->dhcp_timer_ && !this_->IsConnected()) {
+            esp_timer_stop(this_->dhcp_timer_);
+            esp_timer_start_once(this_->dhcp_timer_, kDhcpTimeoutSeconds * 1000LL * 1000LL);
+        }
     }
 }
 
 void WifiStation::IpEventHandler(void* arg, esp_event_base_t event_base, int32_t event_id, void* event_data) {
     auto* this_ = static_cast<WifiStation*>(arg);
+    if (event_id == IP_EVENT_STA_LOST_IP) {
+        // DHCP lease lost while still associated: the CONNECTED bit would stay
+        // set with no address and nothing would recover. Re-associate through
+        // the normal lost-connection path (rescan, fresh DHCP). A late event
+        // after an ordinary disconnect finds the bit already clear.
+        if (!this_->IsConnected()) return;
+        ESP_LOGW(TAG, "Lost IP while associated, reconnecting");
+        const esp_err_t err = esp_wifi_disconnect();
+        if (err != ESP_OK) ESP_LOGW(TAG, "Lost-IP disconnect failed: %s", esp_err_to_name(err));
+        return;
+    }
+    if (event_id != IP_EVENT_STA_GOT_IP) return;
     auto* event = static_cast<ip_event_got_ip_t*>(event_data);
+    if (this_->dhcp_timer_) esp_timer_stop(this_->dhcp_timer_);
 
     char ip_address[16];
     esp_ip4addr_ntoa(&event->ip_info.ip, ip_address, sizeof(ip_address));

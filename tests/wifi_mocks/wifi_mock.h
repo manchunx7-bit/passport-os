@@ -29,7 +29,7 @@ using esp_event_handler_instance_t=void *;
 using Handler=void (*)(void *,esp_event_base_t,int32_t,void *);
 inline const char *WIFI_EVENT="wifi",*IP_EVENT="ip";
 constexpr int ESP_EVENT_ANY_ID=-1,WIFI_EVENT_STA_START=1,WIFI_EVENT_SCAN_DONE=2,
- WIFI_EVENT_STA_DISCONNECTED=3,WIFI_EVENT_STA_CONNECTED=4,IP_EVENT_STA_GOT_IP=5;
+ WIFI_EVENT_STA_DISCONNECTED=3,WIFI_EVENT_STA_CONNECTED=4,IP_EVENT_STA_GOT_IP=5,IP_EVENT_STA_LOST_IP=6;
 inline Handler mock_handler=nullptr;
 inline void *mock_handler_arg=nullptr;
 inline int esp_event_handler_instance_register(esp_event_base_t base,int,Handler fn,void *arg,void **out){
@@ -75,7 +75,8 @@ inline int esp_wifi_clear_ap_list(){++mock_scan_clears;mock_scan_records.clear()
 inline int esp_wifi_set_mode(int){return ESP_OK;}
 inline int esp_wifi_start(){assert(mock_timers>0);if(mock_handler)mock_handler(mock_handler_arg,WIFI_EVENT,WIFI_EVENT_STA_START,nullptr);return ESP_OK;}
 inline int esp_wifi_stop(){return ESP_OK;}
-inline int esp_wifi_disconnect(){return ESP_OK;}
+inline int mock_disconnects=0;
+inline int esp_wifi_disconnect(){++mock_disconnects;return ESP_OK;}
 inline int esp_wifi_set_max_tx_power(int8_t){return ESP_OK;}
 inline int esp_wifi_set_ps(int){return ESP_OK;}
 inline int esp_wifi_set_config(int,const wifi_config_t *c){mock_config=*c;return ESP_OK;}

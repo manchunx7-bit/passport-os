@@ -4,6 +4,8 @@
 // Lives on the existing ADC task's stack. Resolve gestures at sample time,
 // before the input queue can be delayed by network/audio teardown. Only OK
 // clicks wait; UP/DOWN press/release (including push-to-talk) stay immediate.
+// While the user is typing, OK does not wait either: "88" is two characters,
+// not the double-click that leaves for Xiaozhi and drops the password.
 class OkGesture {
 public:
     // 300 ms made every confirmation feel stalled. A 180 ms inter-press
@@ -23,12 +25,18 @@ public:
 
     template<class Emit>
     void event(uint8_t button, app_btn_event_t event, uint16_t mv,
-               int64_t now, passport_app_id_t app, Emit emit) {
+               int64_t now, passport_app_id_t app, Emit emit, bool typing = false) {
         poll(now, app, emit);
         if (button != BSP_BTN_OK) {
             // A different key ends the double-click opportunity. Preserve
             // input order instead of applying the pending OK to a later row.
             if (event == BTN_EVT_PRESS) flush(emit);
+            emit(button, event, mv);
+            return;
+        }
+        if (typing && !discard_tail_) {
+            flush(emit);
+            owner_ = app;
             emit(button, event, mv);
             return;
         }

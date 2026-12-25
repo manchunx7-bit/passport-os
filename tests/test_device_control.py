@@ -22,6 +22,8 @@ static std::atomic<uint8_t> s_alert_volumes[2]{90,90};
 static uint8_t s_volume=80,s_brightness=80;
 static uint16_t s_timeout=60;
 static std::atomic<int64_t> s_outdoor_until_us{0};
+static constexpr int64_t kVolumeSaveDelayUs=1500*1000;
+static std::atomic<int64_t> s_volume_dirty_us{0};
 static std::atomic<uint8_t> s_outdoor_restore{80};
 static int master_brightness=80;
 static int mock_soc=80;
@@ -40,7 +42,7 @@ void ui_sfx_set_enabled(bool enabled){mock_key_sound=enabled;}
 void ui_theme_set(ui_theme_t t){applied_theme=t;}
 ui_theme_t ui_theme_get(void){return applied_theme;}
 const char *ui_theme_name(ui_theme_t t){
-    static const char *const names[]={"经典绿","旅行仪器","像素白","霓虹黑","曜石工坊"};
+    static const char *const names[]={"经典绿","旅行仪器","像素白","霓虹黑","曜石工坊","日光","静夜"};
     return t<UI_THEME_COUNT?names[t]:"经典绿";
 }
 }
@@ -61,7 +63,8 @@ signatures=['void apply_settings()', 'void settings_bootstrap(void)',
             'uint16_t settings_get_timeout(', 'ui_theme_t settings_get_theme(', 'bool settings_get_key_sound(',
             'uint8_t settings_get_alert_volume(', 'bool settings_save_alert_volume(', 'bool settings_save_volume(', 'bool settings_save_brightness(',
             'bool settings_save_theme(', 'bool settings_save_timeout(', 'bool settings_save_key_sound(',
-            'bool settings_save_voice_tap(', 'bool settings_get_voice_tap(']
+            'bool settings_save_voice_tap(', 'bool settings_get_voice_tap(',
+            'void settings_flush_pending(', 'void settings_set_volume(', 'void settings_tick(']
 code=prefix+'\n'.join(function(s) for s in signatures)+'\n'+(root/'tests/test_device_control.cc').read_text()
 with tempfile.TemporaryDirectory(prefix='passport-control-') as temporary:
     source=Path(temporary)/'test.cc';target=Path(temporary)/'test'

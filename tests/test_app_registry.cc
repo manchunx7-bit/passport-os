@@ -103,6 +103,7 @@ void ui_sfx_play(ui_sfx_kind_t kind){++feedback_count;last_feedback=kind;}
 bool ui_sfx_prepare_stop(){return feedback_ready;}
 static int alarm_attempts=0;
 uint8_t settings_get_alert_volume(bool reminder){assert(!reminder);return 40;}
+void settings_flush_pending(){}
 bool ui_sfx_alarm_tick(uint8_t level){assert(level==40);++alarm_attempts;return true;}
 static char overlay_text[64];
 void system_overlay_show(const char *text,uint32_t){std::snprintf(overlay_text,sizeof(overlay_text),"%s",text);}

@@ -43,6 +43,11 @@ constexpr size_t kVoiceRow = 8;
 constexpr size_t kPomodoroRow = 9, kReminderRow = 10, kResetRow = 12;
 std::atomic<uint8_t> s_alert_volumes[2]{UI_SFX_ALARM_VOLUME, UI_SFX_ALARM_VOLUME};
 std::atomic<bool> s_voice_tap{false};
+// App volume keys apply at once and persist once the presses stop. Without SPI
+// flash auto-suspend every NVS commit stalls drawing and audio for its length,
+// so a burst of presses must not mean a burst of commits.
+constexpr int64_t kVolumeSaveDelayUs = 1500 * 1000;
+std::atomic<int64_t> s_volume_dirty_us{0};
 
 uint8_t s_volume = 80;
 uint8_t s_brightness = 80;
@@ -133,6 +138,7 @@ void save_all() {
     if (result == ESP_OK) result = nvs_commit(handle);
     nvs_close(handle);
     if (result != ESP_OK) ESP_LOGW(kTag, "Failed to save settings: %s", esp_err_to_name(result));
+    else s_volume_dirty_us = 0;
 }
 
 void apply_settings() {
@@ -651,6 +657,8 @@ void settings_on_key(uint8_t btn, app_btn_event_t event, uint16_t) {
 }  // namespace
 
 void settings_tick(void) {
+    const int64_t dirty = s_volume_dirty_us.load();
+    if (dirty && esp_timer_get_time() - dirty >= kVolumeSaveDelayUs) settings_flush_pending();
     const int64_t until = s_outdoor_until_us.load();
     if (until && esp_timer_get_time() >= until) {
         s_outdoor_until_us = 0;
@@ -727,6 +735,7 @@ bool settings_save_alert_volume(bool reminder, uint8_t percent) {
 }
 bool settings_save_volume(uint8_t percent) {
     if (percent > 100 || !save_percent("volume", percent)) return false;
+    s_volume_dirty_us = 0;
     s_volume = percent;
     bsp_audio_set_master_volume(percent);
     return true;
@@ -766,7 +775,15 @@ bool settings_save_key_sound(bool enabled) {
 }
 void settings_set_volume(uint8_t percent) {
     percent = std::min<uint8_t>(percent, 100);
-    if (s_volume != percent) settings_save_volume(percent);
+    if (s_volume == percent) return;
+    s_volume = percent;
+    bsp_audio_set_master_volume(percent);
+    s_volume_dirty_us = std::max<int64_t>(esp_timer_get_time(), 1);
+}
+
+void settings_flush_pending(void) {
+    if (!s_volume_dirty_us.exchange(0)) return;
+    save_percent("volume", s_volume);  // logs a failure; the applied volume stays
 }
 
 // Long-press OK leaves one layer at a time; only the plain list exits Settings,

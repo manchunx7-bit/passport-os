@@ -58,6 +58,22 @@ for key in registered:
     assert app_id in icons,f'{app_id} missing from kIconGlyphs'
 assert len(set(icons.values()))==len(icons),'duplicate launcher icons in kIconGlyphs'
 
+# Soft themes draw the same apps as a grid: each needs a tile, a glyph and a name that fits its cell.
+grid=(root/'main/launcher/launcher_grid.h').read_text(encoding='utf-8')
+soft_glyphs={int(c,16) for c in re.findall(r'/\* U\+([0-9A-Fa-f]{4,6})',(root/'main/fonts/ui_soft_icons.c').read_text(encoding='utf-8'))}
+assert 0xE464 in soft_glyphs,'fallback tile icon missing'
+for locale, idx, _, buddy16_rel, _ in LOCALES:
+    font16={chr(int(c,16)) for c in re.findall(r'/\* U\+([0-9A-Fa-f]{4,6})',(root/buddy16_rel).read_text(encoding='utf-8'))}
+    tiles={m[1]:(int(m[2],16),m[3]) for m in re.finditer(r'\{(APP_ID_\w+), "\\u([0-9A-F]{4})", 0x\w+, 0x\w+, "([^"]+)"\}',expand_locale(grid,idx))}
+    for key in registered:
+        if not apps[key][1]: continue
+        tile=tiles.get(f'APP_ID_{key.upper()}')
+        assert tile,(locale,key,'missing from the soft app grid')
+        assert tile[0] in soft_glyphs,(locale,key,'grid icon glyph missing')
+        assert not set(tile[1])-font16,(locale,key,'grid name glyph missing')
+        assert sum(1 if ord(c)<128 else 2 for c in tile[1])<=8,(locale,key,'grid name too wide')
+    assert len({icon for icon,_ in tiles.values()})==len(tiles),'duplicate grid icons'
+
 palette_h=(root/'main/ui/ui_palette.h').read_text(encoding='utf-8')
 assert 'UI_THEME_STUDIO' in palette_h,'UI_THEME_STUDIO missing from ui_palette.h'
 pixel_c=(root/'main/ui/ui_pixel.c').read_text(encoding='utf-8')

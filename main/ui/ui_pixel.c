@@ -33,6 +33,16 @@ static const uint32_t s_palettes[UI_THEME_COUNT][UI_COLOR_COUNT] = {
         0x9A9FA8, 0xFF6B35, 0xFF4D5E, 0x141210, 0x34D399, 0xFBBF24,
         0x38BDF8, 0xC084FC,
     },
+    [UI_THEME_DAY] = {
+        0xEDF1FA, 0xFAFBFE, 0xDCE4F7, 0xC3CCE3, 0x1C2340,
+        0x57617F, 0x12806A, 0xC4313C, 0xFFFFFF, 0x1D7A50, 0x8A5A00,
+        0x2B62C9, 0x7A4BC4,
+    },
+    [UI_THEME_NIGHT] = {
+        0x0C1220, 0x1A2236, 0x29344F, 0x34405F, 0xF2F5FF,
+        0xBAC5E2, 0x6FE8CB, 0xFF8A8F, 0x0C1220, 0x7BE3A5, 0xFFC878,
+        0x8DB4FF, 0xC9A6FF,
+    },
 };
 
 static const uint32_t s_playful_dark[UI_COLOR_COUNT] = {
@@ -48,11 +58,13 @@ void ui_theme_set(ui_theme_t theme)
 
 ui_theme_t ui_theme_get(void) { return s_ui_theme; }
 bool ui_theme_is_classic(void) { return s_ui_theme == UI_THEME_CLASSIC; }
-bool ui_theme_is_studio(void) { return s_ui_theme == UI_THEME_STUDIO; }
+bool ui_theme_is_soft(void) { return s_ui_theme == UI_THEME_DAY || s_ui_theme == UI_THEME_NIGHT; }
+bool ui_theme_is_light(void) { return s_ui_theme == UI_THEME_PLAYFUL || s_ui_theme == UI_THEME_DAY; }
+bool ui_theme_is_studio(void) { return s_ui_theme == UI_THEME_STUDIO || ui_theme_is_soft(); }
 bool ui_theme_is_multicolor(void)
 {
     return s_ui_theme == UI_THEME_PLAYFUL || s_ui_theme == UI_THEME_NEON ||
-           s_ui_theme == UI_THEME_STUDIO;
+           ui_theme_is_studio();
 }
 uint32_t ui_theme_color(ui_color_role_t role)
 {
@@ -66,8 +78,9 @@ uint32_t ui_theme_color_on_dark(ui_color_role_t role)
 }
 uint32_t ui_theme_portrait_color(uint8_t level)
 {
-    const uint32_t bg = ui_theme_color_on_dark(UI_COLOR_BG);
-    const uint32_t fg = s_ui_theme == UI_THEME_PLAYFUL ? 0xF1EEE6 : ui_theme_color_on_dark(UI_COLOR_TEXT);
+    // Tones run dark to light, so light themes still need a dark ground here.
+    const uint32_t bg = ui_theme_is_light() ? s_playful_dark[UI_COLOR_BG] : ui_theme_color(UI_COLOR_BG);
+    const uint32_t fg = ui_theme_is_light() ? 0xF1EEE6 : ui_theme_color(UI_COLOR_TEXT);
     if (level > 3) level = 3;
     uint32_t color = 0;
     for (int shift = 0; shift <= 16; shift += 8) {
@@ -407,7 +420,7 @@ ui_pixel_battery_t ui_pixel_battery_create(lv_obj_t *parent, int x, int y,
     lv_obj_set_style_bg_opa(frame, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(frame, 2, 0);
     lv_obj_set_style_border_color(frame, lv_color_hex(frame_color), 0);
-    lv_obj_set_style_radius(frame, 0, 0);
+    lv_obj_set_style_radius(frame, ui_theme_is_soft() ? 4 : 0, 0);
     block(parent, x + 24, y + 3, 3, 6, frame_color);      // 右缘触点
 
     b.fill = block(frame, 2, 2, 2, 6, frame_color);

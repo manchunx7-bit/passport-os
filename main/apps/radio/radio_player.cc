@@ -20,6 +20,7 @@
 #include "freertos/task.h"
 #include "nvs.h"
 #include "radio_ui.h"
+#include "wifi_manager.h"
 
 #include "decoder/esp_audio_dec_default.h"
 #include "simple_dec/esp_audio_simple_dec.h"
@@ -67,6 +68,16 @@ constexpr uint8_t kMaxFailedAttempts = 3;
 // Two dead stations in a row is a network problem (hotspot without data,
 // captive portal), not bad stations: stop walking the list and keep retrying.
 constexpr uint8_t kMaxAutoSkips = 2;
+// A stream that keeps dropping within this long of connecting backs off its
+// reconnects (0.6 s first, then 1.2 / 2.4 / 4.8 / 9.6 s) instead of looping
+// TLS handshakes every 0.6 s; a stream that ran longer reconnects at once.
+constexpr int64_t kBriefPlayUs = 20 * 1000 * 1000;
+constexpr uint8_t kMaxQuickDrops = 5;
+constexpr unsigned played_reconnect_waits(uint8_t quick_drops) {
+    return 6u << (quick_drops > 1 ? quick_drops - 1 : 0);  // x 100 ms
+}
+static_assert(played_reconnect_waits(0) == 6 && played_reconnect_waits(1) == 6 &&
+              played_reconnect_waits(kMaxQuickDrops) == 96);
 
 std::atomic<bool> s_network_connected{false};
 std::atomic<bool> s_wanted_playing{true};
@@ -653,24 +664,41 @@ StreamResult stream_station(std::size_t station, uint32_t generation, RadioSourc
     return out_of_memory ? StreamResult::OutOfMemory : StreamResult::Failed;
 }
 
+void select_station(std::size_t index, bool remember);
+
 void player_task(void *) {
     RadioSource::LiveCursor live_cursor{};
     uint32_t cursor_generation = 0;
     std::size_t last_attempted_station = SIZE_MAX;
     uint8_t failed_attempts = 0;
     uint8_t auto_skips = 0;
+    uint8_t quick_drops = 0;
     std::size_t auto_skip_target = SIZE_MAX;
     bool reported_no_network = false;
     bool reported_paused = false;
+    // Live radio is latency-sensitive: keep the Wi-Fi modem awake while it plays,
+    // so HLS segment reads do not wait for DTIM, but not through a pause that may
+    // last all night. The registry starts and the app ends the session BALANCED.
+    bool modem_awake = false;
+    const auto keep_modem_awake = [&modem_awake](bool on) {
+        if (s_finite_stream || on == modem_awake) return;
+        modem_awake = on;
+        WifiManager::GetInstance().SetPowerSaveLevel(on ? WifiPowerSaveLevel::PERFORMANCE
+                                                        : WifiPowerSaveLevel::BALANCED);
+    };
 
     while (!s_shutdown_requested.load(std::memory_order_acquire)) {
         if (!s_network_connected.load(std::memory_order_acquire)) {
             if (!reported_no_network) {
                 // An episode the user still wants resumes by itself: say so, so OK
                 // is not pressed to "resume" a stream that would then really pause.
-                report_playback(s_finite_stream && s_wanted_playing.load(std::memory_order_acquire)
-                                    ? RadioPlaybackState::Reconnecting : RadioPlaybackState::Stopped,
-                                PASSPORT_TR("等待网络", "等待網路"));
+                // One that has ended stays finished; "stopped" at its last byte
+                // would be saved as a place to resume from.
+                const bool wanted = s_finite_stream && s_wanted_playing.load(std::memory_order_acquire);
+                if (wanted || !s_finite_stream || s_episode_state.load() != RadioPlaybackState::Finished) {
+                    report_playback(wanted ? RadioPlaybackState::Reconnecting : RadioPlaybackState::Stopped,
+                                    PASSPORT_TR("等待网络", "等待網路"));
+                }
                 reported_no_network = true;
             }
             vTaskDelay(pdMS_TO_TICKS(100));
@@ -683,10 +711,12 @@ void player_task(void *) {
                 report_playback(RadioPlaybackState::Stopped, PASSPORT_TR("已暂停", "已暫停"));
                 reported_paused = true;
             }
+            keep_modem_awake(false);
             vTaskDelay(pdMS_TO_TICKS(100));
             continue;
         }
         reported_paused = false;
+        keep_modem_awake(true);
 
         const std::size_t station = s_station_index.load(std::memory_order_acquire);
         const uint32_t generation = s_generation.load(std::memory_order_acquire);
@@ -698,8 +728,10 @@ void player_task(void *) {
             if (station != auto_skip_target) auto_skips = 0; // the user changed station
             last_attempted_station = station;
             failed_attempts = 0;
+            quick_drops = 0;
         }
         s_stream_active.store(true, std::memory_order_release);
+        const int64_t stream_began_us = esp_timer_get_time();
         const StreamResult result = stream_station(station, generation, live_cursor);
         if (s_finite_stream) {
             if (request_still_current(generation, station)) {
@@ -731,9 +763,12 @@ void player_task(void *) {
             // simply dropped. Keep it and reconnect.
             failed_attempts = 0;
             auto_skips = 0;
+            const bool brief = esp_timer_get_time() - stream_began_us < kBriefPlayUs;
+            quick_drops = brief ? std::min<uint8_t>(quick_drops + 1, kMaxQuickDrops) : 0;
             report_playback(RadioPlaybackState::Reconnecting,
                                   PASSPORT_TR("信号中断，正在重连", "訊號中斷，正在重連"));
-            for (unsigned i = 0; i < 6 && request_still_current(generation, station); ++i) {
+            const unsigned waits = played_reconnect_waits(quick_drops);
+            for (unsigned i = 0; i < waits && request_still_current(generation, station); ++i) {
                 vTaskDelay(pdMS_TO_TICKS(100));
             }
             continue;
@@ -751,9 +786,14 @@ void player_task(void *) {
             for (unsigned i = 0; i < 12 && !s_shutdown_requested.load(); ++i) {
                 vTaskDelay(pdMS_TO_TICKS(100));
             }
+            // The user picked another station (or paused) during the notice:
+            // honour that instead of skipping past their choice.
+            if (!request_still_current(generation, station)) continue;
             failed_attempts = 0;
             ++auto_skips;
-            radio_player_select_relative(1);
+            // Not remembered: an outage that walks the list must not replace
+            // the station the user chose for the next launch.
+            select_station((station + 1) % count, false);
             auto_skip_target = s_station_index.load(std::memory_order_acquire);
             continue;
         }
@@ -983,17 +1023,27 @@ void radio_player_select_relative(int delta) {
     radio_player_set_station(next);
 }
 
-void radio_player_set_station(std::size_t index) {
+namespace {
+
+void select_station(std::size_t index, bool remember) {
     index %= radio_player_station_count();
     s_station_index.store(index, std::memory_order_release);
     s_generation.fetch_add(1, std::memory_order_acq_rel);
-    save_setting("station", static_cast<uint8_t>(index));
     const RadioStation chosen = radio_player_station(index);
-    save_station_name(chosen.name);
-    radio_ui_set_station(index, radio_player_station_count(), radio_player_station(index));
+    if (remember) {
+        save_setting("station", static_cast<uint8_t>(index));
+        save_station_name(chosen.name);
+    }
+    radio_ui_set_station(index, radio_player_station_count(), chosen);
     if (radio_player_is_playing()) {
         report_playback(RadioPlaybackState::Connecting, PASSPORT_TR("正在切换电台", "正在切換電台"));
     }
+}
+
+}  // namespace
+
+void radio_player_set_station(std::size_t index) {
+    select_station(index, true);
 }
 
 std::size_t radio_player_station_index() {

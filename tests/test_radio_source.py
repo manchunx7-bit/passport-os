@@ -514,8 +514,8 @@ int main(){
  }
  reset();
  const std::string api="http://mobile.ximalaya.com/mobile/others/ca/album/track/51076156/true/2/3";
- const std::string list=R"json({"album":{"tracks":1084,"list":[]},"tracks":{"list":[
- {"trackId":42,"title":"Episode \"42\" with {braces}","duration":120,"isPaid":false,
+ const std::string list=R"json({"album":{"intro":"\"isRecordDesc\":false","tracks":1084,"isRecordDesc":true,"list":[]},"tracks":{"list":[
+ {"trackId":42,"title":"Episode \"42\" with {braces}","duration":120,"isPaid":false,"createdAt":1766448000123,
   "playUrl64":"http://bad.example/x.mp3","playUrl32":"http://a.xmcdn.com/a.mp3"},
  {"trackId":43,"title":"Paid","isPaid":true,"playUrl64":"http://a.xmcdn.com/b.mp3"},
  {"trackId":44,"title":"Two encodes","playUrl64":"https://a.xmcdn.com/hq.mp3","playUrl32":"http://a.xmcdn.com/lq.mp3"}],"totalCount":50}})json";
@@ -524,6 +524,8 @@ int main(){
  podcast::Page page{};
  assert(podcast::fetch_page(51076156,2,abort,page));
  assert(page.count==3&&page.total==50&&page.episodes[0].duration==120);
+ assert(page.episodes[0].created==1766448000u&&page.episodes[1].created==0);
+ assert(page.order==podcast::PageOrder::NewestFirst);  // not the text quoted in the intro
  assert(!strcmp(page.episodes[0].title,"Episode \"42\" with {braces}"));
  assert(!page.episodes[0].url && page.episodes[0].playable());
  assert(!strcmp(page.episodes[0].backup_url.get(),"http://a.xmcdn.com/a.mp3"));
@@ -546,8 +548,10 @@ int main(){
  std::string oversized = signed_url + 'y';
  responses[api] = {{"{\"tracks\" \n :\t { \"list\" : [{\"trackId\":1,\"title\":\"signed\",\"playUrl64\":\"" +
                    signed_url + "\",\"playUrl32\":\"" + oversized + "\"}],\"totalCount\":1}}", "application/json"}};
- assert(podcast::fetch_page(51076156,2,abort,page) && page.count == 1);
+ assert(podcast::fetch_page(51076156,2,abort,page) && page.count == 1 && page.order == podcast::PageOrder::Unknown);
  assert(page.episodes[0].url && page.episodes[0].url.get() == signed_url && !page.episodes[0].backup_url);
+ responses[api] = {{R"json({"album":{"isRecordDesc" : false},"tracks":{"list":[{"trackId":1,"title":"a"}],"totalCount":1}})json", "application/json"}};
+ assert(podcast::fetch_page(51076156,2,abort,page) && page.order == podcast::PageOrder::OldestFirst);
  const std::string search="http://search.ximalaya.com/front/v1?kw=%E6%92%AD%E5%AE%A2&core=album&page=1&rows=8";
  const std::string programs=R"json({"response":{"docs":[
  {"id":1,"title":"Studio FM Extra","play":1,"tracks":3},
@@ -560,6 +564,13 @@ int main(){
  podcast::ProgramList results{};
  assert(podcast::discover(podcast::Discovery::Search,"播客",abort,results));
  assert(results.count==2&&results.items[0].id==1&&results.items[1].id==2);
+ assert(results.found==0);
+ // numFound follows the docs; one inside them must not be mistaken for the count.
+ const std::string counted="http://search.ximalaya.com/front/v1?kw=counted&core=album&page=1&rows=8";
+ responses[counted]={{R"json({"response":{"docs":[{"id":6,"title":"\"numFound\":7","numFound":8,"tracks":2}],"numFound":31,"start":0}})json","application/json"}};
+ podcast::ProgramList counted_results{};
+ assert(podcast::discover(podcast::Discovery::Search,"counted",abort,counted_results)&&
+        counted_results.count==1&&counted_results.found==31);
  assert(results.items[0].tracks==3&&results.items[1].tracks==3);
  assert(podcast::match_program(results,"studio fm")==1);
  assert(podcast::match_program(results,"no match")==results.count);

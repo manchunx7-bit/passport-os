@@ -24,6 +24,8 @@ static void connected(WifiStation &s) {
 static void disconnected(WifiStation &s) {
  wifi_event_sta_disconnected_t event;WifiStation::WifiEventHandler(&s,WIFI_EVENT,WIFI_EVENT_STA_DISCONNECTED,&event);
 }
+static void associated(WifiStation &s){WifiStation::WifiEventHandler(&s,WIFI_EVENT,WIFI_EVENT_STA_CONNECTED,nullptr);}
+static void lost_ip(WifiStation &s){WifiStation::IpEventHandler(&s,IP_EVENT,IP_EVENT_STA_LOST_IP,nullptr);}
 int main() {
  // A nonresponsive DHCP main must retain local resolution, with retries able
  // to reach backups. Supplied IPv4/IPv6 backups and write failures are safe.
@@ -160,5 +162,48 @@ int main() {
   assert(!mock_config.sta.bssid_set && mock_config.sta.channel==0);
   connected(station);station.Stop();
  }
- std::cout<<"WiFi: saved profiles, RSSI, fallback, hidden SSID, preferred hotspot, scan errors and backoff PASS\n";
+ {
+  // Saved networks missing from the scan get two tries each, not six: away
+  // from home that is seconds, not half a minute, of scanning every cycle.
+  saved.Clear();saved.AddSsid("away-1","password");saved.AddSsid("away-2","password");
+  WifiStation station;station.Start();
+  const int connects=mock_connects;
+  scan(station,{});assert(station.GetSsid()=="away-2");
+  disconnected(station);assert(station.GetSsid()=="away-2"&&mock_connects==connects+2);
+  disconnected(station);assert(station.GetSsid()=="away-1"&&mock_connects==connects+3);
+  disconnected(station);disconnected(station);
+  assert(mock_connects==connects+4&&station.timer_handle_->active);
+  station.Stop();
+ }
+ {
+  // Associated but DHCP never answers: after 30 s re-associate once with the
+  // same AP, then move to the next saved network instead of waiting forever.
+  saved.Clear();saved.AddSsid("home","password");saved.AddSsid("silent-dhcp","password");
+  WifiStation station;station.Start();
+  scan(station,{ap("silent-dhcp",-30),ap("home",-60)});assert(station.GetSsid()=="silent-dhcp");
+  associated(station);
+  assert(station.dhcp_timer_->active&&station.dhcp_timer_->delay==int64_t(WifiStation::kDhcpTimeoutSeconds)*1000*1000);
+  const int connects=mock_connects,drops=mock_disconnects;
+  station.dhcp_timer_->callback(station.dhcp_timer_->arg);assert(mock_disconnects==drops+1);
+  disconnected(station);assert(!station.dhcp_timer_->active);
+  assert(station.GetSsid()=="silent-dhcp"&&mock_connects==connects+1);
+  associated(station);station.dhcp_timer_->callback(station.dhcp_timer_->arg);disconnected(station);
+  assert(station.GetSsid()=="home"&&mock_disconnects==drops+2);
+  associated(station);connected(station);assert(!station.dhcp_timer_->active);
+  // A late timer after GOT_IP leaves the working connection alone.
+  station.dhcp_timer_->callback(station.dhcp_timer_->arg);assert(mock_disconnects==drops+2&&station.IsConnected());
+  // Lease lost while associated: reconnect through the lost-connection path.
+  const int scans=mock_scan_starts;
+  lost_ip(station);assert(mock_disconnects==drops+3);
+  disconnected(station);assert(!station.IsConnected()&&mock_scan_starts==scans+1);
+  // A late LOST_IP after an ordinary disconnect is ignored.
+  lost_ip(station);assert(mock_disconnects==drops+3);
+  // Each new candidate gets its own single re-association before moving on.
+  scan(station,{ap("home",-40)});assert(station.GetSsid()=="home");associated(station);
+  station.dhcp_timer_->callback(station.dhcp_timer_->arg);disconnected(station);
+  assert(station.GetSsid()=="home"&&station.reconnect_count_==MAX_RECONNECT_COUNT);
+  station.Stop();assert(!station.dhcp_timed_out_.load());
+ }
+ assert(mock_timers==0);
+ std::cout<<"WiFi: saved profiles, RSSI, fallback, hidden SSID, preferred hotspot, scan errors, backoff and DHCP timeout PASS\n";
 }

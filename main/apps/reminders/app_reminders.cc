@@ -44,6 +44,10 @@ const char *error_text = nullptr;
 
 bool card_active[kCardSlots]{};
 unsigned scroll_first = 0, scroll_visible = 0, scroll_total = 0;
+// What the last refresh() showed besides battery and Wi-Fi.
+uint32_t shown_revision = 0;
+int shown_tz = 0;
+bool shown_clock = false;
 
 void set_visible(lv_obj_t *obj, bool visible) {
     if (!obj) return;
@@ -129,6 +133,10 @@ void set_footer(const char *first, const char *second) {
 
 void refresh() {
     if (!screen) return;
+    // Read before list(): a change in between is then picked up next second.
+    shown_revision = revision();
+    shown_tz = time_sync_tz_offset_sec();
+    shown_clock = clock_ready();
     if (rows) count = list(rows, kCapacity);
     else count = 0;
     if (selected >= count) selected = count ? count - 1 : 0;
@@ -304,7 +312,15 @@ void start() {
     lv_screen_load(screen);
     refresh();
     timer = lv_timer_create([](lv_timer_t *) {
-        if (app_registry_screen_is_on()) refresh();
+        if (!app_registry_screen_is_on()) return;
+        // refresh() hides and shows every card, which repaints half the screen.
+        if (shown_revision != revision() || shown_tz != time_sync_tz_offset_sec() ||
+            shown_clock != clock_ready()) {
+            refresh();
+            return;
+        }
+        ui_pixel_battery_set(&battery, bsp_battery_soc());
+        ui_status_wifi_refresh(wifi_bars);
     }, 1000, nullptr);
     bsp_lvgl_unlock();
 }

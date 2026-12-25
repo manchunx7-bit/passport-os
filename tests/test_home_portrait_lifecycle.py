@@ -26,7 +26,7 @@ prelude = r'''
 #define ESP_ERR_NOT_FOUND -2
 #define ESP_ERR_NO_MEM -3
 #define ESP_LOGW(...) ((void)0)
-#define kBg 0x16171au
+#define kPortraitBg 0x16171au
 using esp_err_t=int;
 static uint8_t *s_portrait_packed,*s_portrait_pixels;
 static struct {struct {int cf,stride;}header;size_t data_size;const void *data;}s_portrait_dsc;
@@ -39,7 +39,7 @@ static int allocations,fail_at,version=1;
 static std::set<void*>live;
 static void *allocate(size_t n){if(++allocations==fail_at)return nullptr;void*p=malloc(n);assert(p);live.insert(p);return p;}
 static void release(void*p){if(p){assert(p!=displayed);assert(live.erase(p)==1);free(p);}}
-static int home_profile_read_avatar_rgb565(uint8_t*p,size_t n,uint32_t bg){assert(n==HOME_PORTRAIT_RGB565_BYTES&&bg==kBg);if(fail_read)return ESP_FAIL;memset(p,0x3c,n);return ESP_OK;}
+static int home_profile_read_avatar_rgb565(uint8_t*p,size_t n,uint32_t bg){assert(n==HOME_PORTRAIT_RGB565_BYTES&&bg==kPortraitBg);if(fail_read)return ESP_FAIL;memset(p,0x3c,n);return ESP_OK;}
 static int home_profile_read_avatar(uint8_t*p,size_t n){assert(n==HOME_AVATAR_MAX_BYTES);if(fail_read)return ESP_FAIL;memset(p,0,n);p[4]=version;return ESP_OK;}
 static void lv_image_set_src(void*,const void*p){displayed=p;}
 static void lv_image_cache_drop(const void*){}

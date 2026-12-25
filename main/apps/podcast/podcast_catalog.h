@@ -29,11 +29,15 @@ struct Episode {
     char title[112];
     std::unique_ptr<char[]> url;
     std::unique_ptr<char[]> backup_url;
+    uint32_t created;  // publish time in Unix seconds, 0 when unknown
     bool playable() const { return !paid && (url || backup_url); }
 };
+// The publisher's list order ("isRecordDesc"); Unknown when a reply lacks it.
+enum class PageOrder : uint8_t { Unknown, NewestFirst, OldestFirst };
 struct Page {
     unsigned count;
     unsigned total;
+    PageOrder order;
     Episode episodes[kPageSize];
 };
 
@@ -54,6 +58,7 @@ bool fetch_page(uint32_t album, unsigned page, const std::atomic<bool> &cancel, 
 enum class Discovery : uint8_t { Hot, Recommended, Business, Story, Crosstalk, Search,
                                  BookHot, BookMystery, BookHistory, BookClassics };
 constexpr unsigned kDiscoveryLimit = 8;
+constexpr unsigned kDiscoveryPages = 12;  // page cycle of the daily channels
 struct Listing {
     uint32_t id;
     uint32_t plays;
@@ -63,10 +68,12 @@ struct Listing {
 struct ProgramList {
     unsigned count;
     Listing items[kDiscoveryLimit];
+    unsigned found;  // the search's total hits (numFound), 0 when unknown
 };
 
 bool discover(Discovery source, const char *query, const std::atomic<bool> &cancel, ProgramList &result);
-unsigned daily_start_page(Discovery source, std::time_t now);
+// The page a channel opens with on this Beijing date, out of `pages`.
+unsigned daily_start_page(Discovery source, std::time_t now, unsigned pages = kDiscoveryPages);
 const char *recommended_theme_name();
 // Returns count when no title matches. Exact matches take precedence.
 unsigned match_program(const ProgramList &list, const char *query);

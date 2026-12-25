@@ -68,6 +68,10 @@ public:
     // After losing a working AP (router reboot), keep the normal backoff this
     // long even when idle: the router is usually back within a few minutes.
     static constexpr int kFastRejoinWindowSeconds = 300;
+    // Associated but DHCP never answered: re-associate once, then move on to
+    // the next saved network (or the normal scan backoff) instead of waiting
+    // forever with no IP. lwIP has sent ~4 DISCOVERs by then.
+    static constexpr int kDhcpTimeoutSeconds = 30;
     void SetHostname(const std::string& hostname) { hostname_ = hostname; }
     void SetPreferredSsid(std::function<std::string()> provider) { preferred_ssid_ = std::move(provider); }
 
@@ -80,8 +84,10 @@ public:
 private:
     EventGroupHandle_t event_group_;
     esp_timer_handle_t timer_handle_ = nullptr;
+    esp_timer_handle_t dhcp_timer_ = nullptr;
     esp_event_handler_instance_t instance_any_id_ = nullptr;
     esp_event_handler_instance_t instance_got_ip_ = nullptr;
+    esp_event_handler_instance_t instance_lost_ip_ = nullptr;
     esp_netif_t* station_netif_ = nullptr;
     std::string ssid_;
     std::string password_;
@@ -94,6 +100,7 @@ private:
     int64_t last_scan_now_us_ = 0;
     int64_t lost_at_us_ = 0;  // when a working connection was last lost
     std::atomic<bool> scan_idle_{false};
+    std::atomic<bool> dhcp_timed_out_{false};  // set by the DHCP timer, consumed on disconnect
 
     // Exponential backoff for scan interval
     int scan_min_interval_microseconds_ = 10 * 1000 * 1000;   // Default 10 seconds
@@ -112,6 +119,7 @@ private:
     void ScheduleNextScan();
     void StartConnect();
     void UpdateScanInterval();  // Exponential backoff for scan interval
+    void OnDhcpTimeout();
     static void WifiEventHandler(void* arg, esp_event_base_t event_base, int32_t event_id, void* event_data);
     static void IpEventHandler(void* arg, esp_event_base_t event_base, int32_t event_id, void* event_data);
 };

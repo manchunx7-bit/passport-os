@@ -17,7 +17,7 @@ unsigned podcast::match_book(const ProgramList &p,const char*) { return p.count;
     if app == 'podcast':
         code += 'Bookmark load_bookmark(uint32_t) { return {99, 3, 64000}; }\n'
         code += 'void save_recent(Session &v, const Recent &r) { v.recent=r; }\n'
-        fetch = 'bool fetch(Session &v, unsigned page = 1, uint32_t retry_episode = 0)'
+        fetch = 'bool fetch(Session &v, unsigned page = 1, uint32_t retry_episode = 0, Landing landing = Landing::Bookmark)'
         funcs = ['void open_program(Session &v)', 'void open_resume(Session &v)']
         select = 'v.recent.program = 10; open_resume(v);'
     else:

@@ -2,6 +2,7 @@
 #include "launcher/launcher.h"
 #include "apps/voice/time_sync.h"
 #include "launcher/app_registry.h"
+#include "launcher/launcher_grid.h"
 #include "wifi_manager.h"
 #include "ssid_manager.h"
 #include "bsp_battery.h"
@@ -490,6 +491,10 @@ void update_card_content() {
     if (s_selected_index >= app_registry_get_count()) s_selected_index = app_registry_get_count() - 1;
     const passport_app_t *app = app_registry_get_by_index(s_selected_index);
     if (!app) return;
+    if (launcher_grid::s_grid) {
+        launcher_grid::show(s_selected_index, app_chinese_name(app->id));
+        return;
+    }
     ui_pixel_label_set_text(s_app_title, app_chinese_name(app->id));
     lv_label_set_text_fmt(s_page_number, "%02u / %02u", (unsigned)s_selected_index + 1,
                           (unsigned)app_registry_get_count());
@@ -562,6 +567,24 @@ void launcher_ui_init(void) {
     lv_obj_set_style_bg_color(s_screen, lv_color_hex(kBg), 0);
     lv_obj_set_style_border_width(s_screen, 0, 0);
     lv_obj_set_style_pad_all(s_screen, 0, 0);
+
+    if (ui_theme_is_soft()) {
+        ui_soft_background(s_screen);
+        ui_pixel_wifi_bars_create(s_screen, UI_STATUS_WIFI_X, 18, s_wifi_bars);
+        for (lv_obj_t *bar : s_wifi_bars) lv_obj_set_style_radius(bar, 1, 0);
+        s_battery = ui_pixel_battery_create(s_screen, UI_STATUS_BATTERY_X, 6, UI_TEXT_DIM, &lv_font_montserrat_14);
+        launcher_grid::create(s_screen);
+        lv_obj_t *hint = ui_pixel_label(s_screen, PASSPORT_TR("确定打开 · 长按返回首页", "確定開啟 · 長按返回首頁"), &buddy_font_16, UI_TEXT_DIM);
+        lv_obj_set_width(hint, 216);
+        lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_align(hint, LV_ALIGN_BOTTOM_MID, 0, -3);
+        update_card_content();
+        launcher_ui_update_status();
+        lv_scr_load(s_screen);
+        bsp_lvgl_unlock();
+        ESP_LOGI(TAG, "Launcher grid initialized, %u apps", (unsigned)app_registry_get_count());
+        return;
+    }
 
     // ---- 状态栏 (y0..24):与首页同款 —— 炭灰条 + 共享 Wi-Fi 格 + 电池 ----
     ui_pixel_top_bar(s_screen);
@@ -649,6 +672,8 @@ void launcher_ui_hide(void) {
     s_app_title = nullptr;
     s_page_number = nullptr;
     s_icon = nullptr;
+    s_clock = nullptr;
+    launcher_grid::destroyed();
     s_battery = {nullptr, nullptr};
     for (lv_obj_t *&bar : s_wifi_bars) bar = nullptr;
     bsp_lvgl_unlock();
@@ -671,9 +696,10 @@ void launcher_ui_update_status(void) {
 }
 
 void launcher_ui_on_key(uint8_t btn, app_btn_event_t event) {
-    if (btn == BSP_BTN_OK && event == BTN_EVT_PRESS && s_icon) {
+    if (btn == BSP_BTN_OK && event == BTN_EVT_PRESS && (s_icon || launcher_grid::s_grid)) {
         bsp_lvgl_lock(-1);
-        card_nudge(6, 140);
+        if (launcher_grid::s_grid) launcher_grid::press();
+        else card_nudge(6, 140);
         bsp_lvgl_unlock();
         return;
     }

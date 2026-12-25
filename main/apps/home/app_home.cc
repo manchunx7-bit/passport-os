@@ -35,8 +35,10 @@
 #include "apps/home/home_profile.h"
 #include "apps/home/home_upload.h"
 #include "apps/home/home_weather.h"
+#include "apps/home/weather_art.h"
 #include "apps/voice/time_sync.h"
 #include "launcher/app_registry.h"
+#include "launcher/system_overlay.h"
 #include "bsp_display.h"
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_panel_ops.h"
@@ -44,6 +46,7 @@
 #include "src/misc/cache/instance/lv_image_cache.h"
 #include "fonts/app_fonts.h"   // buddy_font_16:首页中文动态文本全靠它
 #include "ui_pixel.h"
+#include "ui/ui_soft.h"
 #include "ui/pixel_scene.h"
 #include "wifi_manager.h"
 #include "esp_log.h"
@@ -75,6 +78,8 @@ constexpr char kTag[] = "app_home";
 // A8 artwork encodes highlights: keep a dark home scene even in the light theme.
 #define kBg (ui_theme_color_on_dark(UI_COLOR_BG))
 #define kPhos (ui_theme_color_on_dark(UI_COLOR_TEXT))
+// Cut-out portraits stand on a plain tile in the soft themes, whose page is a gradient.
+#define kPortraitBg (ui_theme_is_soft() ? UI_SURFACE_ALT : kBg)
 #define kPhosDim (ui_theme_color_on_dark(UI_COLOR_TEXT_DIM))
 #define kPhosBorder (ui_theme_color_on_dark(UI_COLOR_BORDER))
 #define kClock (ui_theme_get() == UI_THEME_NEON || ui_theme_is_studio() ? UI_ACCENT : ui_theme_get() == UI_THEME_PLAYFUL ? ui_theme_color_on_dark(UI_COLOR_SECONDARY) : kPhos)
@@ -176,7 +181,7 @@ esp_err_t read_portrait(size_t file_size) {
             if (!s_portrait_pixels) return ESP_ERR_NO_MEM;
         }
         const esp_err_t err = home_profile_read_avatar_rgb565(
-            s_portrait_pixels, HOME_PORTRAIT_RGB565_BYTES, kBg);
+            s_portrait_pixels, HOME_PORTRAIT_RGB565_BYTES, kPortraitBg);
         if (err != ESP_OK) {
             free(s_portrait_pixels);
             s_portrait_pixels = nullptr;
@@ -214,11 +219,22 @@ uint8_t s_detail_mode = 0;
 lv_obj_t *s_screen = nullptr;
 lv_obj_t *s_avatar_img = nullptr;      // Indexed portrait with a transparent background.
 lv_obj_t *s_portrait_ph = nullptr;     // 无头像占位文字
+lv_obj_t *s_portrait_tile = nullptr;   // Soft themes only: rounded ground behind the portrait.
+lv_obj_t *s_soft_time[2] = {nullptr, nullptr};  // Soft themes only: hour above minute.
+uint8_t s_soft_tick = 0;
+lv_obj_t *s_soft_card = nullptr;
+lv_obj_t *s_soft_table = nullptr;  // Second tile: humidity, wind, PM2.5.
+bool s_soft_roomy = false;       // One-line signature: two weather tiles fill the free space.
+// What follows the date: weekday below it beside a short signature, on the same
+// line, or left out when a long name needs the room.
+char s_soft_weekday = ' ';
 lv_obj_t *s_lbl_date = nullptr;
 lv_obj_t *s_wifi_bars[3] = {nullptr, nullptr, nullptr};
 ui_pixel_battery_t s_batt = {nullptr, nullptr};
 lv_obj_t *s_band_img = nullptr;        // 底部艺术底图
 bool s_share_visible = false;
+bool s_share_drawing = false;          // LVGL lock; the card is being pushed to the panel
+uint32_t s_share_notice = 0;           // system_overlay_serial() when the card was opened
 uint8_t s_share_index = 0;
 
 // ---- 像素点阵时钟:4 个数字槽 + 冒号槽(槽 2),5×7 字模,每格一个 4×4 光点 ----
@@ -371,6 +387,25 @@ void wicon_cloud(pixel_scene::Ink &ink, int x, int y) {
     ink.box(x + 17, y + 9, 2, 1, edge);
     ink.box(x + 3, y + 10, 14, 1, edge);
     ink.box(x + 4, y + 8, 12, 1, kPhosDim);
+}
+
+// Smooth picture in the same zone. A refresh keeps the last picture, so only
+// the first download shows the moving dots.
+void draw_soft_weather_event(lv_event_t *event) {
+    if (!s_wicon_visible) return;
+    home_weather_t w{};
+    if (s_wicon_spinning && !(home_weather_get(&w) && w.valid)) {
+        pixel_scene::Ink ink(event);
+        for (int i = 0; i < 4; ++i)
+            ink.rbox(8 + i * 10, 15, 6, 6, i == s_spin_phase ? kPhos : kPhosBorder, 3);
+        return;
+    }
+    lv_draw_image_dsc_t art;
+    lv_draw_image_dsc_init(&art);
+    art.src = weather_art(s_wicon_spinning ? w.code : s_wicon_code);
+    lv_area_t area;
+    lv_obj_get_coords(static_cast<lv_obj_t *>(lv_event_get_target(event)), &area);
+    lv_draw_image(lv_event_get_layer(event), &art, &area);
 }
 
 void draw_weather_icon_event(lv_event_t *event) {
@@ -547,6 +582,13 @@ void update_clock_labels() {
         // 未校时一律显示占位符。时间只能来自 SNTP 或 PC 校时,设备自己没有可信来源。
         std::snprintf(date_buf, sizeof(date_buf), PASSPORT_TR("等待校时", "等待校時"));
     }
+    if (s_soft_time[0]) {
+        ui_pixel_label_set_text(s_soft_time[0], hh);
+        ui_pixel_label_set_text(s_soft_time[1], mm);
+        if (valid) *std::strchr(date_buf, ' ') = s_soft_weekday;
+        ui_pixel_label_set_text(s_lbl_date, date_buf);
+        return;
+    }
 
     // The leading '1' and unsynchronized dash have one empty pixel column.
     // Shift the whole clock as a group so its visible ink starts at kInfoLeft,
@@ -601,8 +643,96 @@ void update_battery_label() {
 
 // 天气拆三段:城市(弱) / 天气短语(次) / 温度(强调色 + 20px 数字)。
 // 温度用 montserrat 而不是中文字库,是因为 "24°" 这种字形的数字比中文点阵细腻得多。
+int soft_text_width(const char *text) {
+    lv_point_t size;
+    lv_text_get_size(&size, text, &buddy_font_16, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    return size.x;
+}
+
+// Weather of the soft themes. With a one-line signature there are two tiles:
+// picture, temperature and "city condition" on the left, a table of three
+// readings on the right. A two-line signature leaves room for one low card
+// whose second line takes turns. Stale data shows its age instead.
+constexpr int kSoftTextW = 204;
+constexpr int kSoftWeatherW = 82;
+constexpr int kSoftTileW = 112;
+constexpr int kSoftWeatherTurnSec = 4;
+void update_soft_weather(const home_profile_t *prof) {
+    home_weather_t w{};
+    const bool set = prof->lat[0] != '\0';
+    const bool ok = set && home_weather_get(&w) && w.valid;
+    const bool online = WifiManager::GetInstance().IsConnected();
+    const int64_t now = static_cast<int64_t>(std::time(nullptr));
+    const bool unknown_age = w.updated_at == 0 || !home_clock_valid();
+    const bool fresh = ok && (unknown_age ? online : now - static_cast<int64_t>(w.updated_at) < kWeatherStaleSec);
+    char line[HOME_CITY_MAX + 24];
+    char age[24];
+
+    if (ok) std::snprintf(line, sizeof(line), "%d°", static_cast<int>(w.temp_c));
+    else std::snprintf(line, sizeof(line), "--");
+    ui_pixel_label_set_text(s_lbl_temp, line);
+
+    // What stands beside the city: condition, age of old data, or progress.
+    const char *note = !set ? "" : s_weather_fetching ? "更新中" : PASSPORT_TR("暂无天气", "暫無天氣");
+    if (ok) note = home_weather_code_text(w.code);
+    if (ok && !fresh) {
+        home_weather_age_text(w.updated_at, unknown_age ? 0 : now, age, sizeof(age));
+        note = age;
+    }
+    const char *city = set ? prof->city : PASSPORT_TR("未设城市", "未設城市");
+    const int turn = s_soft_tick / kSoftWeatherTurnSec;
+
+    if (s_soft_roomy) {
+        lv_point_t temp;
+        lv_text_get_size(&temp, lv_label_get_text(s_lbl_temp), &ui_soft_32, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+        const int art_w = ok || (set && s_weather_fetching) ? WEATHER_ART_W + 3 : 0;
+        const int x = 12 + (kSoftTileW - art_w - temp.x) / 2;
+        lv_obj_set_x(s_wicon_zone, x);
+        lv_obj_set_x(s_lbl_temp, x + art_w);
+
+        std::snprintf(line, sizeof(line), set ? "%s %s" : "%s%s", city, note);
+        const bool joined = soft_text_width(line) <= kSoftTileW - 6;
+        ui_pixel_label_set_text(s_lbl_city, joined ? line : turn % 2 ? note : city);
+
+        std::snprintf(line, sizeof(line), PASSPORT_TR("湿度\n%s\nPM2.5", "濕度\n%s\nPM2.5"),
+                      fresh ? home_weather_wind_dir_text(w.wind_dir) : PASSPORT_TR("风力", "風力"));
+        ui_pixel_label_set_text(s_lbl_humidity, line);
+        char humidity[8] = "--", wind[12] = "--", pm[12] = "--";
+        if (fresh) {
+            std::snprintf(humidity, sizeof(humidity), "%u%%", (unsigned)w.humidity);
+            std::snprintf(wind, sizeof(wind), PASSPORT_TR("%d级", "%d級"), home_weather_beaufort(w.wind_kmh));
+        }
+        home_air_quality_t air;
+        if (set && online && home_air_quality_get(&air))
+            std::snprintf(pm, sizeof(pm), "%u", (unsigned)((air.pm25_x10 + 5) / 10));
+        std::snprintf(line, sizeof(line), "%s\n%s\n%s", humidity, wind, pm);
+        ui_pixel_label_set_text(s_lbl_stat, line);
+        return;
+    }
+
+    std::snprintf(line, sizeof(line), "%s %s", city, note);
+    const bool joined = fresh && soft_text_width(line) <= kSoftWeatherW;
+    ui_pixel_label_set_text(s_lbl_city, joined ? line : city);
+    if (!fresh) {
+        ui_pixel_label_set_text(s_lbl_wind, note);
+        return;
+    }
+    switch (turn % (joined ? 3 : 4)) {
+        case 0: std::snprintf(line, sizeof(line), PASSPORT_TR("湿度 %u%%", "濕度 %u%%"), (unsigned)w.humidity); break;
+        case 1: std::snprintf(line, sizeof(line), PASSPORT_TR("%s %d级", "%s %d級"), home_weather_wind_dir_text(w.wind_dir),
+                              home_weather_beaufort(w.wind_kmh)); break;
+        case 2: home_air_quality_label(online, line, sizeof(line)); break;
+        default: std::snprintf(line, sizeof(line), "%s", note); break;
+    }
+    ui_pixel_label_set_text(s_lbl_wind, line);
+}
+
 void update_weather_labels(const home_profile_t *prof) {
     if (!s_ui_alive.load() || s_lbl_city == nullptr) return;
+    if (s_soft_time[0]) {
+        update_soft_weather(prof);
+        return;
+    }
     char pm_line[32];
     home_air_quality_label(WifiManager::GetInstance().IsConnected(), pm_line, sizeof(pm_line));
     if (s_lbl_stat) lv_label_set_text(s_lbl_stat, pm_line);
@@ -648,6 +778,13 @@ void update_weather_labels(const home_profile_t *prof) {
 // 天气卡风级行:风向 + 蒲福风级 (例如:北风 3级)。
 void update_wind_line() {
     if (!s_ui_alive.load() || s_lbl_wind == nullptr) return;
+    if (s_soft_time[0]) {
+        s_soft_tick = (s_soft_tick + 1) % (kSoftWeatherTurnSec * 12);
+        home_profile_t prof;
+        home_profile_get(&prof);
+        update_soft_weather(&prof);
+        return;
+    }
     if (s_lbl_stat) {
         char line[32];
         home_air_quality_label(WifiManager::GetInstance().IsConnected(), line, sizeof(line));
@@ -695,7 +832,8 @@ void update_footer_label() {
     }
 
     if (s_detail_mode == 1) {
-        footer_set(PASSPORT_TR("长按上换图 · 长按下设置", "長按上換圖 · 長按下設定"), &buddy_font_16, kPhosDim);
+        footer_set(ui_theme_is_soft() ? PASSPORT_TR("长按下键设置资料", "長按下鍵設定資料")
+                                      : PASSPORT_TR("长按上换图 · 长按下设置", "長按上換圖 · 長按下設定"), &buddy_font_16, kPhosDim);
         return;
     }
     if (s_detail_mode == 2) {
@@ -736,9 +874,36 @@ void update_footer_label() {
     footer_set(PASSPORT_TR("上名片 · 下详情 · 确定应用", "上名片 · 下詳情 · 確定應用"), &buddy_font_16, kPhosDim);
 }
 
+// Name and date share a row. What stays free below depends on the signature.
+void soft_layout() {
+    const char *signature = lv_label_get_text(s_lbl_sig);
+    const int sig_w = soft_text_width(signature);
+    s_soft_roomy = sig_w <= kSoftTextW && !std::strchr(signature, '\n');
+    const int full_w = soft_text_width(PASSPORT_TR("12月30日 周四", "12月30日 週四")) + 2;
+    s_soft_weekday = s_soft_roomy && sig_w <= kSoftTextW - 72 ? '\n'
+        : soft_text_width(lv_label_get_text(s_lbl_name)) <= kSoftTextW - full_w - 8 ? ' ' : '\0';
+    const int date_w = s_soft_weekday == ' ' ? full_w : soft_text_width("12月30日") + 2;
+    lv_obj_set_pos(s_lbl_date, 18 + kSoftTextW - date_w, 173);
+    lv_obj_set_width(s_lbl_date, date_w);
+    lv_obj_set_width(s_lbl_name, kSoftTextW - date_w - 8);
+
+    const int top = s_soft_roomy ? 218 : 238;
+    lv_obj_set_y(s_soft_card, top);
+    lv_obj_set_size(s_soft_card, s_soft_roomy ? kSoftTileW : 216, s_soft_roomy ? 77 : 56);
+    lv_obj_set_pos(s_wicon_zone, 21, top + (s_soft_roomy ? 9 : 10));
+    lv_obj_set_pos(s_lbl_temp, 79, top + 16);
+    lv_obj_set_pos(s_lbl_city, s_soft_roomy ? 15 : 142, s_soft_roomy ? 269 : 245);
+    lv_obj_set_width(s_lbl_city, s_soft_roomy ? kSoftTileW - 6 : kSoftWeatherW);
+    lv_obj_set_style_text_align(s_lbl_city, s_soft_roomy ? LV_TEXT_ALIGN_CENTER : LV_TEXT_ALIGN_LEFT, 0);
+    lv_obj_set_flag(s_lbl_wind, LV_OBJ_FLAG_HIDDEN, s_soft_roomy);
+    for (lv_obj_t *obj : {s_soft_table, s_lbl_humidity, s_lbl_stat}) lv_obj_set_flag(obj, LV_OBJ_FLAG_HIDDEN, !s_soft_roomy);
+    update_clock_labels();
+}
+
 void apply_profile(const home_profile_t *prof) {
     lv_label_set_text(s_lbl_name, prof->name[0] ? prof->name : PASSPORT_TR("未设置姓名", "未設定姓名"));
     lv_label_set_text(s_lbl_sig, prof->signature[0] ? prof->signature : PASSPORT_TR("未设置签名", "未設定簽名"));
+    if (s_soft_card) soft_layout();
     refresh_weather_ui();
 }
 
@@ -790,6 +955,81 @@ void draw_passport_details(lv_event_t *event) {
     }
     for (int i = 0; i < 18; ++i) ink.box(14 + i * 5, 226, i % 3 ? 1 : 2, i % 4 ? 5 : 8, kPhosBorder);
     ink.box(120, 162, 110, 1, kPhosBorder);
+}
+
+// Tone-only portraits (PT35 legacy) are drawn in light ink and need a dark ground.
+void soft_portrait_ground() {
+    if (!s_portrait_tile) return;
+    const bool legacy = !s_portrait_rgb565 && s_portrait_packed &&
+        !home_portrait_is_color(s_portrait_packed) && s_portrait_packed[4] == 0;
+    ui_pixel_bg_color(s_portrait_tile, legacy ? ui_theme_portrait_color(0) : kPortraitBg);
+}
+
+// 名片: portrait beside the stacked time, then name, signature and weather.
+void create_soft_ui() {
+    s_screen = lv_obj_create(nullptr);
+    ui_soft_background(s_screen);
+    ui_pixel_wifi_bars_create(s_screen, UI_STATUS_WIFI_X, 18, s_wifi_bars);
+    for (lv_obj_t *bar : s_wifi_bars) lv_obj_set_style_radius(bar, 1, 0);
+    s_batt = ui_pixel_battery_create(s_screen, UI_STATUS_BATTERY_X, 6, kPhosDim, &lv_font_montserrat_14);
+
+    s_portrait_tile = px_block(s_screen, 16, 30, HOME_PORTRAIT_W, HOME_PORTRAIT_H, kPortraitBg);
+    lv_obj_set_style_radius(s_portrait_tile, 18, 0);
+    s_avatar_img = lv_image_create(s_portrait_tile);
+    lv_obj_set_size(s_avatar_img, HOME_PORTRAIT_W, HOME_PORTRAIT_H);
+    lv_image_set_inner_align(s_avatar_img, LV_IMAGE_ALIGN_CENTER);
+    lv_obj_set_style_image_recolor_opa(s_avatar_img, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_radius(s_avatar_img, 18, 0);
+    s_portrait_ph = make_label(s_portrait_tile, &buddy_font_16, kPhosDim, LV_TEXT_ALIGN_CENTER);
+    lv_obj_set_width(s_portrait_ph, 92);
+    lv_obj_align(s_portrait_ph, LV_ALIGN_CENTER, 0, 0);
+    lv_label_set_text(s_portrait_ph, PASSPORT_TR("头像未设置", "頭像未設定"));
+
+    for (int i = 0; i < 2; ++i) {
+        s_soft_time[i] = make_label(s_screen, &ui_soft_time, i ? ui_soft_accent_color() : kPhos, LV_TEXT_ALIGN_CENTER);
+        lv_obj_set_pos(s_soft_time[i], 118, 33 + i * 72);
+        lv_obj_set_width(s_soft_time[i], 116);
+    }
+    s_lbl_date = make_label(s_screen, &buddy_font_16, kPhosDim, LV_TEXT_ALIGN_RIGHT);
+    lv_obj_set_style_text_line_space(s_lbl_date, 21 - lv_font_get_line_height(&buddy_font_16), 0);
+
+    s_lbl_name = make_label(s_screen, &buddy_font_16, kPhos, LV_TEXT_ALIGN_LEFT);
+    lv_obj_set_pos(s_lbl_name, 18, 173);
+    lv_obj_set_size(s_lbl_name, 204, 20);
+    lv_label_set_long_mode(s_lbl_name, LV_LABEL_LONG_MODE_DOTS);
+    s_lbl_sig = make_label(s_screen, &buddy_font_16, kPhosDim, LV_TEXT_ALIGN_LEFT);
+    lv_obj_set_pos(s_lbl_sig, 18, 194);
+    lv_obj_set_size(s_lbl_sig, 204, lv_font_get_line_height(&buddy_font_16) * 2 + 2);
+    lv_obj_set_style_text_line_space(s_lbl_sig, 2, 0);
+    lv_label_set_long_mode(s_lbl_sig, LV_LABEL_LONG_MODE_DOTS);
+
+    s_soft_card = ui_soft_card(s_screen, 12, 238, 216, 56, 18);
+    s_wicon_zone = px_container(s_screen, 18, 245, WEATHER_ART_W, WEATHER_ART_H);
+    lv_obj_add_event_cb(s_wicon_zone, draw_soft_weather_event, LV_EVENT_DRAW_MAIN, nullptr);
+    s_lbl_temp = make_label(s_screen, &ui_soft_32, kPhos, LV_TEXT_ALIGN_LEFT);
+    lv_obj_set_pos(s_lbl_temp, 82, 254);
+    s_lbl_city = make_label(s_screen, &buddy_font_16, kPhos, LV_TEXT_ALIGN_LEFT);
+    lv_obj_set_pos(s_lbl_city, 142, 245);
+    lv_obj_set_size(s_lbl_city, kSoftWeatherW, 20);
+    lv_label_set_long_mode(s_lbl_city, LV_LABEL_LONG_MODE_DOTS);
+    s_lbl_wind = make_label(s_screen, &buddy_font_16, kPhosDim, LV_TEXT_ALIGN_LEFT);
+    lv_obj_set_pos(s_lbl_wind, 142, 267);
+    lv_obj_set_size(s_lbl_wind, kSoftWeatherW, 20);
+    lv_label_set_long_mode(s_lbl_wind, LV_LABEL_LONG_MODE_DOTS);
+    // Readings beside a one-line signature: names and values on the same three lines.
+    s_soft_table = ui_soft_card(s_screen, 130, 218, 98, 77, 18);
+    s_lbl_humidity = make_label(s_screen, &buddy_font_16, kPhosDim, LV_TEXT_ALIGN_LEFT);
+    s_lbl_stat = make_label(s_screen, &buddy_font_16, kPhos, LV_TEXT_ALIGN_RIGHT);
+    for (lv_obj_t *label : {s_lbl_humidity, s_lbl_stat}) {
+        lv_obj_set_pos(label, 138, 225);
+        lv_obj_set_width(label, 82);
+        lv_obj_set_style_text_line_space(label, 22 - lv_font_get_line_height(&buddy_font_16), 0);
+    }
+
+    s_lbl_footer = make_label(s_screen, &buddy_font_16, kPhosDim, LV_TEXT_ALIGN_CENTER);
+    lv_obj_set_width(s_lbl_footer, kContentW);
+    lv_obj_align(s_lbl_footer, LV_ALIGN_BOTTOM_MID, 0, -3);
+    lv_label_set_long_mode(s_lbl_footer, LV_LABEL_LONG_MODE_DOTS);
 }
 
 void create_ui() {
@@ -987,7 +1227,7 @@ int share_jpeg_output(JDEC *decoder, void *bitmap, JRECT *rectangle) {
     return 1;
 }
 
-bool home_show_share_image() {
+bool draw_share_image() {
     char path[HOME_SHARE_PATH_MAX];
     if (!home_profile_share_path_at(s_share_index, path, sizeof(path))) return false;
     FILE *fp = std::fopen(path, "rb");
@@ -1058,13 +1298,41 @@ bool home_show_share_image() {
     return true;
 }
 
+// The card goes to the panel past LVGL, without its lock. The flag keeps
+// close_share_for_notice() from letting LVGL draw at the same time.
+bool home_show_share_image() {
+    bsp_lvgl_lock(-1);
+    s_share_drawing = s_share_visible;
+    bsp_lvgl_unlock();
+    if (!s_share_drawing) return true;  // a notice has just closed the card
+    const bool ok = draw_share_image();
+    bsp_lvgl_lock(-1);
+    s_share_drawing = false;
+    bsp_lvgl_unlock();
+    return ok;
+}
+
+// Caller holds the LVGL lock.
+void close_share_view() {
+    s_share_visible = false;
+    lv_display_t *disp = lv_display_get_default();
+    if (disp) lv_display_enable_invalidation(disp, true);
+    if (s_screen) lv_obj_invalidate(s_screen);
+}
+
+// While a card is open LVGL draws nothing, so a low-battery notice, a pairing
+// code or the microphone badge would stay invisible. Caller holds the LVGL lock.
+void close_share_for_notice() {
+    if (s_share_visible && !s_share_drawing && s_share_notice != system_overlay_serial()) {
+        close_share_view();
+        lv_obj_invalidate(lv_layer_top());
+    }
+}
+
 void toggle_share_view() {
     if (s_share_visible) {
         bsp_lvgl_lock(-1);
-        s_share_visible = false;
-        lv_display_t *disp = lv_display_get_default();
-        if (disp) lv_display_enable_invalidation(disp, true);
-        if (s_screen) lv_obj_invalidate(s_screen);
+        close_share_view();
         bsp_lvgl_unlock();
         return;
     }
@@ -1078,6 +1346,7 @@ void toggle_share_view() {
 
     bsp_lvgl_lock(-1);
     s_share_index = 0;
+    s_share_notice = system_overlay_serial();
     s_share_visible = true;
     lv_display_t *disp = lv_display_get_default();
     if (disp) lv_display_enable_invalidation(disp, false);
@@ -1086,9 +1355,7 @@ void toggle_share_view() {
     // 在锁外执行文件读取与分块直推屏幕
     if (!home_show_share_image()) {
         bsp_lvgl_lock(-1);
-        s_share_visible = false;
-        if (disp) lv_display_enable_invalidation(disp, true);
-        if (s_screen) lv_obj_invalidate(s_screen);
+        close_share_view();
         bsp_lvgl_unlock();
     }
 }
@@ -1107,6 +1374,7 @@ void home_task(void *arg) {
     int64_t upload_started_ms = 0;
     bool upload_ps_high = false; // 上传模式是否已切 BALANCED 省电档
     bool clock_on = false;
+    int64_t clock_minute = -1;
     uint32_t last_profile_ver = home_profile_version();
     home_profile_t prof;
     home_profile_get(&prof);
@@ -1114,9 +1382,16 @@ void home_task(void *arg) {
     while (s_home_active.load()) {
         const int64_t now_ms = esp_timer_get_time() / 1000;
 
-        if (app_registry_screen_is_on() && bsp_lvgl_lock(1000)) {
-            if (s_ui_alive.load() && app_registry_screen_is_on() && !s_share_visible) {
+        // Asleep, only the minute is kept current (LVGL does not draw then), so
+        // waking never shows the time the screen went off.
+        const int64_t minute = std::time(nullptr) / 60;
+        if ((app_registry_screen_is_on() || minute != clock_minute) && bsp_lvgl_lock(1000)) {
+            if (s_ui_alive.load()) close_share_for_notice();
+            if (s_ui_alive.load() && !s_share_visible) {
                 update_clock_labels();
+                clock_minute = minute;
+            }
+            if (s_ui_alive.load() && app_registry_screen_is_on() && !s_share_visible) {
                 update_battery_label();
                 update_wind_line();
                 // 底部行每秒重算:上传模式下它会把刚拿到的 IP 补进 URL,
@@ -1163,6 +1438,7 @@ void home_task(void *arg) {
                 if (s_ui_alive.load()) {
                     apply_profile(&prof);
                     apply_avatar(err == ESP_OK);
+                    soft_portrait_ground();
                 }
                 bsp_lvgl_unlock();
             }
@@ -1285,9 +1561,13 @@ void home_start() {
     const esp_err_t avatar_err = read_portrait(home_profile_avatar_size());
 
     bsp_lvgl_lock(-1);
-    if (!s_screen) create_ui();
+    if (!s_screen) {
+        if (ui_theme_is_soft()) create_soft_ui();
+        else create_ui();
+    }
     apply_profile(&prof);
     apply_avatar(avatar_err == ESP_OK);
+    soft_portrait_ground();
     update_clock_labels();
     update_battery_label();
     update_wind_line();
@@ -1340,6 +1620,9 @@ void home_stop() {
     s_screen = nullptr;
     s_avatar_img = nullptr;
     s_portrait_ph = nullptr;
+    s_portrait_tile = nullptr;
+    s_soft_time[0] = s_soft_time[1] = nullptr;
+    s_soft_card = s_soft_table = nullptr;
     s_lbl_date = nullptr;
     for (lv_obj_t *&bar : s_wifi_bars) bar = nullptr;
     s_batt = {nullptr, nullptr};

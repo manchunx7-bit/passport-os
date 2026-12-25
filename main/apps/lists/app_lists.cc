@@ -388,7 +388,14 @@ void start() {
     lv_screen_load(screen);
     refresh();
     timer = lv_timer_create([](lv_timer_t *) {
-        if (app_registry_screen_is_on()) refresh();
+        if (!app_registry_screen_is_on() || !view) return;
+        // refresh() hides and shows every card, which repaints half the screen.
+        if (view->revision != revision()) {
+            refresh();
+            return;
+        }
+        ui_pixel_battery_set(&battery, bsp_battery_soc());
+        ui_status_wifi_refresh(wifi_bars);
     }, 1000, nullptr);
     bsp_lvgl_unlock();
 }

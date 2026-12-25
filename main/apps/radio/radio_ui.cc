@@ -15,6 +15,7 @@
 #include "app_fonts.h"
 #include "ui_pixel.h"
 #include "ui/pixel_scene.h"
+#include "ui/ui_soft_scene.h"
 #include "ui/ssid_text.h"
 #include "apps/home/home_clock.h"
 #include "launcher/app_registry.h"
@@ -49,6 +50,7 @@ constexpr int kDialBandHigh = 1080;  // 108.0 MHz in tenths
 constexpr int kDialTrackLeft = 16;
 constexpr int kDialTrackRight = 198;
 constexpr int kDialNeedleWidth = 3;
+constexpr int kSoftNeedleHalf = 10;  // the soft needle carries a glow around its stem
 constexpr int kDialNeedleHome = (kDialTrackLeft + kDialTrackRight) / 2;
 constexpr std::size_t kMeterCount = 18;
 constexpr std::size_t kWifiVisibleRows = 6;
@@ -92,6 +94,12 @@ lv_obj_t *s_pair_dot;
 lv_obj_t *s_dial_needle;
 lv_obj_t *s_dial_glow;
 lv_obj_t *s_dial_readout;
+// 日光 / 静夜 only; null on the pages of the other themes.
+lv_obj_t *s_status_dot;
+lv_obj_t *s_dial_tenths;
+lv_obj_t *s_dial_net;
+lv_obj_t *s_grille;
+uint8_t s_grille_ring;
 lv_obj_t *s_wifi_state;
 lv_obj_t *s_wifi_list_hint;
 lv_obj_t *s_wifi_row_box[kWifiVisibleRows];
@@ -101,7 +109,8 @@ lv_obj_t *s_wifi_keyboard_network;
 lv_obj_t *s_wifi_password_mask;
 lv_obj_t *s_wifi_keyboard_status;
 lv_obj_t *s_easter_message;
-lv_obj_t *s_wifi_key_box[kWifiMaxKeys];
+WifiKeyboardPage s_wifi_drawn_page;
+std::size_t s_wifi_drawn_key = kWifiMaxKeys; // kWifiMaxKeys: nothing drawn yet
 lv_obj_t *s_wifi_key_label[kWifiMaxKeys];
 uint8_t *s_jpeg_work;
 uint16_t *s_video_stripe;
@@ -315,7 +324,7 @@ const char *playback_text() {
 void apply_network() {
     // 共享信号格:已连接满格亮绿,未连接全暗(与首页/Launcher 同语义)
     ui_pixel_wifi_bars_set(s_wifi_bars, s_network_connected ? 3 : 0,
-                           s_network_connected ? kGreen : kMuted);
+                           !s_network_connected ? kMuted : ui_theme_is_soft() ? kText : kGreen);
 }
 
 // Maps a station onto the dial. A real frequency lands where it belongs on the
@@ -344,7 +353,8 @@ int dial_x_for_station() {
 void place_needle(int32_t x) {
     s_needle_x = x;
     if (s_dial_needle) {
-        lv_obj_set_pos(s_dial_needle, static_cast<int>(x) - kDialNeedleWidth / 2, 18);
+        if (s_grille) lv_obj_set_pos(s_dial_needle, static_cast<int>(x) - kSoftNeedleHalf, 14);
+        else lv_obj_set_pos(s_dial_needle, static_cast<int>(x) - kDialNeedleWidth / 2, 18);
     }
     if (s_dial_glow) {
         lv_obj_set_pos(s_dial_glow, static_cast<int>(x) - 9, 33);
@@ -388,11 +398,109 @@ void draw_radio_body(lv_event_t *event) {
         for (int x = 164; x < 224; x += 6) ink.box(x, y, 2, 2, kMuted);
 }
 
+// ---- 日光 / 静夜: the same receiver, finer parts ----
+void draw_soft_dial(lv_event_t *event) {
+    pixel_scene::Ink ink(event);
+    constexpr int count = (kDialBandHigh - kDialBandLow) / 5 + 1;
+    for (int i = 0; i < count; ++i) {
+        const int x = kDialTrackLeft + i * (kDialTrackRight - kDialTrackLeft) / (count - 1);
+        const bool major = (kDialBandLow + i * 5) % 40 == 0;
+        soft_scene::shape(ink, x, major ? 25 : 30, major ? 2 : 1, major ? 13 : 8, UI_TEXT, 0,
+                          major ? LV_OPA_80 : LV_OPA_40);
+    }
+}
+
+void draw_soft_needle(lv_event_t *event) {
+    pixel_scene::Ink ink(event);
+    const uint32_t warm = ui_soft_warm_color();
+    soft_scene::shape(ink, 0, 6, 21, 21, warm, 10, 22);
+    soft_scene::shape(ink, 4, 4, 13, 25, warm, 6, 38);
+    soft_scene::shape(ink, 9, 4, 3, 24, warm, 1);
+    soft_scene::shape(ink, 7, 2, 7, 7, warm, 3);
+}
+
+constexpr int kGrilleColumns = 9, kGrilleRows = 5, kGrilleRings = 5;
+
+// Holes light up as a widening oval; `rings` is its half width in columns.
+bool grille_lit(int column, int row, int rings) {
+    const int dx = 2 * (column - kGrilleColumns / 2), dy = 2 * (row - kGrilleRows / 2);
+    const int reach = 2 * rings - 1;
+    return rings && dx * dx + dy * dy * 5 / 2 <= reach * reach;
+}
+
+void draw_soft_grille(lv_event_t *event) {
+    pixel_scene::Ink ink(event);
+    for (int row = 0; row < kGrilleRows; ++row) {
+        for (int column = 0; column < kGrilleColumns; ++column) {
+            const bool lit = grille_lit(column, row, s_grille_ring);
+            soft_scene::shape(ink, column * 7, row * 7, 3, 3, lit ? UI_ACCENT : UI_TEXT, 1,
+                              lit ? LV_OPA_COVER : 72);
+        }
+    }
+}
+
+void draw_soft_meter(lv_event_t *event) {
+    pixel_scene::Ink ink(event);
+    soft_scene::meter(ink, 188, 18, s_drawn_levels, int(kMeterCount));
+}
+
+// The holes light up outwards with the loudness; repaint only when a ring changes.
+void apply_grille() {
+    if (!s_grille) return;
+    unsigned sum = 0;
+    for (const uint8_t level : s_drawn_levels) sum += level;
+    const unsigned average = sum / kMeterCount;
+    const uint8_t ring = average ? uint8_t(std::min<unsigned>(kGrilleRings, 1 + average / 16)) : 0;
+    if (ring == s_grille_ring) return;
+    s_grille_ring = ring;
+    lv_obj_invalidate(s_grille);
+}
+
+void apply_soft_readout() {
+    char text[8];
+    const bool real = s_station_frequency >= kDialBandLow && s_station_frequency <= kDialBandHigh;
+    if (real) std::snprintf(text, sizeof(text), "%u.", static_cast<unsigned>(s_station_frequency / 10U));
+    else std::snprintf(text, sizeof(text), "%02u", static_cast<unsigned>((s_station_index + 1) % 1000));
+    constexpr int kLeft = 25;
+    const int number_x = real ? kLeft : kLeft + soft_scene::text_width("NET", &ui_soft_net) + 7;
+    lv_obj_set_flag(s_dial_net, LV_OBJ_FLAG_HIDDEN, real);
+    lv_obj_set_flag(s_dial_tenths, LV_OBJ_FLAG_HIDDEN, !real);
+    lv_label_set_text(s_dial_readout, text);
+    lv_obj_set_x(s_dial_readout, number_x);
+    if (!real) return;
+    lv_obj_set_x(s_dial_tenths, number_x + soft_scene::text_width(text, &ui_soft_freq));
+    std::snprintf(text, sizeof(text), "%u", static_cast<unsigned>(s_station_frequency % 10U));
+    lv_label_set_text(s_dial_tenths, text);
+}
+
+// One-line names sit in the middle of the station window with their description;
+// two-line names use its full height.
+void place_soft_station() {
+    if (!s_grille || !s_station_name || !s_location) return;
+    lv_point_t size;
+    lv_text_get_size(&size, lv_label_get_text(s_station_name), &buddy_font_16, 0, 3,
+                     lv_obj_get_style_width(s_station_name, LV_PART_MAIN), LV_TEXT_FLAG_NONE);
+    const bool two = size.y > lv_font_get_line_height(&buddy_font_16) + 3;
+    lv_obj_set_y(s_station_name, two ? 58 : 69);
+    lv_obj_set_y(s_location, two ? 104 : 94);
+}
+
+void apply_soft_status() {
+    if (!s_status_dot) return;
+    const bool hidden = lv_obj_has_flag(s_status, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_flag(s_status_dot, LV_OBJ_FLAG_HIDDEN, hidden);
+    if (hidden) return;
+    lv_obj_set_x(s_status_dot, 226 - soft_scene::text_width(lv_label_get_text(s_status), &buddy_font_16) - 12);
+    ui_pixel_bg_color(s_status_dot, lv_color_to_u32(lv_obj_get_style_text_color(s_status, LV_PART_MAIN)) & 0xFFFFFF);
+}
+
 void apply_dial(bool animate) {
     if (!s_dial_needle) return;
     const int target = dial_x_for_station();
 
-    if (s_dial_readout) {
+    if (s_grille) {
+        apply_soft_readout();
+    } else if (s_dial_readout) {
         char text[16];
         if (s_station_frequency >= kDialBandLow && s_station_frequency <= kDialBandHigh) {
             std::snprintf(text, sizeof(text), "%u.%u",
@@ -482,6 +590,7 @@ void set_station_name_balanced(const char *text) {
         }
     }
     lv_label_set_text(s_station_name, best[0] ? best : text);
+    place_soft_station();
 }
 
 void apply_station() {
@@ -539,6 +648,7 @@ void apply_playback() {
         : !s_network_connected ? UI_WARNING
         : (ui_theme_is_studio() && s_playback_state==RadioPlaybackState::Playing) ? UI_SUCCESS
         : UI_TEXT_DIM);
+    apply_soft_status();
     const bool playing = s_playback_state == RadioPlaybackState::Playing ||
                          s_playback_state == RadioPlaybackState::Buffering ||
                          s_playback_state == RadioPlaybackState::Connecting ||
@@ -572,11 +682,86 @@ void apply_sleep_timer() {
     if(volume)std::snprintf(value,sizeof(value),"音量 %u%%",s_volume);
     else std::snprintf(value,sizeof(value),PASSPORT_TR("定时 %02u:%02u", "定時 %02u:%02u"),(unsigned)(seconds/60),(unsigned)(seconds%60));
     ui_pixel_label_set_text(s_sleep_timer,value);
+    apply_soft_status();
     s_last_sleep_seconds=seconds;
+}
+
+lv_obj_t *soft_part(lv_obj_t *parent, int x, int y, int w, int h, lv_event_cb_t draw) {
+    lv_obj_t *part = lv_obj_create(parent);
+    lv_obj_remove_style_all(part);
+    lv_obj_remove_flag(part, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_pos(part, x, y);
+    lv_obj_set_size(part, w, h);
+    if (draw) lv_obj_add_event_cb(part, draw, LV_EVENT_DRAW_MAIN, nullptr);
+    return part;
+}
+
+// Same parts in the same order as the framed page below.
+void build_soft_main() {
+    s_main_group = soft_part(s_screen, 0, 0, 240, 320, nullptr);
+    ui_soft_background(s_main_group);
+    ui_pixel_wifi_bars_create(s_main_group, UI_STATUS_WIFI_X, 18, s_wifi_bars);
+    make_label(s_main_group, PASSPORT_TR("收音机", "收音機"), 42, 3, 106, UI_TEXT);
+    s_battery = ui_pixel_battery_create(s_main_group, UI_STATUS_BATTERY_X, 6, UI_TEXT, &lv_font_montserrat_14);
+
+    s_station_number = make_label(s_main_group, "", 14, 33, 104, UI_TEXT_DIM, &lv_font_montserrat_14);
+    s_status = make_label(s_main_group, "", 114, 30, 112, UI_TEXT_DIM);
+    lv_obj_set_height(s_status, 20);
+    lv_obj_set_style_text_align(s_status, LV_TEXT_ALIGN_RIGHT, 0);
+    s_status_dot = make_box(s_main_group, 160, 37, 6, 6, UI_TEXT_DIM, 3);
+    s_sleep_timer = make_label(s_main_group, "", 114, 30, 112, UI_TEXT_DIM);
+    lv_obj_set_style_text_align(s_sleep_timer, LV_TEXT_ALIGN_RIGHT, 0);
+
+    ui_soft_outline(ui_soft_card(s_main_group, 12, 53, 216, 76, 14), false);
+    make_box(s_main_group, 12, 76, 3, 30, ui_soft_warm_color(), 1);
+    s_station_name = make_label(s_main_group, "", 26, 69, 192, kText);
+    lv_obj_set_height(s_station_name, 44);
+    lv_obj_set_style_text_line_space(s_station_name, 3, 0);
+    s_station_description = make_label(s_main_group, "", 26, 104, 192, UI_TEXT_DIM);
+    lv_obj_add_flag(s_station_description, LV_OBJ_FLAG_HIDDEN);
+    s_location = make_label(s_main_group, "", 26, 94, 192, UI_TEXT_DIM);
+    lv_obj_set_height(s_location, 22);
+
+    ui_soft_outline(ui_soft_card(s_main_group, 12, 135, 216, 134, 14), false);
+    lv_obj_t *dial = soft_part(s_main_group, 12, 139, 216, 46, draw_soft_dial);
+    static const char *const kMarks[] = {"88", "92", "96", "100", "104", "108"};
+    for (int i = 0; i < 6; ++i) {
+        const int x = kDialTrackLeft + (880 + i * 40 - kDialBandLow) * (kDialTrackRight - kDialTrackLeft) /
+                                           (kDialBandHigh - kDialBandLow);
+        set_centered(make_label(dial, kMarks[i], x - 15, 2, 30, kMuted, &lv_font_montserrat_14));
+    }
+    s_grille = soft_part(s_main_group, 154, 193, 59, 31, draw_soft_grille);
+    s_grille_ring = 0;
+    s_dial_needle = soft_part(dial, kDialNeedleHome - kSoftNeedleHalf, 14, 21, 31, draw_soft_needle);
+
+    constexpr int kBaseline = 226;
+    const auto digits = [](const lv_font_t *font, uint32_t color) {
+        lv_obj_t *label = make_label(s_main_group, "", 25,
+                                     kBaseline - (font->line_height - font->base_line), 10, color, font);
+        lv_obj_set_width(label, LV_SIZE_CONTENT);
+        lv_label_set_long_mode(label, LV_LABEL_LONG_CLIP);
+        return label;
+    };
+    s_dial_readout = digits(&ui_soft_freq, kText);
+    s_dial_tenths = digits(&ui_soft_freq, ui_soft_warm_color());
+    s_dial_net = digits(&ui_soft_net, UI_TEXT_DIM);
+    lv_label_set_text(s_dial_net, "NET");
+
+    s_meter = soft_part(s_main_group, 26, 241, 188, 18, draw_soft_meter);
+    s_main_hint = ui_soft_footer(s_main_group, PASSPORT_TR("上下换台 · 确定播放", "上下換台 · 確定播放"),
+                                 PASSPORT_TR("长按：上下音量 · 确定返回", "長按：上下音量 · 確定返回"));
+}
+
+void forget_soft_parts() {
+    s_status_dot = nullptr;
+    s_dial_tenths = nullptr;
+    s_dial_net = nullptr;
+    s_grille = nullptr;
 }
 
 void build_main() {
     lv_obj_clean(s_screen);
+    forget_soft_parts();
     s_page = Page::Main;
     s_station_number = nullptr;
     s_station_name = nullptr;
@@ -595,6 +780,21 @@ void build_main() {
     s_needle_x = kDialNeedleHome;
     s_last_sleep_seconds = UINT32_MAX;
 
+    if (ui_theme_is_soft()) {
+        std::memset(s_drawn_levels, 0, sizeof(s_drawn_levels));
+        build_soft_main();
+        ui_pixel_battery_set(&s_battery, bsp_battery_soc());
+        s_clock = nullptr;
+        s_battery_ticks = 0;
+        s_clock_tick = lv_tick_get() - 1000;
+        s_play_icon = make_label(s_main_group, "", 0, 0, 1, kAmber);
+        lv_obj_add_flag(s_play_icon, LV_OBJ_FLAG_HIDDEN);
+        apply_network();
+        apply_station();
+        apply_playback();
+        apply_sleep_timer();
+        return;
+    }
     s_main_group = make_box(s_screen, 0, 0, 240, 320, kBackground);
     lv_obj_add_event_cb(s_main_group, draw_radio_body, LV_EVENT_DRAW_MAIN, nullptr);
 
@@ -647,6 +847,7 @@ void build_main() {
 
 void build_config(const char *ssid, const char *url) {
     lv_obj_clean(s_screen);
+    forget_soft_parts();
     s_page = Page::Config;
     s_station_number = nullptr;
     s_station_name = nullptr;
@@ -697,6 +898,7 @@ const lv_font_t *ssid_font(const char *ssid) {
 
 void reset_transient_objects(Page page) {
     lv_obj_clean(s_screen);
+    forget_soft_parts();
     s_page = page;
     s_station_number = nullptr;
     s_station_name = nullptr;
@@ -729,7 +931,7 @@ void reset_transient_objects(Page page) {
     for (auto &row_bars : s_wifi_row_bars) {
         for (auto &bar : row_bars) bar = nullptr;
     }
-    for (auto &box : s_wifi_key_box) box = nullptr;
+    s_wifi_drawn_key = kWifiMaxKeys;
     for (auto &label : s_wifi_key_label) label = nullptr;
 }
 
@@ -1054,58 +1256,80 @@ void build_wifi_list(const WifiNetworkView *networks, std::size_t count,
     update_wifi_list(networks, count, selected, scanning, can_cancel);
 }
 
-void update_wifi_keyboard(const char *ssid, std::size_t password_length,
+struct WifiKeyText { const char *cap, *hint; };
+// Null hint: an ordinary character that types itself.
+WifiKeyText wifi_key_text(WifiKeyboardPage page, const char *key) {
+    const bool letters = page == WifiKeyboardPage::Lower || page == WifiKeyboardPage::Upper;
+    if (!std::strcmp(key, " ")) return {PASSPORT_TR("空格", "空格"), PASSPORT_TR("确定输入空格", "確定輸入空格")};
+    if (!std::strcmp(key, "GO")) return {PASSPORT_TR("连接", "連線"), PASSPORT_TR("确定连接网络", "確定連接網路")};
+    if (!std::strcmp(key, "DEL")) return {PASSPORT_TR("删除", "刪除"), PASSPORT_TR("确定删除一位", "確定刪除一位")};
+    if (!std::strcmp(key, "ABC")) return {PASSPORT_TR("大写", "大寫"), PASSPORT_TR("确定切换大写字母", "確定切換大寫字母")};
+    if (!std::strcmp(key, "abc")) return {letters ? PASSPORT_TR("小写", "小寫") : PASSPORT_TR("字母", "字母"),
+                                          PASSPORT_TR("确定切换小写字母", "確定切換小寫字母")};
+    if (!std::strcmp(key, "123")) return {PASSPORT_TR("数字", "數字"), PASSPORT_TR("确定切换数字符号", "確定切換數字符號")};
+    if (!std::strcmp(key, "#+=")) return {PASSPORT_TR("符号", "符號"), PASSPORT_TR("确定查看更多符号", "確定查看更多符號")};
+    return {key, nullptr};
+}
+
+// Character keys fill a 6-column grid. Controls always own the bottom row, so
+// they never move when the page changes.
+void place_wifi_key(lv_obj_t *key, WifiKeyboardPage page, std::size_t i, std::size_t count) {
+    const std::size_t first_control = count - passport::wifi_keyboard::kControls;
+    const bool control = i >= first_control;
+    if (control) lv_obj_set_pos(key, 15 + static_cast<int>(i - first_control) * 42, 249);
+    else lv_obj_set_pos(key, 15 + static_cast<int>(i % 6) * 35, 109 + static_cast<int>(i / 6) * 28);
+    lv_obj_set_size(key, control ? 38 : 31, 24);
+    lv_obj_set_style_text_font(key, control ? &buddy_font_16 : &lv_font_montserrat_14, 0);
+    lv_obj_set_style_pad_top(key, control ? 2 : 4, 0);
+    lv_label_set_text(key, wifi_key_text(page, radio_ui_wifi_key(page, i)).cap);
+}
+
+void focus_wifi_key(lv_obj_t *key, bool active) {
+    // Labels have no border and kAmberSoft equals kPanelSoft, so focus needs an
+    // explicit high-contrast fill. The ring is an outline: a border would take
+    // width from the text and wrap the wider keycaps.
+    lv_obj_set_style_bg_color(key, lv_color_hex(active ? UI_AMBER : kPanelSoft), 0);
+    lv_obj_set_style_outline_width(key, active ? 2 : 0, 0);
+    lv_obj_set_style_outline_color(key, lv_color_hex(UI_TEXT), 0);
+    lv_obj_set_style_text_color(key, lv_color_hex(active ? UI_BG : kText), 0);
+}
+
+void update_wifi_keyboard(const char *ssid, const char *password, std::size_t password_length,
                           WifiKeyboardPage page, std::size_t selected,
                           const char *status) {
     lv_label_set_text(s_wifi_keyboard_network, passport::ssid_display(ssid ? ssid : "WIFI", &buddy_font_16).c_str());
     lv_obj_set_style_text_font(s_wifi_keyboard_network, ssid_font(ssid), 0);
 
-    char password[48] = {};
-    const std::size_t stars = std::min<std::size_t>(password_length, 38);
-    std::memset(password, '*', stars);
-    password[stars] = '\0';
-    lv_label_set_text(s_wifi_password_mask, password_length ? password : PASSPORT_TR("输入密码", "輸入密碼"));
+    char masked[21];
+    passport::wifi_keyboard::mask(masked, password, password_length);
+    lv_label_set_text(s_wifi_password_mask, password_length ? masked : PASSPORT_TR("输入密码", "輸入密碼"));
     lv_obj_set_style_text_color(s_wifi_password_mask,
                                 lv_color_hex(password_length ? kText : kMuted), 0);
 
     const std::size_t key_count = radio_ui_wifi_key_count(page);
     if (key_count > 0) selected %= key_count;
+    // Holding UP/DOWN moves the focus about nine times a second. Repaint only
+    // the two keys that changed unless the whole page is new.
+    const bool new_page = s_wifi_drawn_key == kWifiMaxKeys || s_wifi_drawn_page != page;
     for (std::size_t i = 0; i < kWifiMaxKeys; ++i) {
         if (i >= key_count) {
-            lv_obj_add_flag(s_wifi_key_box[i], LV_OBJ_FLAG_HIDDEN);
+            if (new_page) lv_obj_add_flag(s_wifi_key_label[i], LV_OBJ_FLAG_HIDDEN);
             continue;
         }
-        lv_obj_remove_flag(s_wifi_key_box[i], LV_OBJ_FLAG_HIDDEN);
-        const bool active = i == selected;
-        // The keyboard uses the label itself as the key box to keep LVGL heap
-        // usage bounded. ui_pixel_set_selected() only changes a border color;
-        // labels have no border width by default. kAmberSoft and kPanelSoft
-        // also both resolve to UI_SURFACE_ALT, so the old code rendered active
-        // and inactive keys identically even though the selection index moved.
-        // Give the focused key an explicit high-contrast fill and border so
-        // the three physical buttons provide visible feedback on every click.
-        lv_obj_set_style_bg_color(s_wifi_key_box[i],
-                                  lv_color_hex(active ? UI_AMBER : kPanelSoft), 0);
-        lv_obj_set_style_border_width(s_wifi_key_box[i], active ? 2 : 0, 0);
-        lv_obj_set_style_border_color(s_wifi_key_box[i],
-                                      lv_color_hex(active ? UI_TEXT : UI_BORDER), 0);
-        const char *value = radio_ui_wifi_key(page, i);
-        // Display a visible keycap but keep its input value as ASCII U+0020.
-        lv_label_set_text(s_wifi_key_label[i], std::strcmp(value, " ") == 0 ? "SP" :
-            std::strcmp(value, "DEL") == 0 ? "BS" : value);
-        lv_obj_set_style_text_color(s_wifi_key_label[i],
-                                    lv_color_hex(active ? UI_BG : kText), 0);
+        if (new_page) {
+            lv_obj_remove_flag(s_wifi_key_label[i], LV_OBJ_FLAG_HIDDEN);
+            place_wifi_key(s_wifi_key_label[i], page, i, key_count);
+        }
+        if (new_page || (selected != s_wifi_drawn_key && (i == selected || i == s_wifi_drawn_key)))
+            focus_wifi_key(s_wifi_key_label[i], i == selected);
     }
+    s_wifi_drawn_page = page;
+    s_wifi_drawn_key = selected;
 
     char navigation[112];
-    const char *selected_key = key_count > 0 ? radio_ui_wifi_key(page, selected) : "";
-    const char *action = std::strcmp(selected_key, " ") == 0 ? PASSPORT_TR("确定输入空格", "確定輸入空格") :
-        std::strcmp(selected_key, "DEL") == 0 ? (password_length ? PASSPORT_TR("确定删除一位", "確定刪除一位") : PASSPORT_TR("确定返回网络列表", "確定返回網路列表")) :
-        std::strcmp(selected_key, "GO") == 0 ? PASSPORT_TR("确定连接网络", "確定連接網路") :
-        std::strcmp(selected_key, "ABC") == 0 ? PASSPORT_TR("确定切换大写字母", "確定切換大寫字母") :
-        std::strcmp(selected_key, "abc") == 0 ? PASSPORT_TR("确定切换小写字母", "確定切換小寫字母") :
-        std::strcmp(selected_key, "123") == 0 ? PASSPORT_TR("确定切换数字符号", "確定切換數字符號") :
-        std::strcmp(selected_key, "#+=") == 0 ? PASSPORT_TR("确定查看更多符号", "確定查看更多符號") : nullptr;
+    const char *selected_key = radio_ui_wifi_key(page, selected);
+    const char *action = !password_length && !std::strcmp(selected_key, "DEL")
+        ? PASSPORT_TR("还没有输入密码", "還沒有輸入密碼") : wifi_key_text(page, selected_key).hint;
     if (action) std::snprintf(navigation, sizeof(navigation), "%s", action);
     else std::snprintf(navigation, sizeof(navigation), PASSPORT_TR("确定输入 %s · 已输 %u 位", "確定輸入 %s · 已輸 %u 字元"),
                        selected_key, (unsigned)password_length);
@@ -1115,7 +1339,7 @@ void update_wifi_keyboard(const char *ssid, std::size_t password_length,
                                 lv_color_hex(status && status[0] ? kRed : UI_TEXT), 0);
 }
 
-void build_wifi_keyboard(const char *ssid, std::size_t password_length,
+void build_wifi_keyboard(const char *ssid, const char *password, std::size_t password_length,
                          WifiKeyboardPage page, std::size_t selected,
                          const char *status) {
     reset_transient_objects(Page::WifiKeyboard);
@@ -1129,30 +1353,22 @@ void build_wifi_keyboard(const char *ssid, std::size_t password_length,
                                       &buddy_font_16);
     set_centered(s_wifi_password_mask);
 
-    for (std::size_t i = 0; i < kWifiMaxKeys; ++i) {
-        constexpr int kColumns = 6;
-        const int x = 15 + static_cast<int>(i % kColumns) * 35;
-        const int y = 109 + static_cast<int>(i / kColumns) * 28;
+    for (auto &key : s_wifi_key_label) {
         // One styled label per key keeps the keyboard within the 24 KB LVGL
         // heap. A separate box + label for every key exhausted that heap near
         // key 31 and caused an immediate Store access fault.
-        s_wifi_key_label[i] = make_label(s_screen, "", x, y, 31, kText,
-                                         &lv_font_montserrat_14);
-        s_wifi_key_box[i] = s_wifi_key_label[i];
-        lv_obj_set_size(s_wifi_key_label[i], 31, 24);
-        lv_obj_set_style_bg_color(s_wifi_key_label[i], lv_color_hex(kPanelSoft), 0);
-        lv_obj_set_style_bg_opa(s_wifi_key_label[i], LV_OPA_COVER, 0);
-        lv_obj_set_style_radius(s_wifi_key_label[i], 0, 0);
-        lv_obj_set_style_pad_top(s_wifi_key_label[i], 4, 0);
-        set_centered(s_wifi_key_label[i]);
+        key = make_label(s_screen, "", 0, 0, 31, kText, &lv_font_montserrat_14);
+        lv_obj_set_style_bg_opa(key, LV_OPA_COVER, 0);
+        lv_obj_set_style_radius(key, 0, 0);
+        set_centered(key);
     }
 
     make_taskbar(s_screen);
     s_wifi_keyboard_status = make_label(s_screen, "", 12, 279, 216, UI_TEXT);
     set_centered(s_wifi_keyboard_status);
-    lv_obj_t *hint = make_label(s_screen, PASSPORT_TR("上下移动 · 长按下返回", "上下移動 · 長按下返回"), 12, 300, 216, UI_MUTED);
+    lv_obj_t *hint = make_label(s_screen, PASSPORT_TR("按住快移 · 长按确定返回", "按住快移 · 長按確定返回"), 12, 300, 216, UI_MUTED);
     set_centered(hint);
-    update_wifi_keyboard(ssid, password_length, page, selected, status);
+    update_wifi_keyboard(ssid, password, password_length, page, selected, status);
 }
 
 void build_wifi_connecting(const char *ssid, const char *detail, bool success = false) {
@@ -1210,6 +1426,7 @@ void timer_callback(lv_timer_t *timer) {
         if (std::memcmp(levels, s_drawn_levels, sizeof(levels)) != 0) {
             std::memcpy(s_drawn_levels, levels, sizeof(levels));
             lv_obj_invalidate(s_meter);
+            apply_grille();
         }
     }
 }
@@ -1273,14 +1490,14 @@ void radio_ui_show_wifi_list(const WifiNetworkView *networks, std::size_t count,
     bsp_lvgl_unlock();
 }
 
-void radio_ui_show_wifi_keyboard(const char *ssid, std::size_t password_length,
+void radio_ui_show_wifi_keyboard(const char *ssid, const char *password, std::size_t password_length,
                                  WifiKeyboardPage page, std::size_t selected,
                                  const char *status) {
     if (!s_screen || !bsp_lvgl_lock(500)) return;
     if (s_page == Page::WifiKeyboard && s_wifi_password_mask) {
-        update_wifi_keyboard(ssid, password_length, page, selected, status);
+        update_wifi_keyboard(ssid, password, password_length, page, selected, status);
     } else {
-        build_wifi_keyboard(ssid, password_length, page, selected, status);
+        build_wifi_keyboard(ssid, password, password_length, page, selected, status);
         lv_screen_load(s_screen);
     }
     bsp_lvgl_unlock();

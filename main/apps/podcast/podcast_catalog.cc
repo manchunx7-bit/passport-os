@@ -55,6 +55,9 @@ void append_episode(const char *object, Page &page) {
     auto &entry = page.episodes[page.count++];
     entry.id = id;
     entry.duration = number(item.get(), "duration");
+    const cJSON *created = cJSON_GetObjectItemCaseSensitive(item.get(), "createdAt");  // milliseconds
+    if (cJSON_IsNumber(created) && created->valuedouble >= 1000 && created->valuedouble / 1000 <= UINT32_MAX)
+        entry.created = static_cast<uint32_t>(created->valuedouble / 1000);
     entry.paid = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(item.get(), "isPaid"));
     copy_title(entry.title, title);
     if (!entry.paid) {
@@ -85,7 +88,9 @@ void append_program(const char *object, ProgramList &list) {
 }
 
 // The legacy response surrounds the track array with large album fields.
-// Keep only one track object in RAM and scan the outer pagination count.
+// Keep only one track object in RAM and scan the outer pagination count
+// (tracks: "totalCount"; album search: "numFound", which follows the docs).
+// The album's list order ("isRecordDesc") comes before its tracks.
 struct CatalogReader {
     explicit CatalogReader(Page &target) : page(&target), marker("\"tracks\":{"), key("\"list\"") {}
     explicit CatalogReader(ProgramList &target) : programs(&target), marker("\"response\":{"), key("\"docs\"") {}
@@ -96,12 +101,32 @@ struct CatalogReader {
     const char *marker;
     const char *key;
     unsigned matched = 0;
+    unsigned order_matched = 0;
+    bool reading_order = false;
     bool in_array = false;
     bool found_array = false;
     bool reading_total = false;
     unsigned total = 0;
+    unsigned &total_out() { return page ? page->total : programs->found; }
+    static bool blank(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
+    // Advances a match by one byte; true once `text` is complete.
+    static bool match(const char *text, unsigned &at, char c) {
+        if (at && (text[at] == ':' || text[at] == '{') && blank(c)) return false;
+        at = c == text[at] ? at + 1 : unsigned(c == text[0]);
+        if (text[at]) return false;
+        at = 0;
+        return true;
+    }
+    void read_order(char c) {
+        if (!reading_order) {
+            reading_order = match("\"isRecordDesc\":", order_matched, c);
+        } else if (!blank(c)) {
+            page->order = c == 't' ? PageOrder::NewestFirst : c == 'f' ? PageOrder::OldestFirst : PageOrder::Unknown;
+            reading_order = false;
+        }
+    }
     void feed(const char *bytes, std::size_t size) {
-        if ((page && page->total) || (programs && tracks.Complete())) return;
+        if (total_out()) return;
         for (std::size_t i = 0; i < size; ++i) {
             const char c = bytes[i];
             if (in_array) {
@@ -110,24 +135,20 @@ struct CatalogReader {
                     else append_program(item, *programs);
                 });
                 if (tracks.Complete()) {
-                    if (programs) return;
                     in_array = false;
-                    marker = "\"totalCount\"";
+                    marker = page ? "\"totalCount\"" : "\"numFound\"";
                 }
             } else if (reading_total) {
                 if (c >= '0' && c <= '9' && total < 100000) total = total * 10 + unsigned(c - '0');
-                else if (total) { page->total = total; return; }
+                else if (total) { total_out() = total; return; }
             } else if (found_array && !marker) {
                 if (c == '[') {
                     in_array = true;
                     tracks.Feed(&c, 1, [](const char *) {});
                 }
             } else {
-                if (matched && (marker[matched] == ':' || marker[matched] == '{') &&
-                    (c == ' ' || c == '\t' || c == '\r' || c == '\n')) continue;
-                matched = c == marker[matched] ? matched + 1 : unsigned(c == marker[0]);
-                if (marker[matched]) continue;
-                matched = 0;
+                if (page && !found_array) read_order(c);
+                if (!match(marker, matched, c)) continue;
                 if (found_array) reading_total = true;
                 else if (marker != key) marker = key;
                 else { found_array = true; marker = nullptr; }
@@ -207,11 +228,29 @@ bool fetch_page(uint32_t album, unsigned page, const std::atomic<bool> &cancel, 
     std::snprintf(url, sizeof(url), "http://mobile.ximalaya.com/mobile/others/ca/album/track/%lu/true/%u/%u",
                   static_cast<unsigned long>(album), page, kPageSize);
     auto reader = std::unique_ptr<CatalogReader>(new (std::nothrow) CatalogReader(result));
-    return fetch_json(url, cancel, reader.get());
+    if (!fetch_json(url, cancel, reader.get())) return false;
+    // The service can withhold every address of a free show and return them for
+    // the same request later or from another network: leave a trace of it.
+    unsigned playable = 0;
+    for (unsigned i = 0; i < result.count; ++i) playable += result.episodes[i].playable();
+    ESP_LOGI("podcast", "Episodes album=%lu page=%u count=%u playable=%u",
+             static_cast<unsigned long>(album), page, result.count, playable);
+    return true;
 }
 
 namespace {
-constexpr unsigned kDiscoveryPages = 12;
+// Each turn starts this many pages after the previous one. Refreshing (long UP)
+// steps one page, so with a stride of 1 today's refreshes were tomorrow's list.
+// Coprime with the cycle, so its turns visit every page once before repeating.
+constexpr unsigned daily_stride(unsigned pages) { return pages % 5u ? 5u : 3u; }
+constexpr unsigned gcd(unsigned a, unsigned b) { return b ? gcd(b, a % b) : a; }
+constexpr bool strides_visit_every_page() {
+    for (unsigned pages = 1; pages <= kDiscoveryPages; ++pages)
+        if (gcd(daily_stride(pages), pages) != 1) return false;
+    return true;
+}
+static_assert(strides_visit_every_page(), "the stride must be coprime with every page cycle");
+constexpr unsigned kThemes = 8;
 constexpr std::time_t kValidEpoch = 1700000000;
 constexpr int64_t kBeijingOffsetSec = 8 * 3600;
 
@@ -222,21 +261,23 @@ uint32_t beijing_day(std::time_t now) {
 }
 
 unsigned theme_index() {
-    return static_cast<unsigned>(beijing_day(std::time(nullptr)) % 8u);
+    return static_cast<unsigned>(beijing_day(std::time(nullptr)) % kThemes);
 }
 } // namespace
 
 const char *recommended_theme_name() {
-    static constexpr const char *kThemes[]{
+    static constexpr const char *kNames[kThemes]{
         PASSPORT_TR("访谈", "訪談"), "科技", "故事", PASSPORT_TR("商业", "商業"), PASSPORT_TR("电影", "電影"), PASSPORT_TR("历史", "歷史"), PASSPORT_TR("科学", "科學"), PASSPORT_TR("读书", "讀書")
     };
-    return kThemes[theme_index()];
+    return kNames[theme_index()];
 }
 
-unsigned daily_start_page(Discovery source, std::time_t now) {
+unsigned daily_start_page(Discovery source, std::time_t now, unsigned pages) {
     const uint32_t day = beijing_day(now);
-    if (source == Discovery::Search || day == 0) return 1u;
-    return 1u + ((day + static_cast<unsigned>(source) * 3u) % kDiscoveryPages);
+    if (source == Discovery::Search || day == 0 || pages < 2) return 1u;
+    // A theme returns every kThemes days: count its own turns, not the days.
+    const uint32_t turn = source == Discovery::Recommended ? day / kThemes : day;
+    return 1u + ((turn * daily_stride(pages) + static_cast<unsigned>(source) * 3u) % pages);
 }
 
 namespace {
@@ -274,11 +315,11 @@ bool search_albums(const char *query, unsigned page, const std::atomic<bool> &ca
 bool discover(Discovery source, const char *query, const std::atomic<bool> &cancel, ProgramList &result) {
     if (source == Discovery::Hot) query = "播客";
     else if (source == Discovery::Recommended) {
-        static constexpr const char *kThemes[]{
+        static constexpr const char *kQueries[kThemes]{
             "播客 访谈", "播客 科技", "播客 故事", "播客 商业",
             "播客 电影", "播客 历史", "播客 科学", "播客 读书"
         };
-        query = kThemes[theme_index()];
+        query = kQueries[theme_index()];
     } else if (source == Discovery::Business) {
         query = "商业 财经";
     } else if (source == Discovery::Story) {
@@ -297,28 +338,32 @@ bool discover(Discovery source, const char *query, const std::atomic<bool> &canc
     // One discovery worker at a time. Offset the starting page by Beijing date
     // so each day surfaces fresh catalogs without flash writes, while keeping
     // per-channel refresh cursors across visits on the same day.
-    static uint8_t step[static_cast<unsigned>(Discovery::BookClassics) + 1]{};
-    static uint32_t step_day[static_cast<unsigned>(Discovery::BookClassics) + 1]{};
+    struct Cursor { uint32_t day; uint8_t step; uint8_t pages; };
+    static Cursor cursors[static_cast<unsigned>(Discovery::BookClassics) + 1]{};
+    auto &cursor = cursors[static_cast<unsigned>(source)];
     const std::time_t now = std::time(nullptr);
     const uint32_t day = beijing_day(now);
-    const auto idx = static_cast<unsigned>(source);
-    unsigned start = 1u;
+    if (day != cursor.day || !cursor.pages) cursor = {day, 0, kDiscoveryPages};
+    const auto start = [&] { return daily_start_page(source, now, cursor.pages); };
+    const auto today = [&] {
+        return source == Discovery::Search ? 1u : 1u + (start() - 1u + cursor.step) % cursor.pages;
+    };
     unsigned page = 1u;
-    if (source != Discovery::Search) {
-        if (day != step_day[idx]) {
-            step[idx] = 0;
-            step_day[idx] = day;
-        }
-        start = daily_start_page(source, now);
-        page = 1u + ((start - 1u + step[idx]) % kDiscoveryPages);
+    const auto load = [&](unsigned wanted) {
+        page = wanted;
+        return search_albums(query, page, cancel, result);
+    };
+    if (!load(today())) return false;
+    // Some themes have only 4-8 pages: rotate through those instead, or every
+    // turn past the end would land on the same few pages.
+    const unsigned pages = (result.found + kDiscoveryLimit - 1) / kDiscoveryLimit;
+    if (source != Discovery::Search && pages && pages < cursor.pages) {
+        cursor.pages = static_cast<uint8_t>(pages);
+        if (today() != page && !load(today())) return false;
     }
-    if (!search_albums(query, page, cancel, result)) return false;
-    if (!result.count && page > 1) {
-        page = 1u;
-        if (!search_albums(query, page, cancel, result)) return false;
-    }
+    if (!result.count && page > 1 && !load(1u)) return false;
     if (source != Discovery::Search && result.count) {
-        step[idx] = static_cast<uint8_t>((page - start + kDiscoveryPages + 1u) % kDiscoveryPages);
+        cursor.step = static_cast<uint8_t>((page + cursor.pages - start() + 1u) % cursor.pages);
     }
     if (result.count) {
         ESP_LOGI("podcast", "Discover src=%u page=%u count=%u",

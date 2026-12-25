@@ -108,6 +108,19 @@ inline void draw_mini_cassette(pixel_scene::Ink &ink, int x, int y,
     ink.box(x + 11, y + 9, 8, 1, UI_TEXT_DIM);
 }
 
+// Cassette deck geometry shared by the drawing and the reel-hub repaint.
+inline constexpr int kDeckWindowX = 18, kDeckWindowY = 25, kDeckWindowH = 38;
+inline constexpr int kDeckReelInset = 34, kDeckHubHalf = 6;
+
+// Deck-local box (inclusive) of reel `side`'s hub: everything a reel_phase step
+// changes. Radius (progress) and colour (playing) changes need a full repaint.
+struct DeckBox { int x1, y1, x2, y2; };
+inline DeckBox cassette_hub(int w, int side) {
+    const int cx = side ? w - kDeckWindowX - kDeckReelInset : kDeckWindowX + kDeckReelInset;
+    const int cy = kDeckWindowY + kDeckWindowH / 2;
+    return {cx - kDeckHubHalf, cy - kDeckHubHalf, cx + kDeckHubHalf - 1, cy + kDeckHubHalf - 1};
+}
+
 inline void draw_cassette_deck(pixel_scene::Ink &ink, int w, int h,
                                uint8_t progress_pct, uint8_t reel_phase, bool playing) {
     const bool studio = ui_theme_is_studio();
@@ -120,10 +133,10 @@ inline void draw_cassette_deck(pixel_scene::Ink &ink, int w, int h,
     ink.box(10, 6, 48, 3, UI_ACCENT);
 
     // Dark recessed tape window
-    const int wx = 18;
-    const int wy = 25;
-    const int ww = w - 36;
-    const int wh = 38;
+    const int wx = kDeckWindowX;
+    const int wy = kDeckWindowY;
+    const int ww = w - 2 * kDeckWindowX;
+    const int wh = kDeckWindowH;
     ink.rbox(wx, wy, ww, wh, UI_BG, studio ? 5 : 0, UI_BORDER, 1);
 
     const uint8_t pct = progress_pct > 100 ? 100 : progress_pct;
@@ -134,7 +147,7 @@ inline void draw_cassette_deck(pixel_scene::Ink &ink, int w, int h,
     static constexpr int8_t kSpokeDx[8] = {4, 3, 0, -3, -4, -3, 0, 3};
     static constexpr int8_t kSpokeDy[8] = {0, 3, 4, 3, 0, -3, -4, -3};
 
-    const int reel_x[2] = {wx + 34, wx + ww - 34};
+    const int reel_x[2] = {wx + kDeckReelInset, wx + ww - kDeckReelInset};
     const int reel_r[2] = {left_r, right_r};
     const uint8_t phase_off[2] = {0, 1};
 
@@ -142,7 +155,8 @@ inline void draw_cassette_deck(pixel_scene::Ink &ink, int w, int h,
         const int cx = reel_x[s];
         const int tr = reel_r[s];
         ink.rbox(cx - tr, cy - tr, tr * 2, tr * 2, UI_SURFACE_ALT, tr, UI_TEXT_DIM, 1);
-        ink.rbox(cx - 6, cy - 6, 12, 12, UI_BG, 6, sec, 1);
+        ink.rbox(cx - kDeckHubHalf, cy - kDeckHubHalf, 2 * kDeckHubHalf, 2 * kDeckHubHalf, UI_BG,
+                 kDeckHubHalf, sec, 1);
         ink.box(cx - 1, cy - 1, 3, 3, UI_TEXT);
         const uint8_t p = (reel_phase + phase_off[s]) & 7u;
         const uint32_t tooth_col = playing ? UI_TEXT : UI_TEXT_DIM;

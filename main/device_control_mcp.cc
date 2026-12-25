@@ -29,7 +29,7 @@ R"({"name":"self.pomodoro.control","description":"Control or query the device's 
 R"({"name":"self.device.get_status","description":"Read this device's saved volume, brightness, battery_percent, theme, screen_timeout_seconds, key_sound, current_app, default_music (netease or qq_music), Home profile (name, signature, city), and cached local weather/PM2.5. Use the actual tool result; do not guess device state.","inputSchema":{"type":"object","properties":{}}})",
 R"({"name":"self.audio.set_volume","description":"Persist speaker volume. target master (default) for speech/media, pomodoro for 番茄钟铃声, reminder for 提醒铃声. Exactly one of percent or delta. For louder/quieter use delta +10/-10. Zero mutes only that target. Report its returned percentage only on saved=true.","inputSchema":{"type":"object","properties":{"percent":{"type":"integer","minimum":0,"maximum":100},"delta":{"type":"integer","minimum":-100,"maximum":100},"target":{"type":"string","enum":["master","pomodoro","reminder"]}}}})",
 R"({"name":"self.screen.set_brightness","description":"Change AND persist this device's screen brightness. Use exactly one of percent (absolute 10..100) or delta (signed percentage points -100..100). For brighter/dimmer without an amount use delta +10/-10. Values clamp to 10..100 to keep the display readable. Only claim saved on saved=true; report brightness_percent. Survives reboot and screen sleep/wake.","inputSchema":{"type":"object","properties":{"percent":{"type":"integer","minimum":10,"maximum":100},"delta":{"type":"integer","minimum":-100,"maximum":100}}}})",
-R"({"name":"self.settings.update","description":"Change AND persist device UI settings. theme: classic=经典绿, travel=旅行仪器, playful=像素白, neon=霓虹黑, studio=曜石工坊. screen_timeout_seconds: 0 (常亮), 15, 30, 60, 120 or 300. key_sound: enable/disable touch key clicks. Specify at least one field; only report saved on saved=true.","inputSchema":{"type":"object","properties":{"theme":{"type":"string","enum":["classic","travel","playful","neon","studio"]},"screen_timeout_seconds":{"type":"integer","enum":[0,15,30,60,120,300]},"key_sound":{"type":"boolean"}},"additionalProperties":false}})",
+R"({"name":"self.settings.update","description":"Change AND persist device UI settings. theme: classic=经典绿, travel=旅行仪器, playful=像素白, neon=霓虹黑, studio=曜石工坊, day=日光, night=静夜. screen_timeout_seconds: 0 (常亮), 15, 30, 60, 120 or 300. key_sound: enable/disable touch key clicks. Specify at least one field; only report saved on saved=true.","inputSchema":{"type":"object","properties":{"theme":{"type":"string","enum":["classic","travel","playful","neon","studio","day","night"]},"screen_timeout_seconds":{"type":"integer","enum":[0,15,30,60,120,300]},"key_sound":{"type":"boolean"}},"additionalProperties":false}})",
 R"({"name":"self.profile.update","description":"Edit AND persist the owner name and/or signature displayed on this device's Home screen (首页名片名字与个性签名). name: <=31 UTF-8 bytes (~9 Chinese chars). signature: <=95 UTF-8 bytes (~31 Chinese chars). Empty string clears the field. Keeps city, weather coordinates, portrait and share cards unchanged. Specify at least one field; clarify if ambiguous and only report saved on saved=true.","inputSchema":{"type":"object","properties":{"name":{"type":"string"},"signature":{"type":"string"}},"additionalProperties":false}})",
 nullptr, // Generated from enabled, openable apps.
 R"({"name":"self.application.set_enabled","description":"设置设备应用菜单开关，保存到设备并同步 Studio。仅当用户明确要求禁用、从菜单隐藏、重新启用或恢复到菜单时调用。打开应用或返回首页用 self.application.open。如果只说关闭而不清楚是退出还是禁用，先询问。启用后留在小智，游戏成绩保留。sound_jump=声音跳一跳/声控跳跃，game=像素游戏，tetris=俄罗斯方块，voice=随身语音，music 或 netease=网易云音乐，qq_music=QQ音乐，radio=收音机。仅 saved=true 时报告成功。","inputSchema":{"type":"object","properties":{"app":{"type":"string","enum":["music","netease","qq_music","radio","podcast","audiobook","reminders","lists","pomodoro","stopwatch","tetris","sound_jump","game","muse","voice"]},"enabled":{"type":"boolean"}},"required":["app","enabled"],"additionalProperties":false}})",
@@ -93,7 +93,7 @@ bool integer(const cJSON *value,int low,int high) {
 const char *const timer_actions[] = {"status","start","pause","resume","reset"};
 const char *const timer_phases[] = {"focus","short_break","long_break"};
 const char *const timer_states[] = {"ready","running","paused","finished"};
-const char *const theme_keys[] = {"classic","travel","playful","neon","studio"};
+const char *const theme_keys[UI_THEME_COUNT] = {"classic","travel","playful","neon","studio","day","night"};
 const uint16_t timeout_choices[] = {0,15,30,60,120,300};
 const char *theme_key(uint8_t theme) {
     return theme < UI_THEME_COUNT ? theme_keys[theme] : "unknown";
@@ -295,7 +295,7 @@ std::string call(const char *name,const cJSON *args,uint64_t token) {
         if (!theme && !timeout && !key_sound) return fail(PASSPORT_TR("请指定要修改的主题、熄屏时间或按键音效", "請指定要修改的主題、休眠時間或按鍵音效"));
         if (theme) {
             if (!cJSON_IsString(theme) || !parse_theme(theme->valuestring, &request.theme))
-                return fail(PASSPORT_TR("不支持的主题，可选：经典绿、旅行仪器、像素白、霓虹黑、曜石工坊", "不支援的主題，可選：經典綠、旅行儀器、像素白、霓虹黑、曜石工坊"));
+                return fail(PASSPORT_TR("不支持的主题，可选：经典绿、旅行仪器、像素白、霓虹黑、曜石工坊、日光、静夜", "不支援的主題，可選：經典綠、旅行儀器、像素白、霓虹黑、曜石工坊、日光、靜夜"));
             request.has_theme = true;
         }
         if (timeout) {

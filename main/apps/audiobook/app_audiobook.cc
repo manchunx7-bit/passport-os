@@ -433,8 +433,10 @@ void enter_player(Session &v) {
 
 // Plays the first free chapter from index on, fetching later pages if needed.
 bool start_from(Session &v, unsigned index) {
+    bool paid = false;
     for (unsigned i = index; i < v.page_data.count; ++i) {
         const auto &ep = v.page_data.episodes[i];
+        paid |= ep.paid;
         if (!ep.playable()) continue;
         v.selected = i;
         v.skipped_pages = 0;
@@ -452,7 +454,8 @@ bool start_from(Session &v, unsigned index) {
         v.advancing = false;
     }
     v.skipped_pages = 0;
-    v.message = has_more_pages(v) ? PASSPORT_TR("后续章节需付费", "後續章節需付費") : index >= v.page_data.count ? PASSPORT_TR("全书已听完", "全書已聽完") : PASSPORT_TR("暂无可播放章节", "暫無可播放章節");
+    v.message = has_more_pages(v) && paid ? PASSPORT_TR("后续章节需付费", "後續章節需付費")
+        : !has_more_pages(v) && index >= v.page_data.count ? PASSPORT_TR("全书已听完", "全書已聽完") : PASSPORT_TR("暂无可播放章节", "暫無可播放章節");
     return false;
 }
 
@@ -645,6 +648,7 @@ void format_chapter_meta(const Session &v, unsigned index, char *out, std::size_
                                    unsigned(ep.duration / 60), unsigned(ep.duration % 60));
     const bool marked = ep.id == v.book.episode;
     const char *badge = ep.paid ? PASSPORT_TR(" · 需付费", " · 需付費")
+        : !ep.playable() ? PASSPORT_TR(" · 暂无音频", " · 暫無音訊")
         : marked && v.book.offset == kFinished ? PASSPORT_TR(" · 已听完", " · 已聽完")
         : marked && (v.book.offset & ~kBackupBookmark) ? PASSPORT_TR(" · 继续收听", " · 繼續收聽") : "";
     std::snprintf(out, capacity, "第%lu集%s%s", static_cast<unsigned long>(chapter_number(v, index)),
@@ -997,7 +1001,9 @@ void refresh_player(Session &v) {
     set_visible(player_sleep_pill, has_sleep);
     if (has_sleep) {
         if (v.sleep_chapter) {
-            lv_obj_set_style_text_font(player_sleep_label, &buddy_font_16, 0);
+            // Style setters relayout and repaint even when unchanged (250 ms refresh).
+            if (lv_obj_get_style_text_font(player_sleep_label, LV_PART_MAIN) != &buddy_font_16)
+                lv_obj_set_style_text_font(player_sleep_label, &buddy_font_16, 0);
             lv_obj_set_pos(player_sleep_label, 4, 0);
             lv_obj_set_height(player_sleep_label, 20);
             ui_pixel_label_set_text(player_sleep_label, "本章停");
@@ -1006,7 +1012,8 @@ void refresh_player(Session &v) {
             const int64_t left = std::max<int64_t>(0, v.sleep_deadline - esp_timer_get_time()) / 1000000;
             char sb[16];
             std::snprintf(sb, sizeof(sb), "%02u:%02u", unsigned(left / 60), unsigned(left % 60));
-            lv_obj_set_style_text_font(player_sleep_label, &lv_font_montserrat_14, 0);
+            if (lv_obj_get_style_text_font(player_sleep_label, LV_PART_MAIN) != &lv_font_montserrat_14)
+                lv_obj_set_style_text_font(player_sleep_label, &lv_font_montserrat_14, 0);
             lv_obj_set_pos(player_sleep_label, 4, 3);
             lv_obj_set_height(player_sleep_label, 18);
             ui_pixel_label_set_text(player_sleep_label, sb);

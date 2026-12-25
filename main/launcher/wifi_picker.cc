@@ -16,6 +16,7 @@
 #include "app_locale.h"
 
 namespace {
+namespace keyboard = passport::wifi_keyboard;
 enum class Page { List, Keyboard, Connecting, Saved, Delete, Success };
 struct Picker {
     Page page = Page::List;
@@ -27,16 +28,21 @@ struct Picker {
     const char *error = nullptr;
     std::atomic<int> result{0}; // 1: worker owns credentials; 2/3: completed
     lv_timer_t *timer = nullptr;
+    lv_timer_t *hold = nullptr; // paused unless UP/DOWN is held on the keyboard
+    int hold_step = 0;
+    size_t hold_left = 0;
 };
 Picker *s_picker;
+std::atomic<bool> s_typing{false}; // read by the button task
 
 void draw() {
     auto &p = *s_picker;
+    s_typing = p.page == Page::Keyboard;
     switch (p.page) {
         case Page::List:
             radio_ui_show_wifi_list(p.networks.data(), p.networks.size(), p.selected, p.networks.size() == 2, nullptr, true); break;
         case Page::Keyboard:
-            radio_ui_show_wifi_keyboard(p.ssid.c_str(), p.password.size(), p.keyboard, p.selected, p.error); break;
+            radio_ui_show_wifi_keyboard(p.ssid.c_str(), p.password.c_str(), p.password.size(), p.keyboard, p.selected, p.error); break;
         case Page::Connecting:
             radio_ui_show_wifi_connecting(p.ssid.c_str(), PASSPORT_TR("正在连接，请稍等", "正在連線，請稍候")); break;
         case Page::Success:
@@ -50,6 +56,32 @@ void draw() {
         }
         case Page::Delete: radio_ui_show_wifi_delete_confirm(p.ssid.c_str(), p.selected); break;
     }
+}
+
+void stop_hold() {
+    s_picker->hold_left = 0;
+    if (s_picker->hold) lv_timer_pause(s_picker->hold);
+}
+
+void hold_tick(lv_timer_t *) {
+    auto &p = *s_picker;
+    if (p.page != Page::Keyboard || !p.hold_left) { stop_hold(); return; }
+    const size_t count = radio_ui_wifi_key_count(p.keyboard);
+    p.selected = (p.selected + count + p.hold_step) % count;
+    --p.hold_left;
+    draw();
+}
+
+// One lap at most, so a lost release event cannot leave the focus spinning.
+void start_hold(int step) {
+    auto &p = *s_picker;
+    if (!p.hold) return;
+    p.error = nullptr;
+    p.hold_step = step;
+    p.hold_left = radio_ui_wifi_key_count(p.keyboard);
+    lv_timer_reset(p.hold);
+    lv_timer_resume(p.hold);
+    hold_tick(p.hold);
 }
 
 void refresh_scan() {
@@ -117,22 +149,30 @@ bool wifi_picker_open() {
         if (result == 2) { p.page = Page::Success; std::fill(p.password.begin(), p.password.end(), '\0'); p.password.clear(); }
         else {
             const int reason = WifiManager::GetInstance().LastConfigDisconnectReason();
-            p.error = reason == WIFI_REASON_AUTH_FAIL || reason == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT || reason == WIFI_REASON_HANDSHAKE_TIMEOUT
+            const bool wrong_password = reason == WIFI_REASON_AUTH_FAIL || reason == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT || reason == WIFI_REASON_HANDSHAKE_TIMEOUT;
+            p.error = wrong_password
                 ? PASSPORT_TR("密码错误，请修改", "密碼錯誤，請修改") : reason == WIFI_REASON_NO_AP_FOUND ? PASSPORT_TR("未找到网络，请重试", "找不到網路，請重試") : PASSPORT_TR("连接超时，请重试", "連線逾時，請重試");
-            p.page = Page::Keyboard; p.selected = 0;
+            p.page = Page::Keyboard;
+            // A wrong password needs editing; anything else only needs a retry.
+            p.selected = keyboard::control(p.keyboard, wrong_password ? keyboard::Control::Delete : keyboard::Control::Connect);
         }
         draw();
     }, 1000, nullptr);
+    s_picker->hold = lv_timer_create(hold_tick, 110, nullptr);
+    if (s_picker->hold) lv_timer_pause(s_picker->hold);
     bsp_lvgl_unlock();
     return true;
 }
 
 bool wifi_picker_active() { return s_picker != nullptr; }
+bool wifi_picker_typing() { return s_typing.load(); }
 bool wifi_picker_busy() { return s_picker && s_picker->result.load() == 1; }
 void wifi_picker_close() {
     if (!s_picker || wifi_picker_busy()) return;
     bsp_lvgl_lock(-1);
+    s_typing = false;
     if (s_picker->timer) lv_timer_delete(s_picker->timer);
+    if (s_picker->hold) lv_timer_delete(s_picker->hold);
     radio_ui_deinit();
     std::fill(s_picker->password.begin(), s_picker->password.end(), '\0');
     delete s_picker; s_picker = nullptr;
@@ -159,10 +199,16 @@ void wifi_picker_key(uint8_t btn, app_btn_event_t event) {
     if (!s_picker || wifi_picker_busy()) return;
     bsp_lvgl_lock(-1);
     auto &p = *s_picker;
-    if (btn == BSP_BTN_DOWN && event == BTN_EVT_LONG) {
+    stop_hold();
+    if (p.page == Page::Keyboard && event == BTN_EVT_LONG && btn != BSP_BTN_OK) {
+        // Holding is how people try to move faster. It used to leave for the
+        // network list and throw the typed password away.
+        start_hold(btn == BSP_BTN_UP ? -1 : 1);
+    } else if (btn == BSP_BTN_DOWN && event == BTN_EVT_LONG) {
         p.page = Page::List; p.selected = 0; p.error = nullptr; refresh_scan();
     } else if (event == BTN_EVT_CLICK) {
         size_t count = 1;
+        if (p.page == Page::Keyboard) p.error = nullptr; // seen; show key hints again
         if (p.page == Page::List) count = p.networks.size();
         if (p.page == Page::Keyboard) count = radio_ui_wifi_key_count(p.keyboard);
         if (p.page == Page::Saved) count = SsidManager::GetInstance().GetSsidList().size() + 1;
@@ -180,12 +226,13 @@ void wifi_picker_key(uint8_t btn, app_btn_event_t event) {
                 }
             } else if (p.page == Page::Keyboard) {
                 const char *key = radio_ui_wifi_key(p.keyboard, p.selected);
-                if (std::strlen(key) == 1) { if (p.password.size() < 63) p.password += key; p.error = nullptr; }
+                if (std::strlen(key) == 1) { if (p.password.size() < 63) p.password += key; else p.error = PASSPORT_TR("密码最多 63 位", "密碼最多 63 碼"); }
                 else if (!std::strcmp(key, "DEL")) { if (!p.password.empty()) p.password.pop_back(); }
                 else if (!std::strcmp(key, "GO")) connect();
                 else {
+                    const auto from = p.keyboard;
                     p.keyboard = !std::strcmp(key,"ABC") ? WifiKeyboardPage::Upper : !std::strcmp(key,"abc") ? WifiKeyboardPage::Lower : !std::strcmp(key,"123") ? WifiKeyboardPage::Symbols : WifiKeyboardPage::MoreSymbols;
-                    p.selected = 0;
+                    p.selected = keyboard::same_slot(from, p.selected, p.keyboard);
                 }
             } else if (p.page == Page::Saved) {
                 if (p.selected == count - 1) { p.page = Page::List; p.selected = 0; }

@@ -223,6 +223,10 @@ void radio_app_start(void) {
         }
     }
     // 1. 显示 Radio UI 界面
+    // The Settings Wi-Fi picker borrows this screen and deletes it on close,
+    // while init runs only once per boot: recreate it, or show_main() would
+    // return early and leave the panel on the previous app's image.
+    radio_ui_init();
     radio_ui_show_main();
     radio_ui_set_volume(radio_player_volume());
     if (!s_catalog_commit || s_catalog_running.load()) {
@@ -257,9 +261,6 @@ void radio_app_start(void) {
     s_catalog_installed.store(false); // stations were reset to presets above
     s_radio_active.store(true);
     s_ui_alive.store(true);
-    // Continuous radio playback is latency-sensitive. Keep the Wi-Fi modem
-    // awake for the radio session so HLS segment reads do not wait for DTIM.
-    WifiManager::GetInstance().SetPowerSaveLevel(WifiPowerSaveLevel::PERFORMANCE);
     radio_player_set_playing(false);
 
     // 2. 挂接全局 Wi-Fi 事件回调

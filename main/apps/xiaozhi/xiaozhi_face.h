@@ -45,10 +45,14 @@ struct Pose {
     uint8_t mouth;   // talking mouth height, 0 = closed
     uint8_t phase;   // decorative loop 0..15
     uint8_t bars[kWaveBars]{}; // recent real audio amplitudes, oldest first
-    bool operator==(const Pose &o) const {
-        for (int i = 0; i < kWaveBars; ++i) if (bars[i] != o.bars[i]) return false;
+    // Everything except the amplitude history.
+    bool same_face(const Pose &o) const {
         return activity == o.activity && mood == o.mood && bob == o.bob && gaze_x == o.gaze_x &&
                gaze_y == o.gaze_y && open == o.open && mouth == o.mouth && phase == o.phase;
+    }
+    bool operator==(const Pose &o) const {
+        for (int i = 0; i < kWaveBars; ++i) if (bars[i] != o.bars[i]) return false;
+        return same_face(o);
     }
     bool operator!=(const Pose &o) const { return !(*this == o); }
 };
@@ -81,6 +85,16 @@ constexpr int kBigW = 124, kBigH = 112;
 constexpr int kMiniW = 26, kMiniH = 20;
 
 void draw_big(lv_layer_t *layer, const lv_area_t &area, const Pose &pose, const Palette &palette);
+// Screen area of draw_big()'s amplitude strip for a face drawn at `area`; the
+// only pixels that change when Pose::same_face() holds. draw_mini() has none.
+lv_area_t wave_strip(const lv_area_t &area);
+// Soft themes: only the features, in white, for a kOrbSize ball drawn by the
+// caller. The bob of the pose is ignored: the ball rests, the features move.
+constexpr int kOrbSize = 112;
+void draw_orb(lv_layer_t *layer, const lv_area_t &area, const Pose &pose);
+// What must be repainted when the pose changes from `was` to `now`; empty
+// (x2 < x1) when the two look the same on the ball.
+lv_area_t orb_change(const lv_area_t &area, const Pose &was, const Pose &now);
 // frame: the status colour that the old square badge carried.
 void draw_mini(lv_layer_t *layer, const lv_area_t &area, const Pose &pose, const Palette &palette,
                uint32_t frame);

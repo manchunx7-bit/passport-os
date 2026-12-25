@@ -65,7 +65,7 @@ constexpr int64_t kSpeakingStallTimeoutMs = 30000; // no audio/PCM progress, not
 constexpr int64_t kReconnectDelayMs = 6000;     // 断线重连退避
 constexpr int64_t kActivationRepollMs = 30000;  // 等待用户绑定期重新查询的间隔
 constexpr int64_t kWifiRetryMs = 1000;
-constexpr int64_t kOtaRefreshMs = 10 * 60 * 1000;  // 连接参数缓存有效期（10 分钟）
+constexpr int64_t kOtaRefreshMs = 10 * 60 * 1000;  // 连接参数超过 10 分钟后，失败一次就重新拉取
 constexpr int kOtaRetryAfterFailures = 3;          // 连续失败几次后重新拉配置
 
 enum class Cmd : uint8_t {
@@ -396,7 +396,11 @@ void do_connect() {
 
     const int64_t t = now_ms();
     const bool carried = s_cfg_carried && s_connect_failures == 0;
-    const bool cfg_stale = (!s_cfg_valid && !carried) || (t - s_cfg_fetched_ms > kOtaRefreshMs) ||
+    // Age alone is no reason to refetch: the extra HTTPS request delayed every
+    // talk after a ten-minute pause by 1-2.5 s. An old config that fails is
+    // replaced on the next attempt.
+    const bool cfg_stale = (!s_cfg_valid && !carried) ||
+                           (s_connect_failures > 0 && t - s_cfg_fetched_ms > kOtaRefreshMs) ||
                            (s_connect_failures >= kOtaRetryAfterFailures);
 
     // 1. 需要时先向后台换 websocket 配置。官方后台必须走这一步：

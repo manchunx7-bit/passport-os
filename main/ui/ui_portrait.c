@@ -8,6 +8,8 @@ static const uint32_t s_portrait_theme_palettes[UI_THEME_COUNT][4] = {
     {0x374543, 0x637771, 0xADBFB1, 0xF1EEE6},
     {0x343C55, 0x657593, 0xB3C5D8, 0xF4F4F6},
     {0x343740, 0x646978, 0xA8AEB8, 0xF5F3EE},
+    {0x2F3B66, 0x6374AE, 0xA9B8E6, 0xF7F9FF},
+    {0x26365F, 0x4F6BA6, 0x9DB6E8, 0xF2F5FF},
 };
 
 uint32_t ui_theme_portrait_theme_color(ui_theme_t theme, uint8_t level)
@@ -23,6 +25,8 @@ const char *ui_theme_name(ui_theme_t theme)
         case UI_THEME_PLAYFUL: return "像素白";
         case UI_THEME_NEON: return "霓虹黑";
         case UI_THEME_STUDIO: return "曜石工坊";
+        case UI_THEME_DAY: return "日光";
+        case UI_THEME_NIGHT: return PASSPORT_TR("静夜", "靜夜");
         default: return PASSPORT_TR("经典绿", "經典綠");
     }
 }

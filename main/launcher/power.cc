@@ -2,7 +2,9 @@
 
 #include "companion_bg_mic.h"
 #include "launcher/app_registry.h"
+#include "launcher/alert_volume.h"
 #include "launcher/battery_guard.h"
+#include "launcher/settings.h"
 #include "launcher/system_overlay.h"
 #include "apps/reminders/reminder_service.h"
 #include "ui_sfx.h"
@@ -106,6 +108,10 @@ void power_boot_check(void) {
 
 void power_off(const char *message) {
     ESP_LOGW(kTag, "Power off: %s", message ? message : "(silent)");
+    // Before muting: the setting, not the 0 below. The sleep timers power off
+    // silently from 2 KiB tasks, too small for an NVS commit; they lose at most
+    // a volume change made in the last 1.5 s.
+    if (message) settings_flush_pending();
     bsp_audio_set_master_volume(0);
     // Alarms ignore master volume; stop any ringing before shutting down.
     bg_mic_stop(false);
@@ -166,7 +172,12 @@ bool power_battery_tick(void) {
         }
     }
     const int soc = bsp_battery_soc();
+    const bool was_low = guard.warned;
     const battery_action_t action = battery_guard_step(&guard, soc, bsp_battery_mv());
+    // Charged again: undo the session-only dimming. Never lowers a brighter
+    // level, so the two-minute outdoor boost is left alone.
+    if (was_low && !guard.warned && bsp_display_get_master_brightness() < settings_get_brightness())
+        bsp_display_set_master_brightness(settings_get_brightness());
     if (s_saved_warnings.magic != kBatteryWarnMagic || s_saved_warnings.warned != guard.warned ||
         s_saved_warnings.critical_warned != guard.critical_warned) {
         s_saved_warnings.magic = kBatteryWarnMagic;
@@ -179,7 +190,7 @@ bool power_battery_tick(void) {
         case BATTERY_CRITICAL: {
             const bool critical = soc <= BATTERY_CRITICAL_SOC;
             ESP_LOGW(kTag, "Low battery: %d%%", soc);
-            // Session-only dimming; the saved brightness returns after a charge and reboot.
+            // Session-only dimming; the saved brightness returns once charged to BATTERY_REARM_SOC.
             bsp_display_set_master_brightness(battery_brightness(soc, bsp_display_get_master_brightness()));
             // Silent by user request (2026-11-21): on-screen notice and dimming only, no beep.
             // The notice card fits 10 glyphs per line (172 px of 16 px glyphs).

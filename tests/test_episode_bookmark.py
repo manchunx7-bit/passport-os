@@ -172,7 +172,7 @@ def main():
             code = PRELUDE + source[source.index(f'namespace {app} {{'):source.index('Session *session;')]
             if app == 'podcast':
                 code += 'void save_recent(Session &v, const Recent &recent) { v.recent = recent; }\n'
-                record, finished = 'bookmark', '0u'
+                record, finished = 'bookmark', 'podcast::kFinishedBookmark'
             else:
                 code += 'void shelf_put(Session &v, const Book &book) { v.shelf.books[0] = book; }\n'
                 code += function(source, 'uint32_t chapter_number(const Session &v, unsigned index)')
@@ -181,7 +181,7 @@ def main():
             code += function(source, 'void play(Session &v)')
             code += 'Request *request = nullptr; void fetch_task(void *) {}\n'
             if app == 'podcast':
-                fetch_decl = 'bool fetch(Session &v, unsigned page = 1, uint32_t retry_episode = 0)'
+                fetch_decl = 'bool fetch(Session &v, unsigned page = 1, uint32_t retry_episode = 0, Landing landing = Landing::Bookmark)'
             else:
                 code += function(source, 'Discovery feed_discovery(Feed feed)')
                 fetch_decl = 'bool fetch(Session &v, bool chapters, unsigned page = 1, uint32_t retry_episode = 0)'

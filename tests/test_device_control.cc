@@ -521,5 +521,25 @@ int main(){
         assert(schema_of("self.music.search").find("ONLY when the user names 网易云")!=std::string::npos);
         mock_qq_last=false;
     }
-    puts("Device control: saved settings, profile/settings updates, shelf query, guarded navigation, voice pomodoro validation/state, timeout, voice music/radio/podcast/audiobook handover, in-session search, battery/weather status, AIHOT news, QQ/NetEase music routing and 28-tool discovery PASS");
+    {
+        // App volume keys apply at once and cost one NVS write after the presses stop.
+        uint8_t saved=0;size_t n=1;
+        assert(settings_save_volume(40));disk.erase("volume");
+        for(int v:{50,60,70}){settings_set_volume(static_cast<uint8_t>(v));monotonic_us+=200000;settings_tick();}
+        assert(s_volume==70&&master_volume==70&&!disk.count("volume"));
+        monotonic_us+=1500000;settings_tick();
+        assert(nvs_get_blob(1,"volume",&saved,&n)==ESP_OK&&saved==70);
+        disk.erase("volume");monotonic_us+=2000000;settings_tick();assert(!disk.count("volume"));
+        settings_set_volume(70);monotonic_us+=2000000;settings_tick();assert(!disk.count("volume"));
+        // Power off / clean restart write it at once.
+        settings_set_volume(30);settings_flush_pending();n=1;
+        assert(nvs_get_blob(1,"volume",&saved,&n)==ESP_OK&&saved==30);
+        // An explicit save supersedes the pending one; a failed deferred write keeps the volume.
+        settings_set_volume(35);assert(settings_save_volume(45));disk.erase("volume");
+        monotonic_us+=2000000;settings_tick();assert(!disk.count("volume")&&s_volume==45);
+        settings_set_volume(25);fail_write=true;monotonic_us+=2000000;settings_tick();fail_write=false;
+        assert(s_volume==25&&master_volume==25&&!disk.count("volume"));
+        monotonic_us+=2000000;settings_tick();assert(!disk.count("volume"));
+    }
+    puts("Device control: saved settings, profile/settings updates, shelf query, guarded navigation, voice pomodoro validation/state, timeout, voice music/radio/podcast/audiobook handover, in-session search, battery/weather status, AIHOT news, QQ/NetEase music routing, deferred volume save and 28-tool discovery PASS");
 }

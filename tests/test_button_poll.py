@@ -20,7 +20,7 @@ using TickType_t = unsigned;
 static constexpr uint8_t kPowerCommand = 0xfe;
 static unsigned now, tap_start, tap_end, second_start, second_end, finish_at=1000;
 static int voltage;
-static bool screen_on;
+static bool screen_on, typing;
 static std::vector<KeyMessage> messages;
 static std::vector<unsigned> emitted_at;
 struct Done {};
@@ -30,6 +30,7 @@ struct Done {};
 static unsigned xTaskGetTickCount() { return now; }
 static int64_t esp_timer_get_time() { return int64_t(now)*1000; }
 static passport_app_id_t app_registry_get_active() { return APP_ID_HOME; }
+static bool wifi_picker_typing() { return typing; }
 static void vTaskDelay(unsigned delay) { now += delay; if (now >= finish_at) throw Done{}; }
 static int bsp_button_read_mv() { return (now >= tap_start && now < tap_end) ||
     (second_start && now >= second_start && now < second_end) ? voltage : 2900; }
@@ -82,6 +83,18 @@ int main() {
         assert(messages[0].event==BTN_EVT_PRESS&&messages[1].event==BTN_EVT_PRESS);
         assert(messages[2].event==BTN_EVT_DOUBLE);
     }
+    // On the password keyboard the same two taps are two characters, each
+    // delivered on release instead of after the double-click window.
+    typing=screen_on=true;
+    for(unsigned phase=0;phase<40;++phase)for(unsigned gap:{80u,120u,160u}){
+        now=0;tap_start=1+phase;tap_end=tap_start+80;
+        second_start=tap_end+gap;second_end=second_start+80;messages.clear();emitted_at.clear();
+        try{button_task(nullptr);}catch(Done&){}
+        assert(messages.size()==6);
+        for(int i=0;i<6;++i)assert(messages[i].event==(i%3==0?BTN_EVT_PRESS:i%3==1?BTN_EVT_CLICK:BTN_EVT_RELEASE));
+        assert(emitted_at[1]-tap_end<40&&emitted_at[4]-second_end<40);
+    }
+    typing=false;
     // Two taps outside the double window retain two ordinary clicks.
     now=0;tap_start=1;tap_end=81;second_start=481;second_end=561;messages.clear();
     try{button_task(nullptr);}catch(Done&){}
@@ -97,6 +110,20 @@ int main() {
         if(m.event==BTN_EVT_LONG)++long_count;
     }
     assert(long_count==1&&power_count==3);
+
+    // The keyboard may close while OK is held (Back): the tail must neither
+    // click the page below nor arm a double-click.
+    {
+        OkGesture closing;messages.clear();
+        const auto post=[](uint8_t b,app_btn_event_t e,uint16_t mv){key_post({b,e,mv});};
+        closing.event(BSP_BTN_OK,BTN_EVT_PRESS,603,0,APP_ID_SETTINGS,post,true);
+        closing.event(BSP_BTN_OK,BTN_EVT_LONG,603,800000,APP_ID_SETTINGS,post,true);
+        closing.event(BSP_BTN_OK,BTN_EVT_LONG_UP,603,900000,APP_ID_SETTINGS,post);
+        closing.event(BSP_BTN_OK,BTN_EVT_RELEASE,603,900000,APP_ID_SETTINGS,post);
+        closing.poll(2000000,APP_ID_SETTINGS,post);
+        assert(messages.size()==4);
+        for(const auto &m:messages)assert(m.event!=BTN_EVT_CLICK&&m.event!=BTN_EVT_DOUBLE);
+    }
 
     // Pending OK must be committed before a different navigation key; an
     // async foreground change must discard it instead of clicking a new app.

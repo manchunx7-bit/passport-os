@@ -2,6 +2,7 @@
 // host boxes; every shape follows the pose's head bob.
 #include "apps/xiaozhi/xiaozhi_face.h"
 
+#include <algorithm>
 #include <cstring>
 
 namespace xiaozhi::face {
@@ -445,6 +446,18 @@ Pose Animator::step(Activity a) {
     return Pose{a, mood_, bob, gaze_x_, gaze_y_, open, mouth_, phase};
 }
 
+// Amplitude strip under the head: kWaveBars columns, 2..kWaveMaxH px tall,
+// centred on kWaveMidY. wave_strip() must cover every pixel the loop draws.
+constexpr int kWaveLeft = kCx - 38, kWaveStep = 6, kWaveBarW = 4, kWaveMidY = 103;
+constexpr int kWaveMaxH = 2 + (100 * 12 + 50) / 100;
+
+lv_area_t wave_strip(const lv_area_t &area) {
+    constexpr int right = kWaveLeft + (kWaveBars - 1) * kWaveStep + kWaveBarW - 1;
+    constexpr int top = kWaveMidY - kWaveMaxH / 2, bottom = top + kWaveMaxH - 1;
+    static_assert(right < kBigW && bottom < kBigH);
+    return {area.x1 + kWaveLeft, area.y1 + top, area.x1 + right, area.y1 + bottom};
+}
+
 void draw_big(lv_layer_t *layer, const lv_area_t &area, const Pose &p, const Palette &c) {
     Pen pen{layer, area.x1, area.y1};
     const Look look = look_for(p);
@@ -453,10 +466,10 @@ void draw_big(lv_layer_t *layer, const lv_area_t &area, const Pose &p, const Pal
     // A compact amplitude history lives below the floating head. Silent columns
     // rest as quiet dots; it fits the existing host without stealing text space.
     for (int i = 0; i < kWaveBars; ++i) {
-        const int height = 2 + (p.bars[i] * 12 + 50) / 100;
+        const int height = 2 + (std::min<int>(p.bars[i], 100) * 12 + 50) / 100;
         const uint32_t active_col = (i % 3 == 1 && c.wave_mid) ? c.wave_mid
                                   : (i % 3 == 2 && c.wave_alt) ? c.wave_alt : c.eye;
-        pen.rect(kCx - 38 + i * 6, 103 - height / 2, 4, height,
+        pen.rect(kWaveLeft + i * kWaveStep, kWaveMidY - height / 2, kWaveBarW, height,
                  p.bars[i] ? active_col : c.edge, 2, p.bars[i] ? LV_OPA_COVER : LV_OPA_50);
     }
 
@@ -480,6 +493,140 @@ void draw_big(lv_layer_t *layer, const lv_area_t &area, const Pose &p, const Pal
     draw_eyes(pen, p, look, b, c);
     draw_mouth(pen, p, look, b, c);
     draw_extras(pen, p, b, c);
+}
+
+// ---- features on the soft themes' ball ---------------------------------------
+
+namespace {
+
+constexpr uint32_t kOrbInk = 0xFFFFFF, kOrbShade = 0x4A3FA8, kOrbPink = 0xFF9CC8, kOrbTear = 0xCDEBFF;
+constexpr int kOrbEyeY = 56, kOrbEyeLx = 39, kOrbEyeRx = 73, kOrbMouthY = 80;
+
+void orb_eye(Pen &pen, int cx, int cy, int w, int h, int open) {
+    const int eh = std::max(3, h * open / 100);
+    pen.rect(cx - w / 2, cy - eh / 2, w, eh, kOrbInk, std::min(w, eh) / 2);
+}
+
+void orb_smile_eye(Pen &pen, int cx, int cy) { pen.arc(cx, cy + 6, 10, 5, 205, 335, kOrbInk); }
+
+void orb_eyes(Pen &pen, const Pose &p, const Look &look) {
+    const bool listening = p.activity == Activity::Listening;
+    const int w = listening ? 14 : 11, h = listening ? 28 : 22;
+    const int y = kOrbEyeY + p.gaze_y, l = kOrbEyeLx + p.gaze_x, r = kOrbEyeRx + p.gaze_x;
+    switch (look.eyes) {
+    case Eyes::Open: orb_eye(pen, l, y, w, h, p.open); orb_eye(pen, r, y, w, h, p.open); break;
+    case Eyes::Happy: orb_smile_eye(pen, l, y); orb_smile_eye(pen, r, y); break;
+    case Eyes::Closed:
+        pen.arc(l, y - 4, 8, 4, 25, 155, kOrbInk);
+        pen.arc(r, y - 4, 8, 4, 25, 155, kOrbInk);
+        break;
+    case Eyes::Round: orb_eye(pen, l, y, 19, 19, p.open); orb_eye(pen, r, y, 19, 19, p.open); break;
+    case Eyes::Heart: {
+        const int s = (p.phase & 7) < 2 ? 1 : 0;
+        heart(pen, l, y, s, kOrbInk, kOrbPink);
+        heart(pen, r, y, s, kOrbInk, kOrbPink);
+        break;
+    }
+    // Brows carry the feeling: an eyelid would need the ball's colour behind it.
+    case Eyes::Sad:
+    case Eyes::Angry: {
+        const int outer = look.eyes == Eyes::Sad ? 3 : -3;
+        orb_eye(pen, l, y + 4, 11, 15, p.open);
+        orb_eye(pen, r, y + 4, 11, 15, p.open);
+        pen.line(l - 8, y - 12 + outer, l + 7, y - 12 - outer, 4, kOrbInk);
+        pen.line(r - 7, y - 12 - outer, r + 8, y - 12 + outer, 4, kOrbInk);
+        break;
+    }
+    case Eyes::Sleepy:
+        pen.rect(l - 9, y + 1, 18, 4, kOrbInk, 2);
+        pen.rect(r - 9, y + 1, 18, 4, kOrbInk, 2);
+        break;
+    case Eyes::Wink: orb_eye(pen, l, y, w, h, p.open); orb_smile_eye(pen, r, y); break;
+    case Eyes::Shades:
+        pen.rect(l - 14, y - 8, 29, 17, kOrbShade, 7);
+        pen.rect(r - 14, y - 8, 29, 17, kOrbShade, 7);
+        pen.rect(l + 10, y - 6, r - l - 20, 4, kOrbShade);
+        pen.line(l - 6, y - 3, l - 1, y - 3, 2, kOrbInk, LV_OPA_80);
+        pen.line(r - 6, y - 3, r - 1, y - 3, 2, kOrbInk, LV_OPA_80);
+        break;
+    case Eyes::Squint:
+        orb_eye(pen, l, y, w, h, p.open);
+        orb_eye(pen, r, y + 4, 11, 11, 100);
+        pen.rect(r - 8, y - 9, 17, 4, kOrbInk, 2);
+        break;
+    }
+    if (look.tears) {
+        const int fall = (p.phase & 7) * 2;
+        pen.rect(l - 3, y + 13 + fall, 5, 8, kOrbTear, 3);
+        pen.rect(r - 1, y + 13 + ((fall + 6) & 15), 5, 8, kOrbTear, 3);
+    }
+}
+
+// A resting ball shows only its eyes; a mouth appears with speech and feeling.
+void orb_mouth(Pen &pen, const Pose &p, const Look &look) {
+    const int x = kOrbSize / 2 + p.gaze_x / 2, y = kOrbMouthY + p.gaze_y / 2;
+    switch (look.mouth) {
+    case Mouth::Talk: {
+        const int h = clamp(p.mouth, 3, 11);
+        pen.rect(x - 7, y - h / 2, 14, h, kOrbInk, h / 2);
+        break;
+    }
+    case Mouth::Laugh:
+        pen.rect(x - 10, y - 4, 20, 12, kOrbInk, 6);
+        pen.rect(x - 10, y - 4, 20, 5, kOrbInk, 1);
+        break;
+    case Mouth::Grin:  pen.arc(x, y - 8, 11, 4, 25, 155, kOrbInk); break;
+    case Mouth::Frown: pen.arc(x, y + 8, 8, 4, 215, 325, kOrbInk); break;
+    case Mouth::Smirk: pen.arc(x + 2, y - 6, 8, 4, 15, 95, kOrbInk); break;
+    case Mouth::Wavy:
+        for (int i = 0; i < 4; ++i)
+            pen.line(x - 8 + i * 4, y + (i & 1 ? 2 : -2), x - 4 + i * 4, y + (i & 1 ? -2 : 2), 3, kOrbInk);
+        break;
+    case Mouth::O:
+        if (p.mood == Mood::Surprised) pen.rect(x - 5, y - 6, 10, 12, kOrbInk, 5);
+        break;
+    case Mouth::Smile: case Mouth::Flat: case Mouth::Tiny: break;
+    }
+}
+
+bool orb_has_extras(Activity a) {
+    return a == Activity::Thinking || a == Activity::Offline || a == Activity::Error;
+}
+
+}  // namespace
+
+void draw_orb(lv_layer_t *layer, const lv_area_t &area, const Pose &p) {
+    Pen pen{layer, area.x1, area.y1};
+    const Look look = look_for(p);
+    if (look.blush > 1) {
+        pen.rect(17, 72, 16, 8, kOrbPink, 4, LV_OPA_80);
+        pen.rect(79, 72, 16, 8, kOrbPink, 4, LV_OPA_80);
+    }
+    orb_eyes(pen, p, look);
+    orb_mouth(pen, p, look);
+    // Three dots light up in turn while thinking; they stay on the ball.
+    if (p.activity == Activity::Thinking)
+        for (int i = 0; i < 3; ++i)
+            pen.rect(43 + i * 10, 84, 6, 6, kOrbInk, 3, ((p.phase >> 1) % 3) == i ? LV_OPA_COVER : LV_OPA_40);
+    if (p.activity == Activity::Offline) {
+        draw_letter_z(pen, 78, 28 - (p.phase >> 2), 7, kOrbInk, LV_OPA_80);
+        draw_letter_z(pen, 88, 18 - (p.phase >> 3), 5, kOrbInk, LV_OPA_60);
+    }
+    if (p.activity == Activity::Error) {
+        const int slide = (p.phase & 7) / 2;
+        pen.tri(90, 28 + slide, 86, 36 + slide, 94, 36 + slide, kOrbTear);
+        pen.rect(86, 32 + slide, 9, 9, kOrbTear, 5);
+    }
+}
+
+lv_area_t orb_change(const lv_area_t &area, const Pose &was, const Pose &now) {
+    Pose a = was;
+    a.bob = now.bob;
+    if (a.same_face(now)) return {0, 0, -1, -1};
+    if (was.activity != now.activity || was.mood != now.mood || orb_has_extras(now.activity) ||
+        look_for(now).tears) return area;
+    // Eyes and mouth with the largest glance.
+    return {area.x1 + 16, area.y1 + 34, area.x1 + 95, area.y1 + 92};
 }
 
 void draw_mini(lv_layer_t *layer, const lv_area_t &area, const Pose &p, const Palette &c, uint32_t frame) {

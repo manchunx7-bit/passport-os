@@ -2,6 +2,7 @@
 #include "launcher/timer_resume.h"
 #include "launcher/app_registry.h"
 #include "launcher/ok_gesture.h"
+#include "launcher/wifi_picker.h"
 #include "boot_chime.h"
 #include "ui_sfx.h"
 #include "boot_splash.h"
@@ -141,7 +142,7 @@ static void button_task(void *arg) {
     };
     const auto gesture_post = [&](const KeyMessage &msg) {
         ok_gesture.event(msg.button, msg.event, msg.mv, esp_timer_get_time(),
-                         app_registry_get_active(), emit);
+                         app_registry_get_active(), emit, wifi_picker_typing());
     };
 
     // A key still held from the power-on gesture is not input.

@@ -27,8 +27,10 @@
 #define WIFI_CONNECTED_BIT BIT0
 #define WIFI_FAIL_BIT      BIT1
 
+#if WIFI_CONNECT_BUILTIN_PORTAL
 extern const char index_html_start[] asm("_binary_wifi_configuration_html_start");
 extern const char done_html_start[] asm("_binary_wifi_configuration_done_html_start");
+#endif
 
 WifiConfigurationAp::WifiConfigurationAp()
 {
@@ -96,7 +98,11 @@ void WifiConfigurationAp::Start(bool external_portal, bool device_only)
         ESP_ERROR_CHECK(esp_wifi_start());
     } else {
         StartAccessPoint();
+#if WIFI_CONNECT_BUILTIN_PORTAL
         if (!external_portal) StartWebServer();
+#else
+        if (!external_portal) ESP_LOGE(TAG, "Built without the web portal (WIFI_CONNECT_BUILTIN_PORTAL)");
+#endif
     }
     
     // Setup periodic WiFi scan timer before triggering scan to prevent null timer race condition
@@ -252,6 +258,7 @@ void WifiConfigurationAp::StartAccessPoint()
     }
 }
 
+#if WIFI_CONNECT_BUILTIN_PORTAL
 void WifiConfigurationAp::StartWebServer()
 {
     // Start the web server
@@ -705,6 +712,7 @@ void WifiConfigurationAp::StartWebServer()
 
     ESP_LOGI(TAG, "Web server started");
 }
+#endif // WIFI_CONNECT_BUILTIN_PORTAL
 
 bool WifiConfigurationAp::ConnectToWifi(const std::string &ssid, const std::string &password, bool keep_connected)
 {

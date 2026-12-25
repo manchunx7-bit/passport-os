@@ -12,6 +12,7 @@ if [ "$(uname -s)" = Darwin ]; then gc_link=(-Wl,-dead_strip); fi
 python3 tests/test_voice_memory.py
 python3 tests/test_build_scripts.py
 python3 tests/test_xiaozhi_face_power.py
+python3 tests/test_cassette_hub.py
 python3 tests/check_digit_font.py
 python3 tests/check_title_glyphs.py
 python3 tests/check_launcher_apps.py
@@ -74,7 +75,8 @@ python3 tests/test_esp_tls_connect.py
     -fsanitize=address,undefined -g -Itests/pomodoro_mocks -Imain -Imain/fonts \
     tests/test_pomodoro_app.cc "$test_dir/pomodoro-core.o" -o "$test_dir/pomodoro-app"
 "$test_dir/pomodoro-app"
-"${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror -Imain \
+"${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -g \
+    -Itests/wifi_picker_mocks -Imain \
     tests/test_wifi_keyboard.cc -o "$test_dir/wifi-keyboard"
 "$test_dir/wifi-keyboard"
 "${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror -Wno-sign-compare \
@@ -91,6 +93,9 @@ node tests/test_portrait_pixels.js
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -g \
     -Imain tests/test_portrait_styles.c main/ui/ui_portrait.c -o "$test_dir/portrait-styles"
 "$test_dir/portrait-styles"
+"${CC:-cc}" -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -g \
+    -Imain tests/test_ui_soft.c main/ui/ui_soft_fill.c -lm -o "$test_dir/ui-soft"
+"$test_dir/ui-soft"
 python3 tests/test_card_gallery.py
 python3 tests/test_avatar_upload.py
 "${CC:-cc}" -std=c11 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -Wno-unused-variable \
@@ -115,6 +120,9 @@ python3 tests/test_radio_source.py
 python3 tests/test_radio_output.py
 python3 tests/test_episode_bookmark.py
 python3 tests/test_episode_wifi.py
+python3 tests/test_podcast_continue.py
+python3 tests/test_daily_rotation.py
+python3 tests/test_no_audio_label.py
 "${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror -pthread \
     -fsanitize=address,undefined -g -Imain tests/test_radio_stream_buffer.cc -o "$test_dir/radio-buffer"
 "$test_dir/radio-buffer"
@@ -143,6 +151,7 @@ python3 tests/test_muse_queue.py
 python3 tests/test_bsp_audio_profiles.py
 python3 tests/test_memory_telemetry.py
 python3 tests/test_radio_lifecycle.py
+python3 tests/test_radio_recovery.py
 python3 tests/test_home_portrait_lifecycle.py
 python3 tests/test_voice_startup.py
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -g \

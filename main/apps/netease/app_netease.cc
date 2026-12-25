@@ -1018,6 +1018,12 @@ bool qq_advance(int first = -1) {
         if (const char *error = qq_direct::resolve(item.id, model().qq_url, sizeof(model().qq_url), s_lyrics,
                                                    qq_cancelled, &seconds)) {
             ESP_LOGW(kTag, "QQ next skipped: %s", error);
+            if (!std::strcmp(error, qq_catalog::kConnectFailed)) {
+                // Wi-Fi without internet: the song is fine, so keep it and wait
+                // instead of marking the whole page played within a second.
+                q->played = static_cast<uint16_t>(q->played & ~(1u << i));
+                nap(2000, true);
+            }
             continue;
         }
         Guard g;
@@ -1125,6 +1131,13 @@ void play_qq_session() {
             xQueueReceive(s_queue, &c, 0);
             s_interrupt.store(false);
             s_sleep_due.store(false, std::memory_order_release);  // a timer that fired while paused is moot
+            // The song finished but the next one could not be prepared: OK retries
+            // that, it does not replay the finished song.
+            if (model().ended && s_qq_queue && s_qq_queue->page) {
+                if (!qq_advance()) continue;
+                offset = total = 0;
+                break;
+            }
             // A failed refresh or advance leaves no link: get one before playing, else keep waiting.
             if (model().qq_url[0] || qq_refresh_url()) break;
             if (qq_advance()) {

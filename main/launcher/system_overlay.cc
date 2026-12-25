@@ -6,6 +6,8 @@
 #include "ui_pixel.h"
 #include "app_locale.h"
 
+#include <atomic>
+
 namespace {
 
 lv_obj_t *s_card;
@@ -13,6 +15,7 @@ lv_obj_t *s_label;
 lv_timer_t *s_timer;
 lv_obj_t *s_mic_badge = nullptr;
 lv_obj_t *s_mic_lbl = nullptr;
+std::atomic<uint32_t> s_serial{0};
 
 void delete_card() {
     if (s_timer) { lv_timer_delete(s_timer); s_timer = nullptr; }
@@ -20,6 +23,8 @@ void delete_card() {
 }
 
 }  // namespace
+
+uint32_t system_overlay_serial(void) { return s_serial.load(); }
 
 void system_overlay_show(const char *text, uint32_t ms) {
     if (!bsp_lvgl_lock(500)) return;
@@ -42,6 +47,7 @@ void system_overlay_show(const char *text, uint32_t ms) {
         lv_obj_set_style_text_line_space(s_label, 6, 0);
     }
     lv_label_set_text(s_label, text);
+    ++s_serial;
     if (s_timer) { lv_timer_delete(s_timer); s_timer = nullptr; }
     if (ms) {
         s_timer = lv_timer_create([](lv_timer_t *) { delete_card(); }, ms, nullptr);
@@ -68,6 +74,7 @@ bool system_overlay_mic_badge(bool active, bool hw_ptt) {
         return true;
     }
     if (!s_mic_badge) {
+        ++s_serial;
         s_mic_badge = lv_obj_create(lv_layer_top());
         lv_obj_remove_flag(s_mic_badge, LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_set_size(s_mic_badge, LV_SIZE_CONTENT, 24);

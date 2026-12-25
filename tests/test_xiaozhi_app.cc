@@ -272,6 +272,12 @@ int main() {
      proto().Stop();s_connect_failures=1;mock_on_wait=[] {if(mock_pending_task) mock_run_task();};
      do_connect();mock_on_wait={};
      assert(mock_task_creations==otas+1&&connection_starts==starts+2&&s_cfg_valid&&!s_cfg_carried);
+     // An old config is still tried first; only a failure with it refetches.
+     mock_time+=kOtaRefreshMs+1;proto().Stop();do_connect();
+     assert(mock_task_creations==otas+1&&connection_starts==starts+3);
+     proto().Stop();s_connect_failures=1;mock_on_wait=[] {if(mock_pending_task) mock_run_task();};
+     do_connect();mock_on_wait={};
+     assert(mock_task_creations==otas+2&&connection_starts==starts+4&&s_cfg_valid);
      do_stop_app();assert(s_cfg_carried);}
     s_control_running=false;s_app_active=true;xQueueReset(s_cmd_q);
 

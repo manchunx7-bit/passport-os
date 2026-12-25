@@ -33,7 +33,7 @@ void radio_ui_show_config(const char *ssid, const char *url);
 void radio_ui_show_wifi_list(const WifiNetworkView *networks, std::size_t count,
                              std::size_t selected, bool scanning,
                              const char *setup_ap_ssid, bool can_cancel = false);
-void radio_ui_show_wifi_keyboard(const char *ssid, std::size_t password_length,
+void radio_ui_show_wifi_keyboard(const char *ssid, const char *password, std::size_t password_length,
                                  WifiKeyboardPage page, std::size_t selected,
                                  const char *status = nullptr);
 void radio_ui_show_wifi_connecting(const char *ssid, const char *detail);

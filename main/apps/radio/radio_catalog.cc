@@ -443,7 +443,8 @@ void query_directory(const DirectoryServers &servers, const RadioLocation &locat
 
 std::size_t discover_for_location(RadioStation *stations, std::size_t capacity,
                                  RadioLocation *location, RadioCatalogCancelled stop,
-                                 const char *voice_station = nullptr) {
+                                 const char *voice_station = nullptr,
+                                 std::size_t *from_directory = nullptr) {
     if (cancelled(stop)) return 0;
     const CityTranslation *city = find_city(location->search_city[0] ? location->search_city : location->city,
                                             location->region);
@@ -486,6 +487,7 @@ std::size_t discover_for_location(RadioStation *stations, std::size_t capacity,
                         stations, capacity, count, stop);
     }
     if (cancelled(stop)) return 0;
+    if (from_directory) *from_directory = count;
     // Keep the verified national station selectable even in a full local directory.
     size_t national = 0;
     while (national < count && !std::strstr(stations[national].name, kChinaVoice.name) &&
@@ -610,9 +612,13 @@ std::size_t radio_catalog_discover_location(const RadioLocation &preferred,
         return std::min(capacity, s_catalog_cache.count);
     }
 #endif
-    const std::size_t found = discover_for_location(stations, capacity, location, stop, voice_station);
+    std::size_t from_directory = 0;
+    const std::size_t found = discover_for_location(stations, capacity, location, stop, voice_station,
+                                                    &from_directory);
 #ifdef ESP_PLATFORM
-    if (found > 0 && !cancelled(stop) &&
+    // Presets alone mean every directory lookup failed (offline, DNS, replica
+    // outage): show them, but do not pin that list for the 30-minute TTL.
+    if (found > 0 && from_directory > 0 && !cancelled(stop) &&
         (!voice_station || !voice_station[0] || found >= CatalogCache::kMaxStations)) {
         s_catalog_cache.save(want, *location, stations, found);
     }

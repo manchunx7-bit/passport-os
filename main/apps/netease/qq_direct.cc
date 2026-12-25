@@ -467,7 +467,7 @@ const char *call(Session &s, const char *module, const char *method, const char 
     if (len < 0 || len >= int(sizeof s.post))
         return PASSPORT_TR("请求过长", "請求過長");
     if (!request(s, Catalog, cancel))
-        return PASSPORT_TR("连接 QQ 音乐失败，请重试", "連線 QQ 音樂失敗，請重試");
+        return qq_catalog::kConnectFailed;
     ESP_LOGI("qq_direct", "%s code=%d", method, s.response.code);
     switch (s.response.code) {
     case 0:
@@ -556,7 +556,7 @@ const char *fetch(Kind kind, const char *id, unsigned page, Page &out, Cancelled
         snprintf(x->url, sizeof x->url, "http://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?format=json&key=%s",
                  key);
         if (!request(*x, Search, cancel))
-            return PASSPORT_TR("连接 QQ 音乐失败，请重试", "連線 QQ 音樂失敗，請重試");
+            return qq_catalog::kConnectFailed;
         ESP_LOGI("qq_direct", "search code=%d rows=%u", r.code, unsigned(out.count));
         if (r.code)
             return PASSPORT_TR("QQ 音乐暂时不可用", "QQ 音樂暫時無法使用");
