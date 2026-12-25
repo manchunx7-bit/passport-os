@@ -159,8 +159,8 @@ void refresh() {
             ui_pixel_label_set_text(detail_repeat, repeat_name(r.repeat.days));
             ui_pixel_label_set_text(detail_body, r.title);
             set_visible(detail_card, true);
-            const char *action = deleting ? PASSPORT_TR("确定删除 · 上键取消", "確定刪除 · 上鍵取消") : detail_done ? PASSPORT_TR("确定返回列表 · 下键删除", "確定返回列表 · 下鍵刪除") :
-                                 r.repeat.days ? PASSPORT_TR("确定完成本次 · 下键删除", "確定完成本次 · 下鍵刪除") : PASSPORT_TR("确定标记完成 · 下键删除", "確定標記完成 · 下鍵刪除");
+            const char *action = deleting ? PASSPORT_TR("确定删除 · 上键取消", "確定刪除 · 上鍵取消") : detail_done ? PASSPORT_TR("确定返回列表 · 长按下键删除", "確定返回列表 · 長按下鍵刪除") :
+                                 r.repeat.days ? PASSPORT_TR("确定完成本次 · 长按下键删除", "確定完成本次 · 長按下鍵刪除") : PASSPORT_TR("确定标记完成 · 长按下键删除", "確定標記完成 · 長按下鍵刪除");
             set_footer(error_text ? error_text : action, error_text ? action : PASSPORT_TR("长按确定返回列表", "長按確定返回列表"));
             return;
         }
@@ -343,18 +343,24 @@ bool back() {
 }
 
 void key(uint8_t btn, app_btn_event_t event, uint16_t) {
-    if (event != BTN_EVT_CLICK || !bsp_lvgl_lock(500)) return;
+    if ((event != BTN_EVT_CLICK && event != BTN_EVT_LONG) || !bsp_lvgl_lock(500)) return;
     const bool open_voice = rows && !count && !detail_id && btn == BSP_BTN_OK;
-    const bool erase = deleting;
     const int64_t expected_due = detail_due;
     uint32_t update_id = 0;
+    bool erase = false;
     error_text = nullptr;
     if (detail_id) {
-        if (btn == BSP_BTN_OK) {
-            if (erase || !detail_done) update_id = detail_id;
+        if (event == BTN_EVT_LONG) {
+            // 与文字清单一致:长按下键才进入删除确认,单击上下只做导航/取消
+            if (btn == BSP_BTN_DOWN) deleting = true;
+            else if (btn == BSP_BTN_UP) deleting = false;
+        } else if (btn == BSP_BTN_OK) {
+            if (deleting) { erase = true; update_id = detail_id; }
+            else if (!detail_done) update_id = detail_id;
             else detail_id = 0;
-        } else if (btn == BSP_BTN_DOWN) deleting = true;
-        else if (btn == BSP_BTN_UP) deleting = false;
+        } else if (btn == BSP_BTN_UP && deleting) {
+            deleting = false;
+        }
     } else if (count) {
         if (btn == BSP_BTN_OK) detail_id = rows[selected].id;
         else if (btn == BSP_BTN_DOWN) selected = (selected + 1) % count;

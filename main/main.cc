@@ -154,14 +154,19 @@ static void button_task(void *arg) {
             last_mv = static_cast<uint16_t>(mv);
         }
 
+        // 熄屏时采样周期放宽到 50ms 省电,去抖要求同步降到 2 样本:
+        // 否则 50ms×3=150ms 会吞掉 80-100ms 的唤醒短按(见下方 vTaskDelay 注释)。
+        const bool screen_on = app_registry_screen_is_on();
+        const uint8_t need_samples = screen_on ? 3 : 2;
+
         if (current == candidate) {
-            if (samples < 3) ++samples;
+            if (samples < need_samples) ++samples;
         } else {
             candidate = current;
             samples = 1;
         }
 
-        if (samples >= 3 && candidate != stable) {
+        if (samples >= need_samples && candidate != stable) {
             const int previous = stable;
             stable = candidate;
             ESP_LOGD(TAG, "Key Transition: stable=%d (prev=%d), mv=%u", stable, previous, last_mv);
@@ -203,11 +208,13 @@ static void button_task(void *arg) {
             power_stage = 0;
         }
 
-        // Hold OK: 2 s shows "keep holding", 5 s powers off. The 0.8 s long
-        // press has already gone back one level by then, which is harmless.
+        // Hold OK: 2 s 提示, 3.5 s 进入待机(关屏,提醒照响)。不再提供真关机,
+        // 只有电量耗尽时走 power_hold(3) 的 deep sleep。
+        // 0.8 s 的长按这时已经返回过一级了,属原有行为。
         if (stable == BSP_BTN_OK && power_stage < 2) {
             const TickType_t held = xTaskGetTickCount() - pressed_at;
-            const uint8_t stage = held >= pdMS_TO_TICKS(5000) ? 2 : held >= pdMS_TO_TICKS(2000) ? 1 : 0;
+            const uint8_t stage = held >= pdMS_TO_TICKS(3500) ? 2
+                                : held >= pdMS_TO_TICKS(2000) ? 1 : 0;
             if (stage > power_stage) {
                 power_stage = stage;
                 key_post({kPowerCommand, BTN_EVT_CLICK, stage});
@@ -228,11 +235,12 @@ static void button_task(void *arg) {
 
         ok_gesture.poll(esp_timer_get_time(), app_registry_get_active(), emit);
 
-        // Blank, untouched screen: 25 scans/s. Two quick confirmation samples
-        // keep the nominal worst-case press latency at 40 + 10 + 10 ms.
-        const bool idle = stable < 0 && candidate < 0 && !ok_gesture.pending() &&
-                          !app_registry_screen_is_on();
-        vTaskDelay(pdMS_TO_TICKS(candidate != stable ? 10 : idle ? 40 : 20));
+        // 熄屏待机且完全无按键活动 → 50ms 采样(每秒 20 次唤醒,比 20ms 少 30 次);
+        // 一旦有按键电平或屏幕亮起 → 立刻回到 20ms,保证 80-100ms 的短按不丢。
+        // 注意别把熄屏态也统一降到 50ms:那样 50ms×3 样本会漏唤醒短按。
+        const bool confirming_edge = candidate != stable && screen_on;
+        const bool idle_blank = !screen_on && current < 0 && stable < 0 && !ok_gesture.pending();
+        vTaskDelay(pdMS_TO_TICKS(confirming_edge ? 10 : (idle_blank ? 50 : 20)));
     }
 }
 

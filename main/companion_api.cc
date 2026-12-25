@@ -690,6 +690,69 @@ void handle_lists_get(const cJSON *root, const cJSON *id_item,
     send_json_reply(peer, peer_len, rep);
 }
 
+// 新建清单。Studio 之前只能往"桌面清单"里加条目,清单标题写死在 list_item_add
+// 的兜底分支里;这里把 lists::create 的能力暴露出来,支持自定义标题 + 可选初始条目。
+void handle_list_create(const cJSON *root, const cJSON *id_item,
+                        const struct sockaddr_in &peer, socklen_t peer_len) {
+    const cJSON *title = cJSON_GetObjectItemCaseSensitive(root, "title");
+    if (!cJSON_IsString(title) || !title->valuestring || !title->valuestring[0]) {
+        send_json_reply(peer, peer_len, make_reply_base(id_item, false, "bad_title"));
+        return;
+    }
+    const char *seq[lists::kItems] = {};
+    size_t count = 0;
+    const cJSON *items = cJSON_GetObjectItemCaseSensitive(root, "items");
+    if (cJSON_IsArray(items)) {
+        const cJSON *it = nullptr;
+        cJSON_ArrayForEach(it, items) {
+            if (count >= lists::kItems) break;
+            if (cJSON_IsString(it) && it->valuestring && it->valuestring[0]) {
+                seq[count++] = it->valuestring;
+            }
+        }
+    }
+    uint32_t list_id = 0;
+    const char *err = nullptr;
+    if (!lists::create(title->valuestring, count ? seq : nullptr, count, &list_id, &err) || !list_id) {
+        send_json_reply(peer, peer_len, make_reply_base(id_item, false, err ? err : "create_failed"));
+        return;
+    }
+    cJSON *rep = make_reply_base(id_item, true, nullptr);
+    if (rep) {
+        cJSON_AddNumberToObject(rep, "list_id", list_id);
+        cJSON_AddNumberToObject(rep, "rev", lists::revision());
+    }
+    send_json_reply(peer, peer_len, rep);
+}
+
+// 删除清单。先读一次拿 revision,modify 用它挡住"读完又被改过"的旧删除。
+void handle_list_delete(const cJSON *root, const cJSON *id_item,
+                        const struct sockaddr_in &peer, socklen_t peer_len) {
+    const cJSON *lid = cJSON_GetObjectItemCaseSensitive(root, "list_id");
+    if (!cJSON_IsNumber(lid) || lid->valueint <= 0) {
+        send_json_reply(peer, peer_len, make_reply_base(id_item, false, "bad_id"));
+        return;
+    }
+    const uint32_t list_id = static_cast<uint32_t>(lid->valueint);
+    std::unique_ptr<lists::List> detail(new (std::nothrow) lists::List{});
+    if (!detail) {
+        send_json_reply(peer, peer_len, make_reply_base(id_item, false, "oom"));
+        return;
+    }
+    const char *err = nullptr;
+    if (!lists::read(list_id, detail.get(), &err)) {
+        send_json_reply(peer, peer_len, make_reply_base(id_item, false, err ? err : "not_found"));
+        return;
+    }
+    if (!lists::modify(list_id, detail->revision, lists::Action::Delete, 0, nullptr, -1, nullptr, 0, &err)) {
+        send_json_reply(peer, peer_len, make_reply_base(id_item, false, err ? err : "delete_failed"));
+        return;
+    }
+    cJSON *rep = make_reply_base(id_item, true, nullptr);
+    if (rep) cJSON_AddNumberToObject(rep, "rev", lists::revision());
+    send_json_reply(peer, peer_len, rep);
+}
+
 void handle_list_item_op(const char *op, const cJSON *root, const cJSON *id_item,
                          const struct sockaddr_in &peer, socklen_t peer_len) {
     const cJSON *lid = cJSON_GetObjectItemCaseSensitive(root, "list_id");
@@ -867,7 +930,11 @@ void handle_screen_capture(const cJSON *root, const cJSON *id_item,
 
     constexpr int32_t kW = 240;
     constexpr int32_t kH = 320;
-    const int32_t band_rows = audio_workspace::owner.load() == audio_workspace::Owner::None ? 8 : 4;
+    // 20 行一条带(240*20*2=9600B):抓帧只需拿 16 次 LVGL 锁,而 8 行要拿 40 次。
+    // 小智界面有 50ms 周期的人脸动画,锁释放窗口很窄,次数越多整体失败率越高
+    // ——原先 8 行时在小智下几乎必然在中途抢锁超时而一个包都发不出。
+    const int32_t band_rows =
+        audio_workspace::owner.load() == audio_workspace::Owner::None ? 20 : 8;
     constexpr int32_t kPktRows = 2;
     constexpr size_t kRowBytes = kW * 2;
     constexpr size_t kStripBytes = kRowBytes * kPktRows; // 960 B
@@ -884,6 +951,15 @@ void handle_screen_capture(const cJSON *root, const cJSON *id_item,
     bool ok = true;
     bool yielded = false;
 
+    // 一次拿住 LVGL 锁,连续渲染全部条带。原先每条带单独抢锁,而小智的动画
+    // 定时器周期 50ms、几乎持续占用锁,16 次里必定有几次超时,结果是只发出
+    // 零星几个包(PC 端拿旧帧补齐,画面看起来还是上一屏)。代价是抓帧期间
+    // 界面冻结约 1 秒,截图场景可以接受。
+    if (!bsp_lvgl_lock(pdMS_TO_TICKS(1500))) {
+        send_json_reply(peer, peer_len, make_reply_base(id_item, false, "lvgl_busy"));
+        return;
+    }
+
     for (int32_t y = 0; y < kH; y += band_rows) {
         // A new datagram gets the next turn on the input task. Keep it queued
         // for normal authentication and dispatch after this capture returns.
@@ -895,12 +971,7 @@ void handle_screen_capture(const cJSON *root, const cJSON *id_item,
             yielded = true;
             break;
         }
-        if (!bsp_lvgl_lock(pdMS_TO_TICKS(150))) {
-            ok = false;
-            break;
-        }
         const bool rendered = ui_capture_render_band(y, band_rows, band.get(), &expected_scr);
-        bsp_lvgl_unlock();
         if (!rendered) {
             ok = false;
             break;
@@ -915,8 +986,9 @@ void handle_screen_capture(const cJSON *root, const cJSON *id_item,
             send_raw_udp_paced(pkt.get(), 5 + kStripBytes, peer, peer_len);
             ++sent_packets;
         }
-        vTaskDelay(pdMS_TO_TICKS(5));
+        vTaskDelay(pdMS_TO_TICKS(2));
     }
+    bsp_lvgl_unlock();
 
     cJSON *rep = make_reply_base(id_item, ok && !yielded,
                                      yielded ? "capture_yielded" : (ok ? nullptr : "capture_aborted"));
@@ -1221,6 +1293,10 @@ void handle_json_rpc(const char *json, const struct sockaddr_in &peer, socklen_t
         handle_reminder_change(root, id_item, peer, peer_len);
     } else if (!std::strcmp(op, "lists_get")) {
         handle_lists_get(root, id_item, peer, peer_len);
+    } else if (!std::strcmp(op, "list_create")) {
+        handle_list_create(root, id_item, peer, peer_len);
+    } else if (!std::strcmp(op, "list_delete")) {
+        handle_list_delete(root, id_item, peer, peer_len);
     } else if (!std::strcmp(op, "list_item_add") || !std::strcmp(op, "list_item_set") ||
                !std::strcmp(op, "list_item_remove")) {
         handle_list_item_op(op, root, id_item, peer, peer_len);

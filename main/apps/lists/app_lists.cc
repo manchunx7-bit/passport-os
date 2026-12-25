@@ -23,6 +23,10 @@ struct View {
     List current{};
     size_t count = 0, selected = 0;
     uint32_t list_id = 0, item_id = 0, revision = UINT32_MAX;
+    // 待确认删除的清单 id:下键长按设置,再按确定才真正删除,上键取消。
+    uint32_t confirm_delete = 0;
+    // 同上,但针对清单内的单条事项(条目列表里下键长按)。
+    uint32_t confirm_delete_item = 0;
     bool deleting = false;
 };
 
@@ -203,6 +207,20 @@ void refresh(uint32_t focus_list = 0) {
 
     const size_t count = v.list_id ? v.current.count : v.count;
     if (v.selected >= count) v.selected = count ? count - 1 : 0;
+    if (v.confirm_delete) {
+        bool still_there = false;
+        for (unsigned i = 0; i < v.count; ++i) {
+            if (v.lists[i].id == v.confirm_delete) { still_there = true; break; }
+        }
+        if (!still_there) v.confirm_delete = 0;
+    }
+    if (v.confirm_delete_item) {
+        bool still_there = false;
+        for (unsigned i = 0; i < v.current.count; ++i) {
+            if (v.current.items[i].id == v.confirm_delete_item) { still_there = true; break; }
+        }
+        if (!still_there) v.confirm_delete_item = 0;
+    }
 
     if (v.item_id) {
         Item *item = nullptr;
@@ -221,7 +239,7 @@ void refresh(uint32_t focus_list = 0) {
             ui_pixel_text_color(detail_status, v.deleting ? UI_DANGER : item->done ? UI_SUCCESS : UI_ACCENT);
             ui_pixel_label_set_text(detail_body, item->text);
             set_visible(detail_card, true);
-            set_footer(message ? message : v.deleting ? PASSPORT_TR("确定删除 · 上键取消", "確定刪除 · 上鍵取消") : item->done ? PASSPORT_TR("确定改为待完成 · 下键删除", "確定改為待完成 · 下鍵刪除") : PASSPORT_TR("确定标记完成 · 下键删除", "確定標記完成 · 下鍵刪除"),
+            set_footer(message ? message : v.deleting ? PASSPORT_TR("确定删除 · 上键取消", "確定刪除 · 上鍵取消") : item->done ? PASSPORT_TR("确定改为待完成 · 长按下键删除", "確定改為待完成 · 長按下鍵刪除") : PASSPORT_TR("确定标记完成 · 长按下键删除", "確定標記完成 · 長按下鍵刪除"),
                        message ? "" : PASSPORT_TR("长按确定返回", "長按確定返回"));
             return;
         }
@@ -243,6 +261,17 @@ void refresh(uint32_t focus_list = 0) {
     ui_pixel_label_set_text(heading, v.list_id ? v.current.title : PASSPORT_TR("文字清单", "文字清單"));
     ui_pixel_text_color(heading, UI_ACCENT);
     char cnt_buf[24];
+    if (v.confirm_delete) {
+        const char *target = "这份清单";
+        for (unsigned i = 0; i < v.count; ++i) {
+            if (v.lists[i].id == v.confirm_delete) { target = v.lists[i].title; break; }
+        }
+        ui_pixel_label_set_text(heading, target);
+        ui_pixel_text_color(heading, UI_DANGER);
+    } else {
+        ui_pixel_label_set_text(heading, v.list_id ? v.current.title : "文字清单");
+        ui_pixel_text_color(heading, UI_ACCENT);
+    }
     std::snprintf(cnt_buf, sizeof(cnt_buf), "%u / %u", unsigned(v.selected + 1), unsigned(count));
     ui_pixel_label_set_text(counter, cnt_buf);
 
@@ -269,9 +298,13 @@ void refresh(uint32_t focus_list = 0) {
         const size_t idx = first + i;
         const bool active = idx == v.selected;
         const bool is_item = v.list_id != 0;
+        const bool danger_card =
+            (is_item && v.confirm_delete_item && v.current.items[idx].id == v.confirm_delete_item) ||
+            (!is_item && v.confirm_delete && v.lists[idx].id == v.confirm_delete);
         set_visible(cards[i], true);
         ui_pixel_bg_color(cards[i], active ? UI_SURFACE_ALT : UI_SURFACE);
-        set_border_color(cards[i], active ? (studio ? UI_ACCENT : UI_AMBER) : UI_BORDER);
+        set_border_color(cards[i], danger_card ? UI_DANGER
+                                               : active ? (studio ? UI_ACCENT : UI_AMBER) : UI_BORDER);
 
         set_visible(card_titles[i], !is_item);
         set_visible(card_metas[i], !is_item);
@@ -287,9 +320,14 @@ void refresh(uint32_t focus_list = 0) {
             if (done != card_done[i]) {
                 card_done[i] = done;
                 dirty_card = true;
+                // 完成态用删除线(而不是加符号):文字原样保留,一眼能看出哪几项已完成。
+                lv_obj_set_style_text_decor(card_item_texts[i],
+                                            done ? LV_TEXT_DECOR_STRIKETHROUGH : LV_TEXT_DECOR_NONE, 0);
             }
             ui_pixel_label_set_text(card_item_texts[i], item.text);
-            ui_pixel_text_color(card_item_texts[i], done ? UI_TEXT_DIM : (active ? UI_TEXT : UI_TEXT_DIM));
+            const bool dropping = v.confirm_delete_item && item.id == v.confirm_delete_item;
+            ui_pixel_text_color(card_item_texts[i],
+                                dropping ? UI_DANGER : done ? UI_TEXT_DIM : (active ? UI_TEXT : UI_TEXT_DIM));
         } else {
             const auto &s = v.lists[idx];
             if (s.done != card_done_cnt[i] || s.count != card_total_cnt[i]) {
@@ -314,7 +352,15 @@ void refresh(uint32_t focus_list = 0) {
         scroll_total = static_cast<unsigned>(count);
         if (list_scroll) lv_obj_invalidate(list_scroll);
     }
-    set_footer(message ? message : PASSPORT_TR("上下选择 · 确定查看", "上下選擇 · 確定查看"), PASSPORT_TR("长按确定返回", "長按確定返回"));
+    if (v.list_id) {
+        set_footer(message ? message
+                           : v.confirm_delete_item ? PASSPORT_TR("确定删除这一项？上键取消", "確定刪除這一項？上鍵取消") : PASSPORT_TR("确定=勾选 · 下键长按删除", "確定=勾選 · 下鍵長按刪除"),
+                   message ? "" : v.confirm_delete_item ? PASSPORT_TR("确定=删除", "確定=刪除") : PASSPORT_TR("上下选择 · 长按返回", "上下選擇 · 長按返回"));
+    } else {
+        set_footer(message ? message
+                           : v.confirm_delete ? PASSPORT_TR("确定删除？上键取消", "確定刪除？上鍵取消") : PASSPORT_TR("上下选择 · 确定查看", "上下選擇 · 確定查看"),
+                   message ? "" : v.confirm_delete ? PASSPORT_TR("确定=删除", "確定=刪除") : PASSPORT_TR("下键长按删除 · 长按返回", "下鍵長按刪除 · 長按返回"));
+    }
 }
 
 void start() {
@@ -431,8 +477,8 @@ bool back() {
 }
 
 void key(uint8_t btn, app_btn_event_t event, uint16_t) {
-    if (event != BTN_EVT_CLICK || !bsp_lvgl_lock(500)) return;
-    bool voice = false, change = false;
+    if ((event != BTN_EVT_CLICK && event != BTN_EVT_LONG) || !bsp_lvgl_lock(500)) return;
+    bool voice = false, change = false, drop_list = false;
     uint32_t id = 0, version = 0, item = 0;
     int done = -1;
     Action action = Action::Set;
@@ -440,7 +486,37 @@ void key(uint8_t btn, app_btn_event_t event, uint16_t) {
         auto &v = *view;
         message = nullptr;
         const size_t count = v.list_id ? v.current.count : v.count;
-        if (v.item_id) {
+        if (event == BTN_EVT_LONG) {
+            // 下键长按:清单目录里删整份清单,条目列表里删当前这一项
+            if (btn == BSP_BTN_DOWN && count > 0) {
+                if (v.list_id) v.confirm_delete_item = v.current.items[v.selected].id;
+                else v.confirm_delete = v.lists[v.selected].id;
+            } else if (btn == BSP_BTN_UP) {
+                v.confirm_delete = 0;
+                v.confirm_delete_item = 0;
+            }
+        } else if (v.confirm_delete) {
+            // 确认态:确定=删除,上键取消,其余键忽略
+            if (btn == BSP_BTN_OK) {
+                drop_list = true;
+                id = v.confirm_delete;
+                v.confirm_delete = 0;
+            } else if (btn == BSP_BTN_UP) {
+                v.confirm_delete = 0;
+            }
+        } else if (v.confirm_delete_item) {
+            // 条目删除确认:确定=删掉这一项,上键取消
+            if (btn == BSP_BTN_OK) {
+                change = true;
+                id = v.list_id;
+                version = v.current.revision;
+                item = v.confirm_delete_item;
+                action = Action::Remove;
+                v.confirm_delete_item = 0;
+            } else if (btn == BSP_BTN_UP) {
+                v.confirm_delete_item = 0;
+            }
+        } else if (v.item_id) {
             if (btn == BSP_BTN_OK) {
                 change = true;
                 id = v.list_id;
@@ -455,17 +531,52 @@ void key(uint8_t btn, app_btn_event_t event, uint16_t) {
         } else if (!count) {
             voice = btn == BSP_BTN_OK;
         } else if (btn == BSP_BTN_OK) {
-            if (v.list_id) v.item_id = v.current.items[v.selected].id;
-            else { v.list_id = v.lists[v.selected].id; v.selected = 0; v.revision = UINT32_MAX; }
+            if (v.list_id) {
+                // 直接在列表里勾选/取消勾选,不再进详情层
+                change = true;
+                id = v.list_id;
+                version = v.current.revision;
+                item = v.current.items[v.selected].id;
+                done = !v.current.items[v.selected].done;
+                action = Action::Set;
+            } else {
+                v.list_id = v.lists[v.selected].id;
+                v.selected = 0;
+                v.revision = UINT32_MAX;
+            }
         } else if (btn == BSP_BTN_DOWN) v.selected = (v.selected + 1) % count;
         else if (btn == BSP_BTN_UP) v.selected = (v.selected + count - 1) % count;
     }
     bsp_lvgl_unlock();
     if (voice) { app_registry_switch_to(APP_ID_XIAOZHI); return; }
     const char *error = nullptr;
+    if (drop_list) {
+        // 删除清单要先读一次拿 revision,modify 用它挡住并发改动的旧删除。
+        List *detail = new (std::nothrow) List{};
+        if (!detail) error = "内存不足，请稍后重试";
+        else if (read(id, detail, &error) &&
+                 modify(id, detail->revision, Action::Delete, 0, nullptr, -1, nullptr, 0, &error)) {
+            if (bsp_lvgl_lock(500)) {
+                if (view) view->list_id = 0, view->item_id = 0, view->selected = 0, view->revision = UINT32_MAX;
+                bsp_lvgl_unlock();
+            }
+        }
+        delete detail;
+        if (bsp_lvgl_lock(500)) {
+            if (error) message = error;
+            refresh();
+            bsp_lvgl_unlock();
+        }
+        return;
+    }
     const bool changed = change && modify(id, version, action, item, nullptr, done, nullptr, 0, &error);
     if (bsp_lvgl_lock(500)) {
-        if (changed && view) { view->item_id = 0; view->deleting = false; view->revision = UINT32_MAX; }
+        if (changed && view) {
+            view->item_id = 0;
+            view->deleting = false;
+            view->confirm_delete_item = 0;
+            view->revision = UINT32_MAX;
+        }
         if (error) message = error;
         refresh();
         bsp_lvgl_unlock();

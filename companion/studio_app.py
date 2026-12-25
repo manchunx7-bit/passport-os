@@ -327,7 +327,10 @@ class StudioBackend:
 
     def attach_http_base(self, base_url: str) -> None:
         self.pet.set_page_url(base_url.rstrip("/") + "/pet")
-        if self._start_background:
+        # 桌宠关闭(enabled=false)时不要启动渲染线程:3D 那条路依赖 WebView2,
+        # 本机初始化失败,每次都要白等 4.5s 再回退 2D,纯浪费启动时间。
+        pet_cfg = self.cfg.get("pet") if isinstance(self.cfg.get("pet"), dict) else {}
+        if self._start_background and pet_cfg.get("enabled", True):
             self.pet.start()
 
     def _notify(self, title: str, message: str) -> None:
@@ -1271,15 +1274,28 @@ def create_http_server(
 
             if parsed.path == "/api/tasks/list":
                 act = body.get("action", "add")
-                operations = {"add": "list_item_add", "set": "list_item_set", "remove": "list_item_remove"}
+                operations = {"add": "list_item_add", "set": "list_item_set",
+                              "remove": "list_item_remove", "create": "list_create",
+                              "delete": "list_delete"}
                 if not isinstance(act, str) or act not in operations:
                     self._send_json(400, {"ok": False, "error": "invalid_action"})
                     return
-                params = {k: body[k] for k in ("list_id", "item_id", "text", "done") if k in body}
+                params = {k: body[k] for k in ("list_id", "item_id", "text", "done", "title", "items")
+                          if k in body}
                 res = backend.device.rpc(operations[act], params, retries=1)
                 if res.get("ok"):
                     backend.device.refresh_all()
                 self._send_json(200, res)
+                return
+
+            if parsed.path == "/api/lists/select":
+                # 切换 Studio 正在查看/写入的清单;0 表示回落到固件默认的第一个清单。
+                try:
+                    lid = int(body.get("list_id") or 0)
+                except (TypeError, ValueError):
+                    self._send_json(400, {"ok": False, "error": "bad_list_id"})
+                    return
+                self._send_json(200, backend.device.select_list(lid))
                 return
 
             if parsed.path == "/api/tasks/pomodoro":
@@ -1488,7 +1504,12 @@ def run_desktop_app(port: int = 0, browser_only: bool = False, headless_check: b
     url = f"http://127.0.0.1:{actual_port}/"
     srv_thread = threading.Thread(target=server.serve_forever, name="studio-http", daemon=True)
     srv_thread.start()
-    backend.attach_http_base(url)
+    if browser_only:
+        # 浏览器模式没有托盘/桌宠入口,不启动桌宠线程:3D 那条路依赖 WebView2
+        # (本机初始化失败),2D 回退也不可见,起了只会白耗 CPU 和 4.5s 等待。
+        backend.pet.set_page_url(url.rstrip("/") + "/pet")
+    else:
+        backend.attach_http_base(url)
 
     if headless_check:
         import urllib.request
@@ -1511,11 +1532,48 @@ def run_desktop_app(port: int = 0, browser_only: bool = False, headless_check: b
         backend.updates.start()
         print(f"AI Passport Studio 已在浏览器模式运行: {url}")
         webbrowser.open(url)
+
+        # 浏览器模式也给个右下角托盘图标:点一下打开 Studio,右键可静音/退出。
+        # 不显示桌宠相关菜单(用户已关掉桌宠,且 3D 那条路依赖本机不可用的 WebView2)。
+        stop_event = threading.Event()
+        tray_icon = None
         try:
-            while True:
-                time.sleep(0.5)
+            import pystray
+
+            def _tray_open(icon, item):
+                webbrowser.open(url)
+
+            def _tray_mute(icon, item):
+                result = backend.set_speaker()
+                if not result.get("ok"):
+                    backend._notify("扬声器", "设备未确认，请在 Studio 总览查看连接状态")
+
+            def _tray_quit(icon, item):
+                icon.stop()
+                stop_event.set()
+
+            tray_menu = pystray.Menu(
+                pystray.MenuItem("打开 AI Passport Studio", _tray_open, default=True),
+                pystray.MenuItem("静音 / 取消静音", _tray_mute),
+                pystray.Menu.SEPARATOR,
+                pystray.MenuItem("退出伴侣", _tray_quit),
+            )
+            tray_icon = pystray.Icon("ai-passport-studio", build_tray_icon_image(),
+                                     "AI Passport Studio", tray_menu)
+            threading.Thread(target=tray_icon.run, name="studio-tray", daemon=True).start()
+        except Exception as exc:
+            print(f"托盘图标启动失败，改用命令行退出: {exc}")
+
+        try:
+            while not stop_event.is_set():
+                stop_event.wait(0.5)
         except KeyboardInterrupt:
             pass
+        if tray_icon is not None:
+            try:
+                tray_icon.stop()
+            except Exception:
+                pass
         server.shutdown()
         server.server_close()
         backend.stop()

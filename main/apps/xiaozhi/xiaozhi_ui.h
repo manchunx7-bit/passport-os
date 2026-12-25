@@ -22,6 +22,16 @@ void ui_set_status_text(const std::string &text);      // 自定义状态文案�
 void ui_set_user_text(const std::string &text);        // 用户说的话（替换）
 void ui_set_ai_text(const std::string &text);          // 小智回复（替换）
 void ui_append_ai_text(const std::string &text);       // 小智回复（追加）
+
+// 对话回顾:每轮结束(Speaking→Idle)提交一条,存最近 5 轮在 RAM(断电清空)。
+// 长按上键进入翻看,上下翻页,确定键退出回实时。
+void ui_commit_turn(void);
+// 把本轮新到的一句 AI 文本累计进来。tts 的 sentence_start 是逐句替换语义,
+// 只靠 ui_set_ai_text 的话历史里会只剩最后一句。
+void ui_append_turn_ai(const std::string &text);
+bool ui_history_toggle(void);                          // 返回 true=进入翻看,false=退出/无可翻
+bool ui_history_active(void);
+void ui_history_move(int delta);                       // +1 更早,-1 更新
 void ui_set_hint(const std::string &text);             // 底部按键提示
 void ui_clear_text();
 void ui_set_volume(unsigned percent);
