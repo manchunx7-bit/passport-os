@@ -390,6 +390,7 @@ StreamResult stream_to_phone(RadioSource &source, std::size_t station, uint32_t 
 StreamResult stream_station(std::size_t station, uint32_t generation, RadioSource::LiveCursor &live_cursor) {
     if (!request_still_current(generation, station)) return StreamResult::Failed;
     if (phone_relay::active() && !phone_relay::connected()) {
+        ESP_LOGI(kTag, "Waiting for phone audio; speaker muted");
         report_playback(RadioPlaybackState::Connecting, PASSPORT_TR("等待手机连接", "等待手機連線"));
         struct Wait { uint32_t generation; std::size_t station; } wait{generation, station};
         if (!phone_relay::wait_phone([](void *context) {
@@ -1073,6 +1074,11 @@ void radio_player_set_playing(bool playing) {
 
 bool radio_player_is_playing() {
     return s_wanted_playing.load(std::memory_order_acquire);
+}
+
+bool radio_player_waiting_for_phone() {
+    return !s_finite_stream && s_network_connected.load() && radio_player_is_playing() &&
+           phone_relay::active() && !phone_relay::connected();
 }
 
 bool radio_player_wait_idle(uint32_t timeout_ms) {

@@ -148,6 +148,7 @@ char s_network_detail[64] = PASSPORT_TR("等待网络", "等待網路");
 char s_location_text[48] = "NATIONAL";
 char s_playback_detail[64] = PASSPORT_TR("准备播放", "準備播放");
 RadioPlaybackState s_playback_state = RadioPlaybackState::Stopped;
+bool s_phone_wait_shown = false;
 portMUX_TYPE s_meter_lock = portMUX_INITIALIZER_UNLOCKED;
 uint8_t s_pending_levels[kMeterCount]{};
 uint8_t s_drawn_levels[kMeterCount]{};
@@ -622,6 +623,11 @@ bool showing_playback_detail() {
 // The location row doubles as the explanation while playback is failing or
 // retrying, so "播放失败" never stands without a reason.
 void apply_location() {
+    if (s_location && s_phone_wait_shown) {
+        ui_pixel_label_set_text(s_location, PASSPORT_TR("长按上键切回喇叭", "長按上鍵切回喇叭"));
+        ui_pixel_text_color(s_location, UI_WARNING);
+        return;
+    }
     if (s_location && showing_playback_detail()) {
         ui_pixel_label_set_text(s_location, s_playback_detail);
         ui_pixel_text_color(s_location, s_playback_state == RadioPlaybackState::Error
@@ -651,13 +657,16 @@ void apply_location() {
 
 void apply_playback() {
     if (!s_status || !s_play_icon) return;
-    const char *status=!s_network_connected?PASSPORT_TR("网络未连接", "網路未連線"):s_playback_state==RadioPlaybackState::Playing?"播放中":
+    s_phone_wait_shown = s_network_connected && radio_player_waiting_for_phone();
+    const char *status=!s_network_connected?PASSPORT_TR("网络未连接", "網路未連線"):
+        s_phone_wait_shown ? PASSPORT_TR("等待手机", "等待手機") :
+        s_playback_state==RadioPlaybackState::Playing ? (phone_relay::active() ? PASSPORT_TR("手机播放", "手機播放") : "播放中") :
         s_playback_state==RadioPlaybackState::Connecting?PASSPORT_TR("连接中", "連線中"):s_playback_state==RadioPlaybackState::Buffering?PASSPORT_TR("缓冲中", "緩衝中"):
         s_playback_state==RadioPlaybackState::Reconnecting?PASSPORT_TR("重连中", "重連中"):s_playback_state==RadioPlaybackState::Error?PASSPORT_TR("播放失败", "播放失敗"):PASSPORT_TR("已暂停", "已暫停");
     ui_pixel_label_set_text(s_status,status);
     ui_pixel_text_color(s_status,
         s_playback_state==RadioPlaybackState::Error ? UI_DANGER
-        : !s_network_connected ? UI_WARNING
+        : !s_network_connected || s_phone_wait_shown ? UI_WARNING
         : (ui_theme_is_studio() && s_playback_state==RadioPlaybackState::Playing) ? UI_SUCCESS
         : UI_TEXT_DIM);
     apply_soft_status();
@@ -665,10 +674,13 @@ void apply_playback() {
                          s_playback_state == RadioPlaybackState::Buffering ||
                          s_playback_state == RadioPlaybackState::Connecting ||
                          s_playback_state == RadioPlaybackState::Reconnecting;
-    if (s_main_hint) ui_pixel_label_set_text(s_main_hint, !s_network_connected ? PASSPORT_TR("先用手机完成配网", "先用手機完成配網") : playing
-        ? PASSPORT_TR("上下换台 · 确定暂停", "上下換台 · 確定暫停")
+    if (s_main_hint) ui_pixel_label_set_text(s_main_hint, !s_network_connected ? PASSPORT_TR("先用手机完成配网", "先用手機完成配網")
+        : s_phone_wait_shown ? PASSPORT_TR("上下换台 · 确定暂停", "上下換台 · 確定暫停")
+        : playing ? PASSPORT_TR("上下换台  长按调音  确定暂停", "上下換台  長按調音  確定暫停")
         : s_playback_state == RadioPlaybackState::Error
-            ? PASSPORT_TR("上下换台 · 确定重试", "上下換台 · 確定重試") : PASSPORT_TR("确定播放 · 长按上用耳机", "確定播放 · 長按上用耳機"));
+            ? PASSPORT_TR("上下换台 · 确定重试", "上下換台 · 確定重試")
+        : phone_relay::active() ? PASSPORT_TR("确定播放 · 长按上扫码", "確定播放 · 長按上掃碼")
+        : PASSPORT_TR("确定播放 · 长按上用耳机", "確定播放 · 長按上用耳機"));
     apply_location();
     ui_pixel_label_set_text(s_play_icon, playing ? "II" : ">");
     ui_pixel_text_color(s_play_icon,
@@ -687,7 +699,7 @@ void apply_sleep_timer() {
     if (!s_sleep_timer || !s_status) return;
     const uint32_t seconds=radio_sleep_timer_remaining_seconds(),now=lv_tick_get();
     const bool volume=s_volume_until && (int32_t)(s_volume_until-now)>0;
-    const bool visible=s_network_connected&&s_playback_state!=RadioPlaybackState::Error&&(volume||seconds>0);
+    const bool visible=s_network_connected&&!s_phone_wait_shown&&s_playback_state!=RadioPlaybackState::Error&&(volume||seconds>0);
     lv_obj_set_flag(s_sleep_timer,LV_OBJ_FLAG_HIDDEN,!visible);
     lv_obj_set_flag(s_status,LV_OBJ_FLAG_HIDDEN,visible);
     char value[32];
@@ -761,7 +773,7 @@ void build_soft_main() {
 
     s_meter = soft_part(s_main_group, 26, 241, 188, 18, draw_soft_meter);
     s_main_hint = ui_soft_footer(s_main_group, PASSPORT_TR("上键目录 · 确定播放", "上鍵目錄 · 確定播放"),
-                                 PASSPORT_TR("暂停按上选台 · 长按调音", "暫停按上選台 · 長按調音"));
+                                 PASSPORT_TR("暂停后按上键选台", "暫停後按上鍵選台"));
 }
 
 void forget_soft_parts() {
@@ -851,7 +863,7 @@ void build_main() {
     std::memset(s_drawn_levels, 0, sizeof(s_drawn_levels));
     lv_obj_add_event_cb(s_meter, draw_meter, LV_EVENT_DRAW_MAIN, nullptr);
     s_play_icon=make_label(s_main_group,"",0,0,1,kAmber);lv_obj_add_flag(s_play_icon,LV_OBJ_FLAG_HIDDEN);
-    s_main_hint=ui_pixel_footer(s_main_group,PASSPORT_TR("上键目录 · 确定播放", "上鍵目錄 · 確定播放"),PASSPORT_TR("暂停按上选台 · 长按调音", "暫停按上選台 · 長按調音"),&buddy_font_16);
+    s_main_hint=ui_pixel_footer(s_main_group,PASSPORT_TR("上键目录 · 确定播放", "上鍵目錄 · 確定播放"),PASSPORT_TR("暂停后按上键选台", "暫停後按上鍵選台"),&buddy_font_16);
 
     apply_network();
     apply_station();
@@ -1433,7 +1445,7 @@ void build_phone(const char *url) {
     s_phone_status = make_label(s_main_group, "", 12, 246, 216, UI_TEXT_DIM);
     set_centered(s_phone_status);
     ui_pixel_footer(s_main_group, PASSPORT_TR("上下换台 · 确定返回", "上下換台 · 確定返回"),
-                    PASSPORT_TR("长按上关闭耳机播放", "長按上關閉耳機播放"), &buddy_font_16);
+                    PASSPORT_TR("长按上键切回喇叭", "長按上鍵切回喇叭"), &buddy_font_16);
     apply_phone();
 }
 
@@ -1464,6 +1476,10 @@ void timer_callback(lv_timer_t *timer) {
     const uint32_t now = lv_tick_get();
     if (now - s_clock_tick >= 1000) {
         s_clock_tick = now;
+        // A phone can leave or reconnect without a key event. Also catch up
+        // if a redraw was skipped while another task held the display lock.
+        if (s_page == Page::Main && s_phone_wait_shown != (s_network_connected && radio_player_waiting_for_phone()))
+            apply_playback();
         if (s_clock) {
             // Keep the same timezone and unsynchronized placeholder as Home.
             char text[8];

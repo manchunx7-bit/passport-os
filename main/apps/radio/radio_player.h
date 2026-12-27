@@ -56,6 +56,8 @@ void radio_player_set_network(bool connected);
 void radio_player_toggle();
 void radio_player_set_playing(bool playing);
 bool radio_player_is_playing();
+// Live radio only. Paused playback and station discovery do not wait for audio.
+bool radio_player_waiting_for_phone();
 bool radio_player_wait_idle(uint32_t timeout_ms);
 void radio_player_select_relative(int delta);
 void radio_player_set_station(std::size_t index);

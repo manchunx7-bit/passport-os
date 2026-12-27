@@ -66,6 +66,11 @@ void save_station_name(const char *name) { saved_name = name; }
 void radio_ui_set_station(std::size_t index, std::size_t count, RadioStation) { assert(count == 4); shown_station = index; }
 void radio_ui_set_playback(RadioPlaybackState state, const char *text) { shown_state = state; shown_text = text; }
 bool s_finite_stream = false;
+namespace phone_relay {
+    bool enabled = false, attached = false;
+    bool active() { return enabled; }
+    bool connected() { return attached; }
+}
 std::atomic<RadioPlaybackState> s_episode_state{RadioPlaybackState::Stopped};
 std::atomic<uint32_t> s_episode_offset{0}, s_episode_total{0};
 RadioStation radio_player_station(std::size_t index) {
@@ -80,6 +85,7 @@ std::size_t radio_player_station_count() { return 4; }
         'void report_playback(RadioPlaybackState state, const char *message)',
         'bool request_still_current(uint32_t generation, std::size_t station)',
         'bool radio_player_is_playing()',
+        'bool radio_player_waiting_for_phone()',
         'EpisodePlayback radio_player_episode()',
         'void radio_player_set_network(bool connected)',
         'void radio_player_set_playing(bool playing)',
@@ -123,6 +129,30 @@ std::vector<std::size_t> stations() {
 
 int main() {
     using State = RadioPlaybackState;
+    // The radio's speaker shortcut is available only while the silent
+    // phone route is waiting. Neither a pause nor a Wi-Fi outage opts in.
+    s_network_connected = s_wanted_playing = true;
+    assert(!radio_player_waiting_for_phone());
+    phone_relay::enabled = true;
+    assert(radio_player_waiting_for_phone());
+    radio_player_set_station(1);
+    assert(radio_player_waiting_for_phone());
+    radio_player_set_playing(false);
+    assert(!radio_player_waiting_for_phone());
+    radio_player_set_playing(true);
+    radio_player_set_network(false);
+    assert(!radio_player_waiting_for_phone());
+    radio_player_set_network(true);
+    phone_relay::attached = true;
+    assert(!radio_player_waiting_for_phone());
+    phone_relay::attached = false;
+    assert(radio_player_waiting_for_phone() && phone_relay::active());
+    s_finite_stream = true;
+    assert(!radio_player_waiting_for_phone());
+    s_finite_stream = phone_relay::enabled = false;
+    assert(!radio_player_waiting_for_phone());
+    puts("Radio phone wait: station change, pause, network, attach, detach, speaker and episode PASS");
+
     const Step fail{1, StreamResult::Failed}, brief{5, StreamResult::Played}, longer{30, StreamResult::Played};
 
     // Brief drops back off up to 9.6 s; a longer run starts over at 0.6 s.

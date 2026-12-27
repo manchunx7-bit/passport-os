@@ -482,6 +482,12 @@ void radio_app_on_key(uint8_t btn, app_btn_event_t event, uint16_t mv) {
         else if (event == BTN_EVT_CLICK) radio_player_select_relative(btn == BSP_BTN_UP ? 1 : -1);
         return;
     }
+    // Keep a lost headphone connection private until the listener explicitly
+    // switches back. Stopping the relay releases wait_phone on the same station.
+    if (!busy && event == BTN_EVT_LONG && btn == BSP_BTN_UP && radio_player_waiting_for_phone()) {
+        phone_relay::stop();
+        return;
+    }
     // Volume has no use while paused, so the same gesture opens phone listening.
     if (event == BTN_EVT_LONG && btn == BSP_BTN_UP && !radio_player_is_playing() &&
         !s_catalog_running.load()) {
