@@ -1,4 +1,6 @@
 #include "radio_ui.h"
+#include "radio_national.h"
+#include "radio_presets.h"
 
 #include "radio_display_settings.h"
 #include "radio_sleep_timer.h"
@@ -623,7 +625,10 @@ void apply_location() {
     if (s_location) {
         ui_pixel_text_color(s_location, UI_TEXT_DIM);
         char location[152];
-        const bool is_national = (std::strcmp(s_location_text, "NATIONAL") == 0);
+        bool is_national = !std::strcmp(s_location_text, "NATIONAL") ||
+                           radio_national::featured_description(s_station_description_text);
+        for (const auto &preset : kRadioPresets)
+            if (!std::strcmp(s_station_description_text, preset.description)) is_national = true;
         const bool city_in_name = (!is_national && s_location_text[0] &&
             contains_ignore_case(s_station_name_text, s_location_text));
         if (!s_station_description_text[0] && !is_national) {

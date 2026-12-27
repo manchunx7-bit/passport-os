@@ -6,6 +6,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 player = (ROOT / 'main/apps/radio/radio_player.cc').read_text()
 player = (player[player.index('char *episode_url()'):player.index('\n}', player.index('char *episode_url()')) + 2] +
+          player[player.index('RadioStation station_snapshot('):player.index('void save_setting(')] +
+          player[player.index('bool install_stations('):player.index('bool request_still_current(')] +
           player[player.index('bool radio_player_init('):player.index('EpisodePlayback radio_player_episode()')])
 app = (ROOT / 'main/apps/radio/app_radio.cc').read_text()
 catalog = app[app.index('bool catalog_cancelled()'):app.index('void start_catalog()')]
@@ -20,6 +22,7 @@ prelude = r'''
 #include "bsp_audio_workspace.h"
 #include "voice_intent.h"
 #include "apps/radio/radio_player.h"
+#include "apps/radio/radio_national.h"
 #include "app_locale.h"
 #undef ESP_LOGI
 #undef ESP_LOGW
@@ -43,7 +46,8 @@ static std::atomic<RadioPlaybackState> s_episode_state;
 static std::atomic<uint32_t> s_episode_offset, s_episode_total;
 static void report_playback(RadioPlaybackState state, const char *) { s_episode_state = state; }
 static RadioStation *s_stations;
-static constexpr unsigned kMaxStations=10,kStreamStackBytes=7168;
+static constexpr std::size_t kMaxStations=10,kStreamStackBytes=7168;
+static radio_national::Lineup s_lineup{};
 static int s_stream_tcb,token;
 static const RadioStation kRadioPresets[2]={{"test","test","https://example.invalid",0},{"second","second","https://example.invalid/2",0}};
 static unsigned step,fail_at,sync_live,decoder_live,audio_live;
@@ -67,7 +71,8 @@ static void esp_audio_simple_dec_unregister_default(){esp_audio_dec_unregister_d
 static const char *remembered_name;
 static bool load_station_name(char *name,std::size_t cap){if(!remembered_name)return false;snprintf(name,cap,"%s",remembered_name);return true;}
 std::size_t radio_player_station_count(){return s_station_count;}
-RadioStation radio_player_station(std::size_t i){return s_stations[i];}
+RadioStation station_snapshot(std::size_t);
+RadioStation radio_player_station(std::size_t i){return station_snapshot(i);}
 uint8_t radio_player_volume(){return 80;}
 static void radio_ui_set_station(unsigned,unsigned,RadioStation){}
 static void radio_ui_set_volume(unsigned){}
@@ -128,6 +133,22 @@ int main(){
  // The saved index belongs to the city catalog; presets resume by name only.
  remembered_name="second";assert(radio_player_init()&&s_station_index==1);assert(radio_player_deinit(0));
  remembered_name="城市台";assert(radio_player_init()&&s_station_index==0);assert(radio_player_deinit(0));
+ // The last national station is beyond all RAM slots. Replacing the local
+ // list keeps it selected; a CDN alias stays at its original city index.
+ remembered_name="青海交通音乐";
+ assert(radio_player_init());
+ assert(s_station_count==2+radio_national::kCount && s_station_index==s_station_count-1);
+ assert(!strcmp(station_snapshot(s_station_index).name, remembered_name));
+ RadioStation rows[8]={{"本地台","","http://local.test",0},
+                       {"北京新闻FM94.5","","https://lhttp-hw.qtfm.cn/live/339/64k.mp3?via=city",945}};
+ assert(install_stations(rows,8,remembered_name,nullptr));
+ assert(s_station_count==8+radio_national::kCount-1 && s_station_index==s_station_count-1);
+ assert(!strcmp(station_snapshot(s_station_index).name, remembered_name));
+ assert(!strcmp(station_snapshot(s_station_count).name, "本地台"));
+ assert(!strcmp(station_snapshot(8).name,"上海新闻广播"));
+ assert(install_stations(rows,8,"北京新闻广播",nullptr) && s_station_index==1);
+ assert(!strcmp(station_snapshot(1).name,"北京新闻FM94.5"));
+ assert(radio_player_deinit(0));
  remembered_name=nullptr;
  s_radio_active=s_ui_alive=s_catalog_running=true;idle=false;
  catalog_worker(nullptr);assert(!queries && !allocations && playing && !s_catalog_running);

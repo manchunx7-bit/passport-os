@@ -1,4 +1,5 @@
 #include "radio_presets.h"
+#include "radio_national.h"
 #include "radio_player.h"
 #include "launcher/app_registry.h"
 #include "radio_stream_buffer.h"
@@ -91,6 +92,8 @@ SemaphoreHandle_t s_player_stopped;
 SemaphoreHandle_t s_station_mutex;
 bool s_decoders_registered;
 RadioStation *s_stations;
+radio_national::Lineup s_lineup{};
+static_assert(kMaxStations + radio_national::kCount <= UINT8_MAX);  // saved index
 bool s_finite_stream;
 // Finite playback has one track. Keep its signed URL in the remaining
 // station slots, separate from both the station snapshot and HLS scratch.
@@ -119,7 +122,8 @@ RadioStation station_snapshot(std::size_t index) {
         return station;
     }
     const std::size_t count = std::max<std::size_t>(s_station_count.load(), 1);
-    station = s_stations[index % count];
+    if (s_finite_stream) station = s_stations[0];
+    else s_lineup.read(s_stations, index % count, station);
     xSemaphoreGive(s_station_mutex);
     return station;
 }
@@ -188,14 +192,7 @@ bool install_stations(const RadioStation *stations, std::size_t count,
                     (kMaxStations - count) * sizeof(RadioStation));
     }
     std::size_t index = 0;
-    if (preferred_name && preferred_name[0]) {
-        for (std::size_t i = 0; i < count; ++i) {
-            if (std::strcmp(s_stations[i].name, preferred_name) == 0) {
-                index = i;
-                break;
-            }
-        }
-    }
+    count = s_lineup.build(s_stations, count, preferred_name, index);
     s_station_count.store(count, std::memory_order_release);
     s_station_index.store(index, std::memory_order_release);
     xSemaphoreGive(s_station_mutex);
@@ -865,19 +862,12 @@ bool radio_player_init(bool finite_stream) {
         s_station_count.store(1);
         s_station_index.store(0);
     } else {
-        std::memcpy(s_stations, kRadioPresets, sizeof(kRadioPresets));
-        s_station_count.store(sizeof(kRadioPresets) / sizeof(kRadioPresets[0]));
-        // "station" indexes the last installed city catalog, not the presets:
-        // match the remembered name instead, else start from the first preset.
-        // The catalog reinstalls and resumes the remembered station by name.
+        // The saved index is relative to a changing city list. Restore by
+        // name even if discovery fails and only built-in stations remain.
         char remembered[sizeof(RadioStation::name)] = {};
-        std::size_t preset = 0;
-        if (load_station_name(remembered, sizeof(remembered))) {
-            for (std::size_t i = 0; i < radio_player_station_count(); ++i) {
-                if (!std::strcmp(kRadioPresets[i].name, remembered)) { preset = i; break; }
-            }
-        }
-        s_station_index.store(preset);
+        load_station_name(remembered, sizeof(remembered));
+        if (!install_stations(kRadioPresets, sizeof(kRadioPresets) / sizeof(kRadioPresets[0]),
+                              remembered, nullptr)) return cleanup_failed_init();
     }
 
     if (bsp_audio_init_playback() != ESP_OK) return cleanup_failed_init();

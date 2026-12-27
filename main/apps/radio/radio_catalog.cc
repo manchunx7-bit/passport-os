@@ -1,5 +1,6 @@
 #include "radio_catalog.h"
 #include "radio_presets.h"
+#include "radio_national.h"
 #include "radio_json_stream.h"
 #include "esp_random.h"
 #include <netdb.h>
@@ -250,8 +251,10 @@ void normalize_stream_url(const char *source, char *target, std::size_t capacity
 }
 
 bool duplicate_url(const RadioStation *stations, std::size_t count, const char *url) {
+    const unsigned id = radio_national::channel_id(url);
     for (std::size_t i = 0; i < count; ++i) {
-        if (std::strcmp(stations[i].url, url) == 0) return true;
+        if (!std::strcmp(stations[i].url, url) ||
+            (id && id == radio_national::channel_id(stations[i].url))) return true;
     }
     return false;
 }
@@ -646,6 +649,13 @@ std::size_t radio_catalog_search_station(const char *query, RadioStation *statio
         if (station_matches(preset.name, query) && !duplicate_url(stations, count, preset.url)) {
             stations[count++] = preset;
             if (count >= capacity) return count;
+        }
+    }
+    // Exact channel names can skip the directory. Leave broad keywords to it.
+    for (const auto &channel : radio_national::kChannels) {
+        if (!std::strcmp(channel.name, query)) {
+            channel.load(stations[0]);
+            return 1;
         }
     }
     // Verified presets should start immediately and must not wait on a directory

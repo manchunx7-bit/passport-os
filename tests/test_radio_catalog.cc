@@ -1,4 +1,6 @@
 #include "apps/radio/radio_catalog.h"
+#include "apps/radio/radio_national.h"
+#include "apps/radio/radio_hls.h"
 #include "apps/radio/radio_json_stream.h"
 #include "esp_http_client.h"
 #include <algorithm>
@@ -80,6 +82,23 @@ void unique(const RadioStation *s,std::size_t n) {
 int main(int argc,char **argv) {
     RadioStation stations[8] = {};RadioLocation preferred={},location={};
     std::strcpy(preferred.city,"珠海");std::strcpy(preferred.region,"广东");
+    reset();
+    for (const auto &channel : radio_national::kChannels) {
+        assert(radio_catalog_search_station(channel.name,stations,1,&location,cancel)==1);
+        assert(queries.empty() && !std::strcmp(stations[0].name,channel.name));
+        assert(radio_national::featured_description(stations[0].description));
+        assert(radio_national::channel_id(stations[0].url)==channel.id);
+        char hls[64];
+        assert(radio_hls::qingting_hls(stations[0].url,hls,sizeof(hls)));
+        for (const auto &other : radio_national::kChannels)
+            assert(&channel==&other || (channel.id!=other.id && std::strcmp(channel.name,other.name)));
+    }
+    assert(!radio_national::channel_id("https://example.org/live/339/64k.mp3"));
+    assert(!radio_national::channel_id("http://lhttp.qtfm.cn/live/339"));
+    city_fixture="["+station("本地一","https://lhttp.qtfm.cn/live/339/64k.mp3")+","+
+                     station("本地二","http://lhttp-hw.qtfm.cn/live/339/64k.mp3?src=2")+"]";
+    assert(radio_catalog_discover_location(preferred,stations,8,&location,cancel)==7);
+    assert(!std::strcmp(stations[0].name,"本地一"));
     reset();
     city_fixture="["+station("珠海交通875","http://local/stream",",\"hls\":false,\"lastcheckok\":true")+","+
                       station("珠海先锋951","http://local/2.mp3")+"]";
