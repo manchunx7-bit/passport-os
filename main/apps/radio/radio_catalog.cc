@@ -51,6 +51,9 @@ constexpr CityTranslation kChineseCities[] = {
     {"Kaohsiung", "高雄", "台湾"},
 };
 struct Province { const char *english; const char *chinese; };
+constexpr const char *kGenres[] = {
+    "新闻", "音乐", "交通", "故事", "文艺", "戏曲", "经济", "生活", "体育", "综合",
+};
 constexpr Province kProvinces[] = {
     {"Beijing","北京"},{"Tianjin","天津"},{"Hebei","河北"},{"Shanxi","山西"},
     {"Inner Mongolia","内蒙古"},{"Liaoning","辽宁"},{"Jilin","吉林"},
@@ -387,24 +390,38 @@ DirectoryServers directory_servers(RadioCatalogCancelled stop) {
     return servers;
 }
 
-void query_directory(const DirectoryServers &servers, const RadioLocation &location,
+bool query_directory(const DirectoryServers &servers, const RadioLocation &location,
                      const char *field, const char *value, const char *description,
                      RadioStation *stations, std::size_t capacity, std::size_t &count,
-                     RadioCatalogCancelled stop) {
-    if (cancelled(stop) || count >= capacity || !value[0] || !servers.count) return;
+                     RadioCatalogCancelled stop, const RadioQuery *page = nullptr,
+                     bool *more = nullptr) {
+    if (cancelled(stop) || count >= capacity || (!page && !value[0]) || !servers.count) return false;
     char encoded[160] = {}, country[16] = {};
     url_encode(value, encoded, sizeof(encoded));
     url_encode(location.country_code, country, sizeof(country));
     auto *object = static_cast<char *>(std::malloc(kObjectCapacity));
-    if (!object) return;
+    if (!object) return false;
+    bool complete = false;
     const std::size_t start = servers.preferred < servers.count ? servers.preferred : 0;
     for (std::size_t step = 0; step < servers.count && !cancelled(stop); ++step) {
         const std::size_t i = (start + step) % servers.count;
         char url[384];
-        std::snprintf(url, sizeof(url),
-            "http://%s/json/stations/search?countrycode=%s&%s=%s&codec=MP3"
-            "&hidebroken=true&bitrateMax=96&order=clickcount&reverse=true&limit=12",
-            servers.hosts[i], country, field, encoded);
+        if (page) {
+            // Look ahead by one raw record. Filtering and CDN deduplication
+            // can leave a short page even when more stations follow.
+            count = 0;
+            *more = false;
+            std::snprintf(url, sizeof(url),
+                "http://%s/json/stations/search?countrycode=%s%s%s%s%s&codec=MP3"
+                "&hidebroken=true&bitrateMax=96&order=name&limit=%zu&offset=%zu",
+                servers.hosts[i], country, *value ? "&" : "", field, *value ? "=" : "", encoded,
+                capacity + 1, page->page * capacity);
+        } else {
+            std::snprintf(url, sizeof(url),
+                "http://%s/json/stations/search?countrycode=%s&%s=%s&codec=MP3"
+                "&hidebroken=true&bitrateMax=96&order=clickcount&reverse=true&limit=12",
+                servers.hosts[i], country, field, encoded);
+        }
         esp_http_client_config_t config = {};
         config.url = url;
         config.timeout_ms = kHttpTimeoutMs;
@@ -427,21 +444,25 @@ void query_directory(const DirectoryServers &servers, const RadioLocation &locat
                         break;
                     }
                     parser.Feed(chunk, n, [&](const char *json) {
+                        if (page && parser.Objects() > capacity) return;
                         append_station(json, description, stations, capacity, count);
                     });
-                    if (count >= capacity) { success = true; break; }
+                    if (page) *more = parser.Objects() > capacity;
+                    else if (count >= capacity) { success = true; break; }
                 }
             }
         }
         esp_http_client_close(client);
         esp_http_client_cleanup(client);
         if (success) {
+            complete = true;
             servers.preferred = i;
             break; // an empty successful response is not a replica fault
         }
         ESP_LOGW(kTag, "Directory replica failed; trying another server");
     }
     std::free(object);
+    return complete;
 }
 
 std::size_t discover_for_location(RadioStation *stations, std::size_t capacity,
@@ -588,6 +609,59 @@ struct CatalogCache {
 RTC_NOINIT_ATTR CatalogCache s_catalog_cache;
 #endif
 } // namespace
+
+std::size_t radio_filter_count(RadioFilter filter) {
+    if (filter == RadioFilter::Region) return sizeof(kProvinces) / sizeof(kProvinces[0]);
+    if (filter == RadioFilter::Genre) return sizeof(kGenres) / sizeof(kGenres[0]);
+    return 1;
+}
+
+const char *radio_filter_name(RadioFilter filter, std::size_t index) {
+    if (index >= radio_filter_count(filter)) return "";
+    if (filter == RadioFilter::Region) return kProvinces[index].chinese;
+    if (filter == RadioFilter::Genre) return kGenres[index];
+    return PASSPORT_TR("全国电台", "全國電台");
+}
+
+bool radio_catalog_page(const RadioQuery &query, RadioDirectoryPage &out, RadioCatalogCancelled stop) {
+    out.count = 0;
+    out.more = false;
+    if (cancelled(stop) || query.option >= radio_filter_count(query.filter) ||
+        query.page > SIZE_MAX / RadioDirectoryPage::kSize) return false;
+    RadioLocation loc = {};
+    const char *country = "CN", *field = "", *value = "";
+    if (query.filter == RadioFilter::Region) {
+        const auto &region = kProvinces[query.option];
+        if (!std::strcmp(region.english, "Hong Kong")) country = "HK";
+        else if (!std::strcmp(region.english, "Macau")) country = "MO";
+        else if (!std::strcmp(region.english, "Taiwan")) country = "TW";
+        else {
+            field = "state";
+            value = region.english;
+            if (!std::strcmp(value, "Inner Mongolia")) value = "Nei Mongol";
+            if (!std::strcmp(value, "Tibet")) value = "Xizang";
+        }
+    } else if (query.filter == RadioFilter::Genre) {
+        field = "name";
+        value = kGenres[query.option];
+    }
+    copy_text(loc.country_code, sizeof(loc.country_code), country);
+    const auto servers = directory_servers(stop);
+    if (!query_directory(servers, loc, field, value, PASSPORT_TR("在线电台", "線上電台"), out.rows, RadioDirectoryPage::kSize,
+                         out.count, stop, &query, &out.more) || cancelled(stop)) {
+        out.count = 0;
+        out.more = false;
+        return false;
+    }
+    for (std::size_t i = 0; i < out.count; ++i) {
+        auto &station = out.rows[i];
+        // Use the existing HLS/MP3 fallback even for mirrors with tracking parameters.
+        const auto id = radio_national::channel_id(station.url);
+        if (id && contains(station.url, "/64k.mp3"))
+            std::snprintf(station.url, sizeof(station.url), "http://lhttp.qingting.fm/live/%u/64k.mp3", id);
+    }
+    return true;
+}
 
 std::size_t radio_catalog_discover(RadioStation *stations, std::size_t capacity,
                                   RadioLocation *location, RadioCatalogCancelled stop) {

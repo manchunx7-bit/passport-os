@@ -26,6 +26,8 @@ enum class RadioSettingsPage {
 };
 
 bool radio_ui_init();
+namespace radio_library { struct View; }
+void radio_ui_show_library(const radio_library::View &view);
 void radio_ui_show_main();
 void radio_ui_hide();
 void radio_ui_deinit();

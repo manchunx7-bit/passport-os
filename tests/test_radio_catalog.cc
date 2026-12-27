@@ -1,5 +1,6 @@
 #include "apps/radio/radio_catalog.h"
 #include "apps/radio/radio_national.h"
+#include "apps/radio/radio_library.h"
 #include "apps/radio/radio_hls.h"
 #include "apps/radio/radio_json_stream.h"
 #include "esp_http_client.h"
@@ -69,6 +70,7 @@ extern "C" int getaddrinfo(const char *,const char *,const addrinfo *,addrinfo *
 }
 extern "C" void freeaddrinfo(addrinfo *) {}
 bool cancel() { return stopped; }
+RadioStation radio_player_local_station(std::size_t) { return {"本地台","","http://local",0}; }
 std::string station(const std::string &name,const std::string &url,const std::string &extra="") {
     return "{\"name\":\""+name+"\",\"url\":\""+url+"\",\"codec\":\"MP3\""+extra+"}";
 }
@@ -79,7 +81,102 @@ void reset() {
 void unique(const RadioStation *s,std::size_t n) {
     for(std::size_t i=0;i<n;++i)for(std::size_t j=i+1;j<n;++j)assert(std::strcmp(s[i].url,s[j].url));
 }
+void test_directory_pages() {
+    RadioDirectoryPage page{};
+    reset();
+    city_fixture = "[" + station("苏州", "https://lhttp-hw.qtfm.cn/live/2808/64k.mp3?from=test") +
+        "," + station("同台", "http://lhttp.qingting.fm/live/2808/64k.mp3") +
+        "," + station("失效", "http://bad", ",\"lastcheckok\":false") +
+        "," + station("过长" + std::string(8500,'x'), "http://too-long");
+    for (unsigned i=4;i<9;++i)
+        city_fixture += "," + station("电台"+std::to_string(i),"http://play/"+std::to_string(i));
+    city_fixture += "]";
+    assert(radio_catalog_page({},page,cancel));
+    assert(page.count==5 && page.more && !strcmp(page.rows[4].name,"电台7"));
+    assert(!strcmp(page.rows[0].url,"http://lhttp.qingting.fm/live/2808/64k.mp3"));
+    assert(queries.size()==1 && !ip_requests && queries[0].find("countrycode=CN&codec=MP3")!=std::string::npos);
+    assert(queries[0].find("order=name&limit=9&offset=0")!=std::string::npos);
+    city_fixture="["+station("电台8","http://play/8")+"]";
+    assert(radio_catalog_page({RadioFilter::Genre,1,1},page,cancel));
+    assert(page.count==1 && !page.more && !strcmp(page.rows[0].name,"电台8"));
+    assert(queries.back().find("name=音乐")!=std::string::npos && queries.back().find("offset=8")!=std::string::npos);
+    reset();
+    fail_first=true;
+    assert(radio_catalog_page({RadioFilter::Region,18,0},page,cancel));
+    assert(!page.count && !page.more && queries.size()==2 && queries.back().find("state=Guangdong")!=std::string::npos);
+    assert(radio_catalog_page({RadioFilter::Region,33,0},page,cancel));
+    assert(queries.back().find("countrycode=TW&codec=")!=std::string::npos);
+    assert(!radio_catalog_page({RadioFilter::Region,34,0},page,cancel));
+    reset();
+    city_fixture="["+station("未完成","http://partial")+",";
+    assert(!radio_catalog_page({},page,cancel) && !page.count && !page.more && !live_http);
+    reset();
+    stop_on_read=true;
+    assert(!radio_catalog_page({},page,cancel) && !page.count && !live_http && queries.size()==1);
+}
+
+void test_library() {
+    using namespace radio_library;
+    Menu menu{};
+    menu.open(6);
+    assert(menu.select()==Action::Render && menu.screen==Screen::Local);
+    View view{};
+    menu.render(view);
+    assert(!strcmp(view.rows[0],"本地台") && menu.select()==Action::Play);
+    menu.back();
+    menu.move(1);
+    menu.select();
+    assert(menu.screen==Screen::Groups);
+    std::size_t total=0;
+    for (std::size_t group=0; group<6; ++group) {
+        assert(menu.select()==Action::Render && menu.screen==Screen::Featured);
+        assert(menu.count()>0);
+        for (std::size_t i=0;i<menu.count();++i) {
+            assert(menu.featured(i)==total++);
+            assert(menu.select()==Action::Play);
+            menu.move(1);
+        }
+        menu.back();
+        menu.move(1);
+    }
+    assert(total==100 && total==radio_national::kCount);
+    menu.back();
+    menu.move(1);
+    assert(menu.select()==Action::Load && menu.loading);
+    menu.loading=false;
+    assert(menu.count()==1 && menu.select()==Action::Load); // retry after failure
+    menu.loading=false;
+    menu.result=std::make_unique<RadioDirectoryPage>();
+    menu.result->count=8;
+    menu.result->more=true;
+    assert(menu.select()==Action::Play);
+    menu.move(-1);
+    assert(menu.select()==Action::Load && menu.query.page==1 && !menu.result);
+    menu.loading=false;
+    menu.move(1);
+    assert(menu.select()==Action::Load && menu.query.page==0);
+    menu.back();
+    menu.move(1);
+    menu.select();
+    menu.move(-1);
+    assert(menu.cursor==33);
+    menu.move(-5);
+    assert(menu.select()==Action::Load && menu.query.option==28);
+    menu.back();
+    assert(menu.screen==Screen::Regions && menu.cursor==28 && !menu.loading);
+    menu.back();
+    menu.move(1);
+    menu.select();
+    assert(menu.screen==Screen::Genres && menu.count()==10);
+    menu.select();
+    assert(menu.query.filter==RadioFilter::Genre);
+    menu.back(); menu.back(); menu.back();
+    assert(!menu.visible());
+}
+
 int main(int argc,char **argv) {
+    test_directory_pages();
+    test_library();
     RadioStation stations[8] = {};RadioLocation preferred={},location={};
     std::strcpy(preferred.city,"珠海");std::strcpy(preferred.region,"广东");
     reset();

@@ -13,6 +13,18 @@ struct RadioLocation {
 
 using RadioCatalogCancelled = bool (*)();
 
+enum class RadioFilter { All, Region, Genre };
+struct RadioQuery {
+    RadioFilter filter = RadioFilter::All;
+    std::size_t option = 0;
+    std::size_t page = 0;
+};
+std::size_t radio_filter_count(RadioFilter filter);
+const char *radio_filter_name(RadioFilter filter, std::size_t index);
+// A successful page may contain zero playable rows. Never pad it with presets.
+bool radio_catalog_page(const RadioQuery &query, RadioDirectoryPage &out,
+                        RadioCatalogCancelled cancelled = nullptr);
+
 // Locates the radio from its public network address and loads playable MP3
 // stations for the detected city. If the directory has no city result, it
 // automatically falls back to the surrounding region/province.

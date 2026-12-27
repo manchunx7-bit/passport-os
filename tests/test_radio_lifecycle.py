@@ -8,6 +8,7 @@ player = (ROOT / 'main/apps/radio/radio_player.cc').read_text()
 player = (player[player.index('char *episode_url()'):player.index('\n}', player.index('char *episode_url()')) + 2] +
           player[player.index('RadioStation station_snapshot('):player.index('void save_setting(')] +
           player[player.index('bool install_stations('):player.index('bool request_still_current(')] +
+          player[player.index('std::size_t radio_player_local_count('):player.index('void radio_player_select_relative(')] +
           player[player.index('bool radio_player_init('):player.index('EpisodePlayback radio_player_episode()')])
 app = (ROOT / 'main/apps/radio/app_radio.cc').read_text()
 catalog = app[app.index('bool catalog_cancelled()'):app.index('void start_catalog()')]
@@ -84,6 +85,7 @@ static bool idle=true,playing,fail_catalog_alloc,cancel_during_wait;
 static unsigned queries,installs,allocations;
 static void *catalog_calloc(size_t n,size_t s){allocations++;assert(idle);return fail_catalog_alloc?nullptr:std::calloc(n,s);}
 void radio_player_set_playing(bool value){playing=value;}
+bool radio_player_is_playing(){return playing;}
 bool radio_player_wait_idle(uint32_t){if(cancel_during_wait)s_catalog_cancel=true;return idle;}
 static void home_profile_get(home_profile_t*p){*p={};}
 static std::atomic<voice_intent::Request *> s_voice{nullptr};
@@ -148,6 +150,20 @@ int main(){
  assert(!strcmp(station_snapshot(8).name,"上海新闻广播"));
  assert(install_stations(rows,8,"北京新闻广播",nullptr) && s_station_index==1);
  assert(!strcmp(station_snapshot(1).name,"北京新闻FM94.5"));
+ auto page=std::make_unique<RadioDirectoryPage>();
+ page->count=2;
+ page->rows[0]={"线上甲","","http://one",0};page->rows[1]={"线上乙","","http://two",0};
+ playing=true;
+ assert(!radio_player_choose(RadioBank::Online,1,page) && page);
+ playing=false;
+ assert(!radio_player_choose(RadioBank::Online,2,page) && page);
+ assert(radio_player_choose(RadioBank::Online,1,page) && !page && s_station_count==2);
+ assert(!strcmp(station_snapshot(1).name,"线上乙") && !strcmp(station_snapshot(2).name,"线上甲"));
+ assert(radio_player_local_count()==8 && !strcmp(radio_player_local_station(0).name,"本地台"));
+ assert(radio_player_choose(RadioBank::Featured,0,page) && chosen==1 && !s_lineup.online);
+ assert(!strcmp(station_snapshot(s_station_index).name,"北京新闻FM94.5"));
+ assert(radio_player_choose(RadioBank::Local,0,page) && chosen==0 && s_station_count==107);
+ chosen=-1;
  assert(radio_player_deinit(0));
  remembered_name=nullptr;
  s_radio_active=s_ui_alive=s_catalog_running=true;idle=false;

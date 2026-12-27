@@ -2,6 +2,7 @@
 #include "apps/radio/radio_ui.h"
 #include "apps/radio/radio_player.h"
 #include "apps/radio/radio_catalog.h"
+#include "apps/radio/radio_library.h"
 #include "apps/home/home_profile.h"
 #include "voice_intent.h"
 #include "freertos/FreeRTOS.h"
@@ -39,6 +40,8 @@ std::atomic<bool> s_catalog_cancel{false};
 // for several seconds each time.
 std::atomic<bool> s_catalog_installed{false};
 SemaphoreHandle_t s_catalog_commit = nullptr;
+radio_library::Menu s_library;
+std::atomic<bool> s_page_cancel{false};
 // Xiaozhi voice request for this session (heap; the catalog worker takes it).
 std::atomic<voice_intent::Request *> s_voice{nullptr};
 // Voice "stop after N minutes": pauses (never powers off, unlike the settings
@@ -163,7 +166,7 @@ void start_catalog() {
     xSemaphoreTake(s_catalog_commit, portMAX_DELAY);
     bool idle = false;
     // Reserve before task creation; a fast worker cannot leave a stale handle.
-    if (!s_radio_active.load() || !s_player_ready.load() || s_catalog_installed.load() ||
+    if (!s_radio_active.load() || !s_player_ready.load() || s_catalog_installed.load() || s_library.visible() ||
         !s_catalog_running.compare_exchange_strong(idle, true)) {
         xSemaphoreGive(s_catalog_commit);
         return;
@@ -175,6 +178,83 @@ void start_catalog() {
         radio_player_set_playing(true);
     }
     xSemaphoreGive(s_catalog_commit);
+}
+
+// The input task, page completion and app stop serialize menu state with
+// s_catalog_commit. No HTTP request or decoder wait runs under that mutex.
+void show_library() {
+    radio_library::View view{};
+    s_library.render(view);
+    radio_ui_show_library(view);
+}
+
+bool page_cancelled() { return catalog_cancelled() || s_page_cancel.load(); }
+
+void page_worker(void *) {
+    xSemaphoreTake(s_catalog_commit, portMAX_DELAY);
+    const auto query = s_library.query;
+    xSemaphoreGive(s_catalog_commit);
+    std::unique_ptr<RadioDirectoryPage> page;
+    if (!page_cancelled() && radio_player_wait_idle(2000) && !page_cancelled()) {
+        page.reset(new (std::nothrow) RadioDirectoryPage{});
+        if (page && !radio_catalog_page(query, *page, page_cancelled)) page.reset();
+    }
+    xSemaphoreTake(s_catalog_commit, portMAX_DELAY);
+    if (!page_cancelled() && s_ui_alive.load() && s_library.loading) {
+        s_library.result = std::move(page);
+        s_library.loading = false;
+        show_library();
+    }
+    page.reset(); // FreeRTOS task deletion does not unwind local objects.
+    s_catalog_running.store(false);
+    xSemaphoreGive(s_catalog_commit);
+    vTaskDelete(nullptr);
+}
+
+void library_key(uint8_t btn, app_btn_event_t event) {
+    using namespace radio_library;
+    if (btn == BSP_BTN_UP || btn == BSP_BTN_DOWN) {
+        const int step = event == BTN_EVT_LONG ? static_cast<int>(View::kRows) : 1;
+        s_library.move(btn == BSP_BTN_UP ? -step : step);
+    } else if (btn == BSP_BTN_OK && event == BTN_EVT_CLICK) {
+        const auto action = s_library.select();
+        if (action == Action::Load) {
+            s_page_cancel.store(false);
+            s_catalog_running.store(true);
+            if (xTaskCreate(page_worker, "radio_page", 6144, nullptr, 5, nullptr) != pdPASS) {
+                s_catalog_running.store(false);
+                s_library.loading = false;
+            }
+        } else if (action == Action::Play) {
+            const auto bank = s_library.screen == Screen::Local ? RadioBank::Local :
+                              s_library.screen == Screen::Featured ? RadioBank::Featured : RadioBank::Online;
+            const auto index = bank == RadioBank::Featured ?
+                               s_library.featured(s_library.cursor) : s_library.cursor;
+            if (radio_player_choose(bank, index, s_library.result)) {
+                if (bank == RadioBank::Online) s_library.last_played = s_library.query;
+                s_catalog_installed.store(true);
+                s_library.screen = Screen::Player;
+                radio_ui_show_main();
+                radio_player_set_playing(true);
+                return;
+            }
+        }
+    }
+    show_library();
+}
+
+bool library_back() {
+    if (!s_catalog_commit || !s_radio_active.load()) return false;
+    xSemaphoreTake(s_catalog_commit, portMAX_DELAY);
+    const bool consumed = s_library.visible();
+    if (consumed) {
+        if (s_library.loading) s_page_cancel.store(true);
+        s_library.back();
+        if (s_library.visible()) show_library();
+        else radio_ui_show_main();
+    }
+    xSemaphoreGive(s_catalog_commit);
+    return consumed;
 }
 
 void on_wifi_event(WifiEvent event, const std::string &data) {
@@ -258,6 +338,8 @@ void radio_app_start(void) {
         return;
     }
     s_player_ready.store(true);
+    s_library = {};
+    s_catalog_cancel.store(false);
     s_catalog_installed.store(false); // stations were reset to presets above
     s_radio_active.store(true);
     s_ui_alive.store(true);
@@ -329,6 +411,13 @@ void radio_app_stop(void) {
     // An unused voice request (no catalog ran) must not apply to a later visit.
     if (!s_catalog_running.load()) delete s_voice.exchange(nullptr);
 
+    // No late page completion may publish results after cancellation.
+    if (s_catalog_commit) {
+        xSemaphoreTake(s_catalog_commit, portMAX_DELAY);
+        s_library = {};
+        xSemaphoreGive(s_catalog_commit);
+    }
+
     // 3. 移除事件回调，保留全局 Wi-Fi 连接
     WifiManager::GetInstance().SetEventCallback(nullptr);
 
@@ -352,11 +441,19 @@ void radio_app_stop(void) {
 
 void radio_app_on_key(uint8_t btn, app_btn_event_t event, uint16_t mv) {
     (void)mv;
-    if (!s_player_ready.load()) return;
-    // While the city catalog loads the shown preset is a placeholder: changing
-    // or starting it would overwrite the remembered station (and overlap a
-    // stream with the directory requests). Volume stays available.
-    if (event == BTN_EVT_CLICK && s_catalog_running.load()) return;
+    if (!s_radio_active.load() || !s_player_ready.load() || !s_catalog_commit ||
+        (event != BTN_EVT_CLICK && event != BTN_EVT_LONG)) return;
+    xSemaphoreTake(s_catalog_commit, portMAX_DELAY);
+    const bool browsing = s_library.visible();
+    const bool busy = s_catalog_running.load();
+    const bool open = !busy && !browsing && event == BTN_EVT_CLICK &&
+                      btn == BSP_BTN_UP && !radio_player_is_playing();
+    if (open) {
+        s_library.open(radio_player_local_count());
+        show_library();
+    } else if (browsing && !busy) library_key(btn, event);
+    xSemaphoreGive(s_catalog_commit);
+    if (browsing || open || (busy && event == BTN_EVT_CLICK)) return;
 
     if (event == BTN_EVT_CLICK) {
         if (btn == BSP_BTN_UP) {
@@ -398,6 +495,7 @@ const passport_app_t g_radio_app = {
     .stop = radio_app_stop,
     .on_key = radio_app_on_key,
     .prepare_stop = radio_app_prepare_stop,
+    .on_back = library_back,
     .key = "radio", .in_launcher = true, .openable = true, .toggleable = true,
     .streaming = true, .heap_largest_kb = 24, .heap_free_kb = 48,
 };

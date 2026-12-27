@@ -37,16 +37,18 @@ public:
             else overflow_ = true;
             if (!depth_) {
                 buffer_[used_] = '\0';
+                ++objects_;
                 if (!overflow_) emit(buffer_);
                 need_comma_ = true;
             }
         }
     }
     bool Complete() const { return complete_ && !bad_; }
+    std::size_t Objects() const { return objects_; }
 private:
     static bool Space(char c) { return c == ' ' || c == '\n' || c == '\r' || c == '\t'; }
     char *buffer_;
-    std::size_t capacity_, used_ = 0;
+    std::size_t capacity_, used_ = 0, objects_ = 0;
     unsigned depth_ = 0;
     bool started_ = false, complete_ = false, bad_ = false, quoted_ = false,
          escaped_ = false, overflow_ = false, need_comma_ = false, after_comma_ = false;

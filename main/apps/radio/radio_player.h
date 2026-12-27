@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 
 struct RadioStation {
     char name[64];
@@ -12,6 +13,18 @@ struct RadioStation {
     // falls back to spreading the station across the scale by its position.
     uint16_t frequency_decihz;
 };
+
+struct RadioDirectoryPage {
+    static constexpr std::size_t kSize = 8;
+    RadioStation rows[kSize];
+    std::size_t count = 0;
+    bool more = false;
+};
+enum class RadioBank { Local, Featured, Online };
+std::size_t radio_player_local_count();
+RadioStation radio_player_local_station(std::size_t index);
+// Only a confirmed online choice transfers ownership of the page.
+bool radio_player_choose(RadioBank bank, std::size_t index, std::unique_ptr<RadioDirectoryPage> &page);
 
 enum class RadioPlaybackState {
     Stopped,

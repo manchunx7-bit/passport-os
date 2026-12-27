@@ -939,6 +939,7 @@ bool radio_player_deinit(uint32_t timeout_ms) {
         s_stations = nullptr;
     }
     s_station_count.store(0, std::memory_order_release);
+    s_lineup.online.reset();
     audio_workspace::release(audio_workspace::Owner::Radio);
     ESP_LOGI(kTag, "Player deinit complete. free=%u largest=%u",
              (unsigned)esp_get_free_heap_size(),
@@ -1003,6 +1004,39 @@ bool radio_player_wait_idle(uint32_t timeout_ms) {
         if (static_cast<int32_t>(deadline - xTaskGetTickCount()) <= 0) return false;
         vTaskDelay(pdMS_TO_TICKS(20));
     }
+    return true;
+}
+
+std::size_t radio_player_local_count() {
+    return s_lineup.local_count; // stable while the initial catalog is installed
+}
+
+RadioStation radio_player_local_station(std::size_t index) {
+    RadioStation result{};
+    if (s_station_mutex && xSemaphoreTake(s_station_mutex, pdMS_TO_TICKS(250)) == pdTRUE) {
+        if (s_stations && index < s_lineup.local_count) result = s_stations[index];
+        xSemaphoreGive(s_station_mutex);
+    }
+    return result;
+}
+
+bool radio_player_choose(RadioBank bank, std::size_t index, std::unique_ptr<RadioDirectoryPage> &page) {
+    if (s_finite_stream || !s_stations || !s_station_mutex || radio_player_is_playing() ||
+        xSemaphoreTake(s_station_mutex, pdMS_TO_TICKS(250)) != pdTRUE) return false;
+    const bool online = bank == RadioBank::Online;
+    const std::size_t count = online ? (page ? page->count : 0) : s_lineup.base_count;
+    if (bank == RadioBank::Featured) index = s_lineup.featured_index(s_stations, index);
+    if (index >= count || (online && count > RadioDirectoryPage::kSize) ||
+        (bank == RadioBank::Local && index >= s_lineup.local_count)) {
+        xSemaphoreGive(s_station_mutex);
+        return false;
+    }
+    if (online) s_lineup.online = std::move(page);
+    else s_lineup.online.reset();
+    s_station_count.store(count);
+    s_station_index.store(index);
+    xSemaphoreGive(s_station_mutex);
+    radio_player_set_station(index);
     return true;
 }
 

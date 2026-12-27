@@ -1,5 +1,6 @@
 #include "radio_ui.h"
 #include "radio_national.h"
+#include "radio_library.h"
 #include "radio_presets.h"
 
 #include "radio_display_settings.h"
@@ -65,6 +66,7 @@ constexpr std::size_t kJpegWorkSize = 4096;
 
 enum class Page {
     Main,
+    Library,
     Settings,
     Config,
     WifiList,
@@ -626,6 +628,7 @@ void apply_location() {
         ui_pixel_text_color(s_location, UI_TEXT_DIM);
         char location[152];
         bool is_national = !std::strcmp(s_location_text, "NATIONAL") ||
+                           !std::strcmp(s_station_description_text, PASSPORT_TR("在线电台", "線上電台")) ||
                            radio_national::featured_description(s_station_description_text);
         for (const auto &preset : kRadioPresets)
             if (!std::strcmp(s_station_description_text, preset.description)) is_national = true;
@@ -661,7 +664,7 @@ void apply_playback() {
     if (s_main_hint) ui_pixel_label_set_text(s_main_hint, !s_network_connected ? PASSPORT_TR("先用手机完成配网", "先用手機完成配網") : playing
         ? PASSPORT_TR("上下换台 · 确定暂停", "上下換台 · 確定暫停")
         : s_playback_state == RadioPlaybackState::Error
-            ? PASSPORT_TR("上下换台 · 确定重试", "上下換台 · 確定重試") : PASSPORT_TR("上下换台 · 确定播放", "上下換台 · 確定播放"));
+            ? PASSPORT_TR("上下换台 · 确定重试", "上下換台 · 確定重試") : PASSPORT_TR("上键目录 · 确定播放", "上鍵目錄 · 確定播放"));
     apply_location();
     ui_pixel_label_set_text(s_play_icon, playing ? "II" : ">");
     ui_pixel_text_color(s_play_icon,
@@ -753,8 +756,8 @@ void build_soft_main() {
     lv_label_set_text(s_dial_net, "NET");
 
     s_meter = soft_part(s_main_group, 26, 241, 188, 18, draw_soft_meter);
-    s_main_hint = ui_soft_footer(s_main_group, PASSPORT_TR("上下换台 · 确定播放", "上下換台 · 確定播放"),
-                                 PASSPORT_TR("长按：上下音量 · 确定返回", "長按：上下音量 · 確定返回"));
+    s_main_hint = ui_soft_footer(s_main_group, PASSPORT_TR("上键目录 · 确定播放", "上鍵目錄 · 確定播放"),
+                                 PASSPORT_TR("暂停后选台 · 长按调音量", "暫停後選台 · 長按調音量"));
 }
 
 void forget_soft_parts() {
@@ -842,7 +845,7 @@ void build_main() {
     std::memset(s_drawn_levels, 0, sizeof(s_drawn_levels));
     lv_obj_add_event_cb(s_meter, draw_meter, LV_EVENT_DRAW_MAIN, nullptr);
     s_play_icon=make_label(s_main_group,"",0,0,1,kAmber);lv_obj_add_flag(s_play_icon,LV_OBJ_FLAG_HIDDEN);
-    s_main_hint=ui_pixel_footer(s_main_group,PASSPORT_TR("上下换台 · 确定播放", "上下換台 · 確定播放"),PASSPORT_TR("长按：上下音量 · 确定返回", "長按：上下音量 · 確定返回"),&buddy_font_16);
+    s_main_hint=ui_pixel_footer(s_main_group,PASSPORT_TR("上键目录 · 确定播放", "上鍵目錄 · 確定播放"),PASSPORT_TR("暂停后选台 · 长按调音量", "暫停後選台 · 長按調音量"),&buddy_font_16);
 
     apply_network();
     apply_station();
@@ -1394,7 +1397,7 @@ void timer_callback(lv_timer_t *timer) {
     // Audio and the sleep timer run independently of this visual timer.
     const bool visible = app_registry_screen_is_on();
     lv_timer_set_period(timer, visible ? 50 : 1000);
-    if (!visible) return;
+    if (!visible || s_page == Page::Library) return;
     s_animation += 17;
     if (s_page == Page::Config || s_page == Page::WifiConnecting) {
         if (s_pair_dot) {
@@ -1451,6 +1454,39 @@ bool radio_ui_init() {
     if (s_ui_timer) lv_timer_pause(s_ui_timer);
     bsp_lvgl_unlock();
     return true;
+}
+
+void radio_ui_show_library(const radio_library::View &view) {
+    if (!s_screen || !bsp_lvgl_lock(500)) return;
+    static lv_obj_t *title, *counter, *hint;
+    using radio_library::View;
+    if (s_page != Page::Library) {
+        reset_transient_objects(Page::Library);
+        title = make_label(s_screen, "", 14, 14, 160, kText);
+        lv_obj_set_height(title, 22);
+        counter = make_label(s_screen, "", 176, 16, 50, kMuted, &lv_font_montserrat_14);
+        lv_obj_set_style_text_align(counter, LV_TEXT_ALIGN_RIGHT, 0);
+        for (std::size_t i = 0; i < View::kRows; ++i) {
+            auto *box = make_box(s_screen, 12, 47 + 45 * i, 216, 39, UI_SURFACE, 8);
+            lv_obj_set_style_border_width(box, 1, 0);
+            s_settings_rows[i] = box;
+            auto *label = make_label(box, "", 10, 9, 194, kText);
+            lv_obj_set_height(label, 21);
+            s_settings_labels[i] = label;
+        }
+        hint = ui_pixel_footer(s_screen, "", PASSPORT_TR("长按确定返回", "長按確定返回"), &buddy_font_16);
+    }
+    ui_pixel_label_set_text(title, view.title);
+    ui_pixel_label_set_text(counter, view.counter);
+    ui_pixel_label_set_text(hint, view.hint);
+    for (std::size_t i = 0; i < View::kRows; ++i) {
+        const bool selected = view.focus == i;
+        lv_obj_set_flag(s_settings_rows[i], LV_OBJ_FLAG_HIDDEN, !view.rows[i][0]);
+        ui_pixel_set_selected(s_settings_rows[i], selected, true);
+        ui_pixel_label_set_text(s_settings_labels[i], view.rows[i]);
+        ui_pixel_text_color(s_settings_labels[i], selected ? UI_ACCENT : kText);
+    }
+    bsp_lvgl_unlock();
 }
 
 void radio_ui_show_main() {
