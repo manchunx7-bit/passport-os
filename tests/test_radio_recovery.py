@@ -58,11 +58,9 @@ struct WifiManager {
     void SetPowerSaveLevel(WifiPowerSaveLevel next) { level = next; ++changes; }
 };
 std::string saved_name, shown_text;
-int saved_index = -1;
 std::size_t shown_station = 0;
 RadioPlaybackState shown_state{};
-void save_setting(const char *key, uint8_t value) { assert(!std::strcmp(key, "station")); saved_index = value; }
-void save_station_name(const char *name) { saved_name = name; }
+void save_station(const RadioStation &station) { saved_name = station.name; }
 void radio_ui_set_station(std::size_t index, std::size_t count, RadioStation) { assert(count == 4); shown_station = index; }
 void radio_ui_set_playback(RadioPlaybackState state, const char *text) { shown_state = state; shown_text = text; }
 bool s_finite_stream = false;
@@ -111,7 +109,6 @@ void run(std::vector<Step> steps, std::function<void()> meanwhile = nullptr, boo
     script = std::move(steps);
     attempts.clear();
     now_ms = ended = 0;
-    saved_index = -1;
     saved_name.clear();
     on_tick = std::move(meanwhile);
     s_finite_stream = finite;
@@ -170,13 +167,13 @@ int main() {
     // Three silent failures move on, twice at most, and never replace the saved station.
     run(std::vector<Step>(9, fail));
     assert((stations() == std::vector<std::size_t>{0, 0, 0, 1, 1, 1, 2, 2, 2, 2}));
-    assert(saved_index == -1 && saved_name.empty() && shown_station == 2 && shown_text == "网络无法访问电台，重试中");
+    assert(saved_name.empty() && shown_station == 2 && shown_text == "网络无法访问电台，重试中");
     // A station picked while the skip notice shows is honoured, and remembered.
     picked = false;
     run({fail, fail, fail, longer}, [&] {
         if (shown_state == State::Error && !picked) { picked = true; radio_player_set_station(3); }
     });
-    assert((stations() == std::vector<std::size_t>{0, 0, 0, 3, 3}) && saved_index == 3 && saved_name == "station 3");
+    assert((stations() == std::vector<std::size_t>{0, 0, 0, 3, 3}) && saved_name == "station 3");
     // Pausing during the notice does not skip either.
     int64_t paused = 0;
     run({fail, fail, fail, longer}, [&] {

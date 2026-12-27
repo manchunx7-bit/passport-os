@@ -2,6 +2,7 @@
 
 #include "radio_player.h"
 #include "app_locale.h"
+#include "app_locale.h"
 #include <cstdio>
 #include <cstring>
 #include <string_view>
@@ -141,6 +142,25 @@ inline constexpr Channel kChannels[] = {
     {"青海交通音乐", kRegional, 5009, 0},
 };
 inline constexpr std::size_t kCount = sizeof(kChannels) / sizeof(kChannels[0]);
+static_assert(kCount <= UINT8_MAX);  // Lineup::extra
+
+// What the listener picks from: built-in channels first, then the online
+// directory's station names containing the keyword. Either may be absent.
+struct Category { const char *name, *group, *keyword; };
+inline constexpr Category kCategories[] = {
+    {PASSPORT_TR("新闻", "新聞"), kNews, "新闻"},
+    {PASSPORT_TR("音乐", "音樂"), kMusic, "音乐"},
+    {PASSPORT_TR("交通", "交通"), kTraffic, "交通"},
+    {PASSPORT_TR("文艺", "文藝"), kArts, "文艺"},
+    {PASSPORT_TR("财经", "財經"), kFinance, "经济"},
+    {PASSPORT_TR("地方特色", "地方特色"), kRegional, nullptr},
+    {PASSPORT_TR("故事", "故事"), nullptr, "故事"},
+    {PASSPORT_TR("戏曲", "戲曲"), nullptr, "戏曲"},
+    {PASSPORT_TR("生活", "生活"), nullptr, "生活"},
+    {PASSPORT_TR("体育", "體育"), nullptr, "体育"},
+    {PASSPORT_TR("综合", "綜合"), nullptr, "综合"},
+};
+inline constexpr std::size_t kCategoryCount = sizeof(kCategories) / sizeof(kCategories[0]);
 
 // Radio Browser lists the same live channel on multiple CDN hosts, sometimes
 // with a tracking query or a different display name.
@@ -176,13 +196,22 @@ struct Lineup {
     std::size_t base_count;
     std::unique_ptr<RadioDirectoryPage> online;
 
+    // `selected` is base_count when the remembered station is in neither list.
+    // Its address beats its name: different cities reuse the same names.
     std::size_t build(const RadioStation *local, std::size_t count,
-                      const char *remembered, std::size_t &selected) {
+                      const RadioStation *remembered, std::size_t &selected) {
         local_count = count;
         online.reset();
-        selected = 0;
-        for (std::size_t i = 0; i < count; ++i)
-            if (remembered && !std::strcmp(remembered, local[i].name)) selected = i;
+        selected = SIZE_MAX;
+        int best = 0;
+        const auto match = [&](const char *name, const char *url, unsigned id, std::size_t index) {
+            if (!remembered) return;
+            const bool address = remembered->url[0] &&
+                (id ? id == channel_id(remembered->url) : !std::strcmp(url, remembered->url));
+            const int score = address ? 2 : remembered->name[0] && !std::strcmp(name, remembered->name);
+            if (score > best) { best = score; selected = index; }
+        };
+        for (std::size_t i = 0; i < count; ++i) match(local[i].name, local[i].url, channel_id(local[i].url), i);
 #ifndef PASSPORT_RADIO_HLS_TEST
         std::size_t total = count;
         for (std::size_t i = 0; i < kCount; ++i) {
@@ -194,12 +223,13 @@ struct Lineup {
                 j = total++;
                 extra[j - count] = static_cast<uint8_t>(i);
             }
-            if (remembered && !std::strcmp(remembered, channel.name)) selected = j;
+            match(channel.name, "", channel.id, j);
         }
         base_count = total;
 #else
         base_count = count;
 #endif
+        if (selected == SIZE_MAX) selected = base_count;
         return base_count;
     }
 

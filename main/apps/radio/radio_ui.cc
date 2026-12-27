@@ -674,13 +674,11 @@ void apply_playback() {
                          s_playback_state == RadioPlaybackState::Buffering ||
                          s_playback_state == RadioPlaybackState::Connecting ||
                          s_playback_state == RadioPlaybackState::Reconnecting;
+    // An error while playing is being retried or skipped; OK still pauses it.
+    const bool pauses = playing || (s_playback_state == RadioPlaybackState::Error && radio_player_is_playing());
     if (s_main_hint) ui_pixel_label_set_text(s_main_hint, !s_network_connected ? PASSPORT_TR("先用手机完成配网", "先用手機完成配網")
-        : s_phone_wait_shown ? PASSPORT_TR("上下换台 · 确定暂停", "上下換台 · 確定暫停")
-        : playing ? PASSPORT_TR("上下换台  长按调音  确定暂停", "上下換台  長按調音  確定暫停")
-        : s_playback_state == RadioPlaybackState::Error
-            ? PASSPORT_TR("上下换台 · 确定重试", "上下換台 · 確定重試")
-        : phone_relay::active() ? PASSPORT_TR("确定播放 · 长按上扫码", "確定播放 · 長按上掃碼")
-        : PASSPORT_TR("确定播放 · 长按上用耳机", "確定播放 · 長按上用耳機"));
+        : pauses ? PASSPORT_TR("上下换台 · 确定暂停选台", "上下換台 · 確定暫停選台")
+        : PASSPORT_TR("确定播放 · 上下选台", "確定播放 · 上下選台"));
     apply_location();
     ui_pixel_label_set_text(s_play_icon, playing ? "II" : ">");
     ui_pixel_text_color(s_play_icon,
@@ -772,8 +770,8 @@ void build_soft_main() {
     lv_label_set_text(s_dial_net, "NET");
 
     s_meter = soft_part(s_main_group, 26, 241, 188, 18, draw_soft_meter);
-    s_main_hint = ui_soft_footer(s_main_group, PASSPORT_TR("上键目录 · 确定播放", "上鍵目錄 · 確定播放"),
-                                 PASSPORT_TR("暂停后按上键选台", "暫停後按上鍵選台"));
+    s_main_hint = ui_soft_footer(s_main_group, "",
+                                 PASSPORT_TR("播放时长按上下调音", "播放時長按上下調音"));
 }
 
 void forget_soft_parts() {
@@ -863,7 +861,7 @@ void build_main() {
     std::memset(s_drawn_levels, 0, sizeof(s_drawn_levels));
     lv_obj_add_event_cb(s_meter, draw_meter, LV_EVENT_DRAW_MAIN, nullptr);
     s_play_icon=make_label(s_main_group,"",0,0,1,kAmber);lv_obj_add_flag(s_play_icon,LV_OBJ_FLAG_HIDDEN);
-    s_main_hint=ui_pixel_footer(s_main_group,PASSPORT_TR("上键目录 · 确定播放", "上鍵目錄 · 確定播放"),PASSPORT_TR("暂停后按上键选台", "暫停後按上鍵選台"),&buddy_font_16);
+    s_main_hint=ui_pixel_footer(s_main_group,"",PASSPORT_TR("播放时长按上下调音", "播放時長按上下調音"),&buddy_font_16);
 
     apply_network();
     apply_station();
@@ -1528,21 +1526,30 @@ void radio_ui_show_library(const radio_library::View &view) {
     if (!s_screen || !bsp_lvgl_lock(500)) return;
     static lv_obj_t *title, *counter, *hint;
     using radio_library::View;
+    // Pausing opens this page, so it wears the theme of the player behind it.
+    const bool soft = ui_theme_is_soft();
     if (s_page != Page::Library) {
         reset_transient_objects(Page::Library);
-        title = make_label(s_screen, "", 14, 14, 160, kText);
+        if (soft) {
+            s_main_group = soft_part(s_screen, 0, 0, 240, 320, nullptr);
+            ui_soft_background(s_main_group);
+        }
+        lv_obj_t *parent = soft ? s_main_group : s_screen;
+        title = make_label(parent, "", 14, 12, 160, kText);
         lv_obj_set_height(title, 22);
-        counter = make_label(s_screen, "", 176, 16, 50, kMuted, &lv_font_montserrat_14);
+        counter = make_label(parent, "", 176, 14, 50, kMuted, &lv_font_montserrat_14);
         lv_obj_set_style_text_align(counter, LV_TEXT_ALIGN_RIGHT, 0);
         for (std::size_t i = 0; i < View::kRows; ++i) {
-            auto *box = make_box(s_screen, 12, 47 + 45 * i, 216, 39, UI_SURFACE, 8);
-            lv_obj_set_style_border_width(box, 1, 0);
+            const int y = 40 + 38 * static_cast<int>(i);
+            auto *box = soft ? ui_soft_card(parent, 12, y, 216, 34, 11) : make_box(parent, 12, y, 216, 34, UI_SURFACE, 8);
+            if (!soft) lv_obj_set_style_border_width(box, 1, 0);
             s_settings_rows[i] = box;
-            auto *label = make_label(box, "", 10, 9, 194, kText);
+            auto *label = make_label(box, "", 11, soft ? 7 : 6, 194, kText);
             lv_obj_set_height(label, 21);
             s_settings_labels[i] = label;
         }
-        hint = ui_pixel_footer(s_screen, "", PASSPORT_TR("长按确定返回", "長按確定返回"), &buddy_font_16);
+        hint = soft ? ui_soft_footer(parent, "", PASSPORT_TR("长按确定返回", "長按確定返回"))
+                    : ui_pixel_footer(parent, "", PASSPORT_TR("长按确定返回", "長按確定返回"), &buddy_font_16);
     }
     ui_pixel_label_set_text(title, view.title);
     ui_pixel_label_set_text(counter, view.counter);
@@ -1550,9 +1557,18 @@ void radio_ui_show_library(const radio_library::View &view) {
     for (std::size_t i = 0; i < View::kRows; ++i) {
         const bool selected = view.focus == i;
         lv_obj_set_flag(s_settings_rows[i], LV_OBJ_FLAG_HIDDEN, !view.rows[i][0]);
-        ui_pixel_set_selected(s_settings_rows[i], selected, true);
+        if (soft) {
+            // Same selected and plain cards as the podcast lists.
+            ui_pixel_bg_color(s_settings_rows[i], ui_soft_select_color());
+            const lv_opa_t opa = ui_theme_is_light() ? (selected ? 225 : 150) : (selected ? 66 : 34);
+            if (lv_obj_get_style_bg_opa(s_settings_rows[i], LV_PART_MAIN) != opa)
+                lv_obj_set_style_bg_opa(s_settings_rows[i], opa, 0);
+            ui_soft_outline(s_settings_rows[i], selected);
+        } else {
+            ui_pixel_set_selected(s_settings_rows[i], selected, true);
+        }
         ui_pixel_label_set_text(s_settings_labels[i], view.rows[i]);
-        ui_pixel_text_color(s_settings_labels[i], selected ? UI_ACCENT : kText);
+        ui_pixel_text_color(s_settings_labels[i], !selected ? kText : soft ? ui_soft_accent_text_color() : UI_ACCENT);
     }
     bsp_lvgl_unlock();
 }

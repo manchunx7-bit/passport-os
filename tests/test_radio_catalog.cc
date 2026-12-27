@@ -1,6 +1,7 @@
 #include "apps/radio/radio_catalog.h"
 #include "apps/radio/radio_national.h"
 #include "apps/radio/radio_library.h"
+#include "apps/radio/radio_recent.h"
 #include "apps/radio/radio_hls.h"
 #include "apps/radio/radio_json_stream.h"
 #include "esp_http_client.h"
@@ -71,6 +72,12 @@ extern "C" int getaddrinfo(const char *,const char *,const addrinfo *,addrinfo *
 extern "C" void freeaddrinfo(addrinfo *) {}
 bool cancel() { return stopped; }
 RadioStation radio_player_local_station(std::size_t) { return {"本地台","","http://local",0}; }
+RadioDirectoryPage recent_page;
+std::unique_ptr<RadioDirectoryPage> radio_player_recent() {
+    return recent_page.count ? std::make_unique<RadioDirectoryPage>(recent_page) : nullptr;
+}
+std::size_t radio_player_station_index() { return 0; }
+RadioStation radio_player_station(std::size_t) { return {"正在听的台","","http://now",0}; }
 std::string station(const std::string &name,const std::string &url,const std::string &extra="") {
     return "{\"name\":\""+name+"\",\"url\":\""+url+"\",\"codec\":\"MP3\""+extra+"}";
 }
@@ -83,100 +90,199 @@ void unique(const RadioStation *s,std::size_t n) {
 }
 void test_directory_pages() {
     RadioDirectoryPage page{};
+    const std::size_t hongkong = 31, guangdong = 18;
     reset();
     city_fixture = "[" + station("苏州", "https://lhttp-hw.qtfm.cn/live/2808/64k.mp3?from=test") +
         "," + station("同台", "http://lhttp.qingting.fm/live/2808/64k.mp3") +
         "," + station("失效", "http://bad", ",\"lastcheckok\":false") +
         "," + station("过长" + std::string(8500,'x'), "http://too-long");
-    for (unsigned i=4;i<9;++i)
+    for (unsigned i=4;i<13;++i)
         city_fixture += "," + station("电台"+std::to_string(i),"http://play/"+std::to_string(i));
     city_fixture += "]";
-    assert(radio_catalog_page({},page,cancel));
-    assert(page.count==5 && page.more && !strcmp(page.rows[4].name,"电台7"));
+    // Dead and duplicate rows do not shorten the page. The next page starts
+    // right after the last row used, and the most played stations come first.
+    assert(radio_catalog_page({RadioFilter::Region,hongkong},page,cancel));
+    assert(page.count==8 && page.more && page.next==11 && !strcmp(page.rows[7].name,"电台10"));
     assert(!strcmp(page.rows[0].url,"http://lhttp.qingting.fm/live/2808/64k.mp3"));
-    assert(queries.size()==1 && !ip_requests && queries[0].find("countrycode=CN&codec=MP3")!=std::string::npos);
-    assert(queries[0].find("order=name&limit=9&offset=0")!=std::string::npos);
-    city_fixture="["+station("电台8","http://play/8")+"]";
-    assert(radio_catalog_page({RadioFilter::Genre,1,1},page,cancel));
-    assert(page.count==1 && !page.more && !strcmp(page.rows[0].name,"电台8"));
-    assert(queries.back().find("name=音乐")!=std::string::npos && queries.back().find("offset=8")!=std::string::npos);
+    assert(queries.size()==1 && !ip_requests && queries[0].find("countrycode=HK&codec=MP3")!=std::string::npos);
+    assert(queries[0].find("order=clickcount&reverse=true&limit=40&offset=0")!=std::string::npos);
+    city_fixture="["+station("电台11","http://play/11")+"]";
+    assert(radio_catalog_page({RadioFilter::Genre,1,1,11},page,cancel));
+    assert(page.count==1 && !page.more && page.next==12 && !strcmp(page.rows[0].name,"电台11"));
+    assert(queries.back().find("name=音乐")!=std::string::npos && queries.back().find("offset=11")!=std::string::npos);
+    // A page of exactly eight with nothing behind it is the last one.
+    city_fixture="[";
+    for (unsigned i=0;i<8;++i) city_fixture+=(i?",":"")+station("台","http://last/"+std::to_string(i));
+    city_fixture+="]";
+    assert(radio_catalog_page({RadioFilter::Region,hongkong},page,cancel) && page.count==8 && !page.more);
+    // Rows run out of the request before the page is full: more may follow.
+    city_fixture="[";
+    for (unsigned i=0;i<40;++i) city_fixture+=(i?",":"")+station("台","http://same");
+    city_fixture+="]";
+    assert(radio_catalog_page({RadioFilter::Region,hongkong},page,cancel) && page.count==1 && page.more && page.next==40);
+    // News lists its built-in channels itself; other categories keep them.
+    city_fixture="["+station("北京新闻","http://lhttp.qtfm.cn/live/339/64k.mp3")+","+station("县台新闻","http://county")+"]";
+    assert(radio_catalog_page({RadioFilter::Genre,0},page,cancel) && page.count==1 && !strcmp(page.rows[0].name,"县台新闻"));
+    assert(radio_catalog_page({RadioFilter::Genre,1},page,cancel) && page.count==2);
+    assert(radio_catalog_page({RadioFilter::Genre,4},page,cancel) && queries.back().find("name=经济")!=std::string::npos);
+    const auto asked=queries.size();
+    assert(!radio_catalog_page({RadioFilter::Genre,5},page,cancel) && queries.size()==asked);  // built-in only
     reset();
     fail_first=true;
-    assert(radio_catalog_page({RadioFilter::Region,18,0},page,cancel));
+    assert(radio_catalog_page({RadioFilter::Region,guangdong},page,cancel));
     assert(!page.count && !page.more && queries.size()==2 && queries.back().find("state=Guangdong")!=std::string::npos);
-    assert(radio_catalog_page({RadioFilter::Region,33,0},page,cancel));
+    assert(radio_catalog_page({RadioFilter::Region,33},page,cancel));
     assert(queries.back().find("countrycode=TW&codec=")!=std::string::npos);
-    assert(!radio_catalog_page({RadioFilter::Region,34,0},page,cancel));
+    assert(!radio_catalog_page({RadioFilter::Region,34},page,cancel));
     reset();
     city_fixture="["+station("未完成","http://partial")+",";
-    assert(!radio_catalog_page({},page,cancel) && !page.count && !page.more && !live_http);
+    assert(!radio_catalog_page({RadioFilter::Region,hongkong},page,cancel) && !page.count && !page.more && !live_http);
     reset();
     stop_on_read=true;
-    assert(!radio_catalog_page({},page,cancel) && !page.count && !live_http && queries.size()==1);
+    assert(!radio_catalog_page({RadioFilter::Region,hongkong},page,cancel) && !page.count && !live_http && queries.size()==1);
+    assert(radio_region_index("广东","")==guangdong && radio_region_index("Guangdong","珠海")==guangdong);
+    assert(radio_region_index("","珠海")==guangdong && radio_region_index("","")==radio_filter_count(RadioFilter::Region));
+}
+
+std::unique_ptr<RadioDirectoryPage> answer(std::size_t count, bool more, std::size_t next=0) {
+    auto page=std::make_unique<RadioDirectoryPage>();
+    page->count=count; page->more=more; page->next=next;
+    return page;
 }
 
 void test_library() {
     using namespace radio_library;
-    Menu menu{};
-    menu.open(6);
-    assert(menu.select()==Action::Render && menu.screen==Screen::Local);
+    static Menu menu;
     View view{};
-    menu.render(view);
-    assert(!strcmp(view.rows[0],"本地台") && menu.select()==Action::Play);
+    const auto enter=[&](std::size_t row) { menu.open(6); menu.cursor=row; return menu.select(); };
+    const auto shown=[&] { view={}; menu.render(view); return view.rows[view.focus]; };
+    // Pausing offers "resume" first, so OK twice pauses and plays.
+    menu.open(6);
+    assert(menu.count()==View::kRows && !strcmp(shown(),"继续 · 正在听的台"));
+    assert(menu.select()==Action::Resume);
+    assert(enter(kPhone)==Action::Phone && menu.screen==Screen::Root);
+    assert(enter(kLocal)==Action::Render && menu.screen==Screen::Local && menu.count()==6);
+    assert(!strcmp(shown(),"本地台") && menu.select()==Action::Play);
     menu.back();
-    menu.move(1);
-    menu.select();
-    assert(menu.screen==Screen::Groups);
+    assert(menu.screen==Screen::Root && menu.cursor==kLocal);
+
+    // Recent: nothing yet, then the station before the paused one is preselected.
+    assert(enter(kRecent)==Action::Render && menu.count()==1 && menu.select()==Action::Render);
+    recent_page.count=2;
+    std::strcpy(recent_page.rows[0].name,"正在听的台"); std::strcpy(recent_page.rows[1].name,"上一个台");
+    assert(enter(kRecent)==Action::Render && !strcmp(shown(),"上一个台") && menu.select()==Action::Play);
+    std::strcpy(recent_page.rows[0].name,"更早的台");
+    enter(kRecent);
+    assert(!menu.cursor);
+
+    // Every built-in channel sits in one category; online ones follow it.
+    enter(kCategory);
     std::size_t total=0;
-    for (std::size_t group=0; group<6; ++group) {
-        assert(menu.select()==Action::Render && menu.screen==Screen::Featured);
-        assert(menu.count()>0);
-        for (std::size_t i=0;i<menu.count();++i) {
-            assert(menu.featured(i)==total++);
-            assert(menu.select()==Action::Play);
-            menu.move(1);
+    for (std::size_t c=0; c<radio_national::kCategoryCount; ++c) {
+        assert(menu.screen==Screen::Categories && menu.cursor==c);
+        const auto &category=radio_national::kCategories[c];
+        const auto action=menu.select();
+        if (!category.group) {
+            assert(action==Action::Load && menu.query.filter==RadioFilter::Genre && menu.query.option==c);
+        } else {
+            assert(action==Action::Render && menu.screen==Screen::Featured);
+            const auto stations=Menu::featured_count(c);
+            for (std::size_t i=0;i<stations;++i) {
+                assert(menu.featured(menu.cursor)==total++ && menu.select()==Action::Play);
+                if (i+1<menu.count()) menu.move(1);
+            }
+            if (category.keyword) {
+                assert(!strcmp(shown(),"更多在线电台") && menu.select()==Action::Load && menu.query.option==c);
+                menu.back();
+                assert(menu.screen==Screen::Featured && menu.cursor==stations);
+            } else assert(menu.count()==stations);
         }
         menu.back();
         menu.move(1);
     }
     assert(total==100 && total==radio_national::kCount);
+    // Back to the category last opened.
     menu.back();
-    menu.move(1);
-    assert(menu.select()==Action::Load && menu.loading);
-    menu.loading=false;
-    assert(menu.count()==1 && menu.select()==Action::Load); // retry after failure
-    menu.loading=false;
-    menu.result=std::make_unique<RadioDirectoryPage>();
-    menu.result->count=8;
-    menu.result->more=true;
-    assert(menu.select()==Action::Play);
-    menu.move(-1);
-    assert(menu.select()==Action::Load && menu.query.page==1 && !menu.result);
-    menu.loading=false;
-    menu.move(1);
-    assert(menu.select()==Action::Load && menu.query.page==0);
-    menu.back();
-    menu.move(1);
+    assert(menu.screen==Screen::Root && menu.cursor==kCategory);
     menu.select();
+    assert(menu.cursor==radio_national::kCategoryCount-1);
+
+    // Regions: the listener's province first, every province once.
+    menu.home_region=18;
+    enter(kRegion);
+    assert(!strcmp(shown(),"广东 · 本地") && menu.region(0)==18 && menu.region(1)==0 && menu.region(18)==17 && menu.region(19)==19);
+    bool seen[34]={};
+    for (std::size_t i=0;i<34;++i) { assert(!seen[menu.region(i)]); seen[menu.region(i)]=true; }
+    assert(menu.select()==Action::Load && menu.loading && menu.query.option==18 && !menu.query.offset);
+    menu.move(1);
+    assert(menu.select()==Action::Render && !menu.cursor);  // nothing to choose while loading
+    menu.finish(nullptr);
+    assert(menu.count()==1 && !strcmp(shown(),"加载失败 · 重试") && menu.select()==Action::Load);
+    menu.finish(answer(8,true,11));
+    assert(menu.count()==9 && menu.select()==Action::Play);
+    menu.move(-1);
+    assert(!strcmp(shown(),"下一页") && menu.select()==Action::Load && menu.query.page==1 && menu.query.offset==11 && !menu.result);
+    menu.finish(answer(3,true,40));
+    menu.move(3);
+    assert(!strcmp(shown(),"下一页"));
+    menu.move(1);
+    assert(!strcmp(shown(),"上一页") && menu.select()==Action::Load && !menu.query.page && !menu.query.offset);
+    menu.finish(answer(0,false));
+    assert(!strcmp(shown(),"本页无台 · 重试"));
+    menu.back();
+    assert(menu.screen==Screen::Regions && !menu.cursor && !menu.loading);
     menu.move(-1);
     assert(menu.cursor==33);
-    menu.move(-5);
-    assert(menu.select()==Action::Load && menu.query.option==28);
-    menu.back();
-    assert(menu.screen==Screen::Regions && menu.cursor==28 && !menu.loading);
-    menu.back();
-    menu.move(1);
-    menu.select();
-    assert(menu.screen==Screen::Genres && menu.count()==10);
-    menu.select();
-    assert(menu.query.filter==RadioFilter::Genre);
-    menu.back(); menu.back(); menu.back();
+    menu.move(-6);
+    assert(menu.cursor==27);
+    menu.home_region=SIZE_MAX;
+    assert(menu.region(0)==0 && menu.region(33)==33);
+    menu.back(); menu.back();
     assert(!menu.visible());
+}
+
+void test_recent() {
+    using namespace radio_recent;
+    static RadioDirectoryPage page, back;
+    uint8_t data[kBytes];
+    const auto make=[](unsigned i) {
+        RadioStation s{};
+        std::snprintf(s.name,sizeof(s.name),"苏州新闻综合广播%u",i);
+        std::snprintf(s.description,sizeof(s.description),"当地电台 · 网络直播");
+        std::snprintf(s.url,sizeof(s.url),"http://lhttp.qtfm.cn/live/%u/64k.mp3",5000000+i);
+        s.frequency_decihz=static_cast<uint16_t>(900+i);
+        return s;
+    };
+    for (unsigned i=0;i<10;++i) insert_first(page,make(i));
+    assert(page.count==8 && same(page.rows[0],make(9)) && same(page.rows[7],make(2)));
+    insert_first(page,make(5));  // heard again: moves up, no duplicate
+    assert(page.count==8 && same(page.rows[0],make(5)) && same(page.rows[7],make(2)));
+    std::size_t size=pack(page,data,sizeof(data));
+    assert(unpack(data,size,back.rows,8)==8);
+    for (std::size_t i=0;i<8;++i)
+        assert(same(page.rows[i],back.rows[i]) && !strcmp(page.rows[i].name,back.rows[i].name) &&
+               !strcmp(page.rows[i].description,back.rows[i].description) && page.rows[i].frequency_decihz==back.rows[i].frequency_decihz);
+    assert(!strcmp(back.rows[0].url,"http://lhttp.qingting.fm/live/5000005/64k.mp3"));
+    // Any single station fits its record; too many long ones drop the oldest.
+    RadioStation longest{};
+    std::memset(longest.name,'n',sizeof(longest.name)-1); std::memset(longest.description,'d',sizeof(longest.description)-1);
+    std::memset(longest.url,'u',sizeof(longest.url)-1); std::memcpy(longest.url,"http://",7);
+    uint8_t one[kOneBytes];
+    assert(pack(longest,one,sizeof(one)-1));
+    for (unsigned i=0;i<4;++i) { longest.url[20]=static_cast<char>('a'+i); insert_first(page,longest); }
+    size=pack(page,data,sizeof(data));
+    assert(size<=sizeof(data) && unpack(data,size,back.rows,8)==2 && back.rows[0].url[20]=='d');
+    // Damaged or foreign data never yields a bad station.
+    size=pack(page,data,sizeof(data));
+    for (std::size_t cut=0;cut<size;++cut) assert(unpack(data,cut,back.rows,8)<=2);
+    data[0]=9;
+    assert(!unpack(data,size,back.rows,8));
 }
 
 int main(int argc,char **argv) {
     test_directory_pages();
     test_library();
+    test_recent();
     RadioStation stations[8] = {};RadioLocation preferred={},location={};
     std::strcpy(preferred.city,"珠海");std::strcpy(preferred.region,"广东");
     reset();

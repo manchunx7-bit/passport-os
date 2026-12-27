@@ -13,15 +13,19 @@ struct RadioLocation {
 
 using RadioCatalogCancelled = bool (*)();
 
-enum class RadioFilter { All, Region, Genre };
+enum class RadioFilter { Region, Genre };
 struct RadioQuery {
-    RadioFilter filter = RadioFilter::All;
+    RadioFilter filter = RadioFilter::Region;
     std::size_t option = 0;
-    std::size_t page = 0;
+    std::size_t page = 0;    // shown to the listener
+    std::size_t offset = 0;  // directory rows before this page
 };
 std::size_t radio_filter_count(RadioFilter filter);
 const char *radio_filter_name(RadioFilter filter, std::size_t index);
-// A successful page may contain zero playable rows. Never pad it with presets.
+// Index into the Region filter, or its count when the place is not known.
+std::size_t radio_region_index(const char *region, const char *city);
+// Most listened first. Built-in channels are left out of a genre that already
+// lists them. A successful page may contain zero playable rows. Never pad it with presets.
 bool radio_catalog_page(const RadioQuery &query, RadioDirectoryPage &out,
                         RadioCatalogCancelled cancelled = nullptr);
 

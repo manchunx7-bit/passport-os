@@ -35,6 +35,8 @@ std::atomic<uint32_t> s_episode_offset{0};
 unsigned block, writes, successes, meters;
 bool app_registry_screen_is_on() { return block % 2 == 0; }
 int64_t now;
+std::atomic<uint32_t> s_heard_generation{0};
+constexpr int64_t kHeardUs = 5000000;
 bool request_still_current(int, int) { return true; }
 int esp_audio_simple_dec_process(int, Raw *r, esp_audio_simple_dec_out_t *f) {
     r->consumed=std::min<uint32_t>(r->len, 1024);
@@ -60,12 +62,12 @@ void report_playback(RadioPlaybackState,const char*) {}
 void test(Case type) {
     mode=type;
     now=0;
-    writes=successes=meters=s_episode_offset=0;
-    int generation=0, station=0, decoder=0;
+    writes=successes=meters=s_episode_offset=s_heard_generation=0;
+    int generation=3, station=0, decoder=0;
     bool decode_failed=false, out_of_memory=false, format_ready=false, showing_playing=false, played_audio=false;
     uint8_t source_channels=0, output[kOutputSize], input[kInputSize];
     uint32_t sample_rate=0, stream_offset=0;
-    int64_t decoding_since=0, last_meter_us=0;
+    int64_t decoding_since=0, last_meter_us=0, playing_since=0;
     struct Dsp { void configure(uint32_t,int){} void process(int16_t*,size_t){} } dsp;
     const unsigned blocks = mode==Case::SilentTail ? 4 : 600;
     for (block=0; block<blocks && !decode_failed; ++block) {
@@ -88,8 +90,9 @@ void test(Case type) {
         assert(reached_end && successes==2400 && s_episode_offset==2457600);
         assert(writes==successes + (mode==Case::TransientWrite));
         assert(meters > 0 && meters <= 300);
+        assert(s_heard_generation==3);  // long enough for the recent list
     } else if (mode==Case::SilentTail) {
-        assert(!reached_end && s_episode_offset==8192);
+        assert(!reached_end && s_episode_offset==8192 && !s_heard_generation);
     } else {
         assert(decode_failed && now<=14000000);
         assert(s_episode_offset==(mode==Case::NeverPcm ? 0u : 8192u));

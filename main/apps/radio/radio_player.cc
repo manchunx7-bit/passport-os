@@ -1,5 +1,6 @@
 #include "radio_presets.h"
 #include "radio_national.h"
+#include "radio_recent.h"
 #include "radio_player.h"
 #include "launcher/app_registry.h"
 #include "radio_stream_buffer.h"
@@ -35,6 +36,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <new>
 #include <strings.h>
 #include "app_locale.h"
 
@@ -86,6 +88,9 @@ std::atomic<bool> s_wanted_playing{true};
 std::atomic<std::size_t> s_station_index{0};
 std::atomic<std::size_t> s_station_count{0};
 std::atomic<uint32_t> s_generation{1};
+// The playback (its generation) that has been heard long enough to be recent.
+std::atomic<uint32_t> s_heard_generation{0};
+constexpr int64_t kHeardUs = 5 * 1000 * 1000;
 std::atomic<bool> s_stream_active{false};
 std::atomic<bool> s_shutdown_requested{false};
 std::atomic<TaskHandle_t> s_player_task{nullptr};
@@ -94,7 +99,6 @@ SemaphoreHandle_t s_station_mutex;
 bool s_decoders_registered;
 RadioStation *s_stations;
 radio_national::Lineup s_lineup{};
-static_assert(kMaxStations + radio_national::kCount <= UINT8_MAX);  // saved index
 bool s_finite_stream;
 // Finite playback has one track. Keep its signed URL in the remaining
 // station slots, separate from both the station snapshot and HLS scratch.
@@ -129,35 +133,6 @@ RadioStation station_snapshot(std::size_t index) {
     return station;
 }
 
-void save_setting(const char *key, uint8_t value) {
-    nvs_handle_t handle;
-    if (nvs_open("radio", NVS_READWRITE, &handle) != ESP_OK) return;
-    nvs_set_u8(handle, key, value);
-    nvs_commit(handle);
-    nvs_close(handle);
-}
-
-uint8_t load_setting(const char *key, uint8_t fallback) {
-    nvs_handle_t handle;
-    if (nvs_open("radio", NVS_READONLY, &handle) != ESP_OK) return fallback;
-    uint8_t value = fallback;
-    if (nvs_get_u8(handle, key, &value) != ESP_OK) value = fallback;
-    nvs_close(handle);
-    return value;
-}
-
-void save_station_name(const char *name) {
-    nvs_handle_t handle;
-    if (nvs_open("radio", NVS_READWRITE, &handle) != ESP_OK) return;
-    if (name && name[0]) {
-        nvs_set_str(handle, "station_name", name);
-    } else {
-        nvs_erase_key(handle, "station_name");
-    }
-    nvs_commit(handle);
-    nvs_close(handle);
-}
-
 // Copies the station name the listener last chose. Returns false when no
 // station has been remembered yet.
 bool load_station_name(char *name, std::size_t capacity) {
@@ -175,11 +150,37 @@ bool load_station_name(char *name, std::size_t capacity) {
     return name[0] != '\0';
 }
 
+// The chosen station with its address, so one found online also resumes.
+void save_station(const RadioStation &station) {
+    uint8_t data[radio_recent::kOneBytes];
+    data[0] = radio_recent::kVersion;
+    const std::size_t size = radio_recent::pack(station, data + 1, sizeof(data) - 1);
+    nvs_handle_t handle;
+    if (!size || nvs_open("radio", NVS_READWRITE, &handle) != ESP_OK) return;
+    nvs_set_blob(handle, "last", data, size + 1);
+    nvs_commit(handle);
+    nvs_close(handle);
+}
+
+bool load_station(RadioStation &station) {
+    station = {};
+    uint8_t data[radio_recent::kOneBytes];
+    std::size_t size = sizeof(data);
+    nvs_handle_t handle;
+    if (nvs_open("radio", NVS_READONLY, &handle) == ESP_OK) {
+        const esp_err_t error = nvs_get_blob(handle, "last", data, &size);
+        nvs_close(handle);
+        if (error == ESP_OK && radio_recent::unpack(data, size, &station, 1)) return true;
+    }
+    // Firmware before the recent list stored only the name.
+    return load_station_name(station.name, sizeof(station.name));
+}
+
 // Installs a catalog under the station mutex and reports the index that should
-// stay selected. `preferred_name` keeps the previous station when the fresh
-// catalog still carries it.
+// stay selected. `preferred` keeps the previous station: from the fresh catalog
+// or the built-in channels, else at the head of the recent list.
 bool install_stations(const RadioStation *stations, std::size_t count,
-                      const char *preferred_name, std::size_t *selected) {
+                      const RadioStation *preferred, std::size_t *selected) {
     if (!stations || count == 0 || !s_stations || !s_station_mutex) return false;
     count = std::min(count, kMaxStations);
 
@@ -193,7 +194,25 @@ bool install_stations(const RadioStation *stations, std::size_t count,
                     (kMaxStations - count) * sizeof(RadioStation));
     }
     std::size_t index = 0;
-    count = s_lineup.build(s_stations, count, preferred_name, index);
+    count = s_lineup.build(s_stations, count, preferred, index);
+    if (index == count) {
+        index = 0;
+        if (preferred && preferred->url[0]) {
+            auto page = radio_player_recent();
+            if (!page) page.reset(new (std::nothrow) RadioDirectoryPage{});
+            if (page) {
+                radio_recent::insert_first(*page, *preferred);
+                // Local stations fill the rest, so up and down always lead somewhere.
+                for (std::size_t i = 0; i < s_lineup.local_count && page->count < RadioDirectoryPage::kSize; ++i) {
+                    std::size_t seen = 0;
+                    while (seen < page->count && !radio_recent::same(page->rows[seen], s_stations[i])) ++seen;
+                    if (seen == page->count) page->rows[page->count++] = s_stations[i];
+                }
+                count = page->count;
+                s_lineup.online = std::move(page);
+            }
+        }
+    }
     s_station_count.store(count, std::memory_order_release);
     s_station_index.store(index, std::memory_order_release);
     xSemaphoreGive(s_station_mutex);
@@ -369,8 +388,9 @@ StreamResult stream_to_phone(RadioSource &source, std::size_t station, uint32_t 
             const auto &feed = *static_cast<Feed *>(context);
             return !request_still_current(feed.generation, feed.station);
         },
-        [](void *context, uint32_t, uint32_t bytes, bool playing) {
+        [](void *context, uint32_t ms, uint32_t bytes, bool playing) {
             auto &feed = *static_cast<Feed *>(context);
+            if (ms >= kHeardUs / 1000) s_heard_generation.store(feed.generation);
             if (s_finite_stream) s_episode_offset.store(feed.offset + bytes);
             if (playing) feed.show(RadioPlaybackState::Playing, "正在播放");
             else feed.show(RadioPlaybackState::Buffering, PASSPORT_TR("正在缓冲", "正在緩衝"));
@@ -430,26 +450,19 @@ StreamResult stream_station(std::size_t station, uint32_t generation, RadioSourc
     uint8_t *extension = nullptr;
     if (s_finite_stream) clear_episode_levels();
 
-    // QingTing channels play from their HLS mirror; if that returns an HTTP
-    // unavailable status (e.g. 404/403/410), remember that URL and fall back
-    // immediately to the original MP3 URL.
-    static char s_qingting_no_hls_url[64] = "";
-    char hls_url[64];
-    const bool qingting = !s_finite_stream &&
-                          radio_hls::qingting_hls(preset.url, hls_url, sizeof(hls_url)) &&
-                          std::strcmp(hls_url, s_qingting_no_hls_url) != 0;
+    static radio_hls::QingtingRoute s_route;
     do {
-        bool opened = request_still_current(generation, station) &&
-                      (s_finite_stream ? source.open_episode(url, stream_offset)
-                                       : source.open(qingting ? hls_url : preset.url));
-        if (!opened && qingting && !source.oom() && request_still_current(generation, station)) {
-            const int http_status = source.status();
-            if (http_status == 404 || http_status == 403 || http_status == 410) {
-                ESP_LOGW(kTag, "QingTing HLS unavailable (HTTP %d), falling back to MP3", http_status);
-                std::snprintf(s_qingting_no_hls_url, sizeof(s_qingting_no_hls_url), "%s", hls_url);
-                opened = source.open(preset.url, 0);
-            }
-        }
+        const auto gone = [&] {
+            const int status = source.status();
+            if (source.oom() || !request_still_current(generation, station) ||
+                (status != 404 && status != 403 && status != 410)) return false;
+            ESP_LOGW(kTag, "QingTing address unavailable (HTTP %d), trying the next one", status);
+            return true;
+        };
+        const bool opened = request_still_current(generation, station) &&
+                            (s_finite_stream ? source.open_episode(url, stream_offset)
+                                             : radio_hls::open_station(preset.url, s_route,
+                                                   [&](const char *address) { return source.open(address); }, gone));
         if (!opened) {
             out_of_memory = source.oom();
             break;
@@ -518,6 +531,7 @@ StreamResult stream_station(std::size_t station, uint32_t generation, RadioSourc
         uint32_t refills = 0;
         int64_t stats_at = esp_timer_get_time();
         int64_t last_meter_us = 0;
+        int64_t playing_since = 0;
         int64_t buffer_started = stats_at;
         int64_t decoding_since = 0;
         while (request_still_current(generation, station)) {
@@ -664,9 +678,12 @@ StreamResult stream_station(std::size_t station, uint32_t generation, RadioSourc
                             calculate_levels(frame.buffer, mono_bytes, 1);
                             last_meter_us = now;
                         }
+                        if (showing_playing && now - playing_since >= kHeardUs)
+                            s_heard_generation.store(generation, std::memory_order_relaxed);
                         if (!showing_playing) {
                             played_audio = true;
                             showing_playing = true;
+                            playing_since = now;
                             report_playback(RadioPlaybackState::Playing, "正在播放");
                         }
                     }
@@ -941,11 +958,11 @@ bool radio_player_init(bool finite_stream) {
         s_station_index.store(0);
     } else {
         // The saved index is relative to a changing city list. Restore by
-        // name even if discovery fails and only built-in stations remain.
-        char remembered[sizeof(RadioStation::name)] = {};
-        load_station_name(remembered, sizeof(remembered));
+        // address or name even if discovery fails and only built-in stations remain.
+        RadioStation remembered;
+        const bool known = load_station(remembered);
         if (!install_stations(kRadioPresets, sizeof(kRadioPresets) / sizeof(kRadioPresets[0]),
-                              remembered, nullptr)) return cleanup_failed_init();
+                              known ? &remembered : nullptr, nullptr)) return cleanup_failed_init();
     }
 
     if (bsp_audio_init_playback() != ESP_OK) return cleanup_failed_init();
@@ -1123,7 +1140,43 @@ bool radio_player_choose(RadioBank bank, std::size_t index, std::unique_ptr<Radi
     return true;
 }
 
+std::unique_ptr<RadioDirectoryPage> radio_player_recent() {
+    std::unique_ptr<RadioDirectoryPage> page;
+    std::unique_ptr<uint8_t[]> data(new (std::nothrow) uint8_t[radio_recent::kBytes]);
+    nvs_handle_t handle;
+    if (!data || nvs_open("radio", NVS_READONLY, &handle) != ESP_OK) return page;
+    std::size_t size = radio_recent::kBytes;
+    const esp_err_t error = nvs_get_blob(handle, "recent", data.get(), &size);
+    nvs_close(handle);
+    if (error != ESP_OK) return page;
+    page.reset(new (std::nothrow) RadioDirectoryPage{});
+    if (page) page->count = radio_recent::unpack(data.get(), size, page->rows, RadioDirectoryPage::kSize);
+    if (page && !page->count) page.reset();
+    return page;
+}
+
+void radio_player_remember_heard() {
+    // A pause or station change starts a new generation, so this runs once per listen.
+    if (s_finite_stream || s_heard_generation.load() != s_generation.load()) return;
+    s_heard_generation.store(0);
+    auto page = radio_player_recent();
+    if (!page) page.reset(new (std::nothrow) RadioDirectoryPage{});
+    std::unique_ptr<uint8_t[]> data(new (std::nothrow) uint8_t[radio_recent::kBytes]);
+    if (!page || !data) return;
+    const RadioStation station = radio_player_station(s_station_index.load());
+    if (!station.url[0] || (page->count && radio_recent::same(page->rows[0], station))) return;
+    radio_recent::insert_first(*page, station);
+    const std::size_t size = radio_recent::pack(*page, data.get(), radio_recent::kBytes);
+    nvs_handle_t handle;
+    if (nvs_open("radio", NVS_READWRITE, &handle) != ESP_OK) return;
+    if (nvs_set_blob(handle, "recent", data.get(), size) != ESP_OK)
+        ESP_LOGW(kTag, "Recent stations not saved");
+    nvs_commit(handle);
+    nvs_close(handle);
+}
+
 void radio_player_select_relative(int delta) {
+    radio_player_remember_heard();
     const int count = static_cast<int>(radio_player_station_count());
     const int current = static_cast<int>(s_station_index.load());
     const std::size_t next = static_cast<std::size_t>((current + delta + count) % count);
@@ -1137,10 +1190,7 @@ void select_station(std::size_t index, bool remember) {
     s_station_index.store(index, std::memory_order_release);
     s_generation.fetch_add(1, std::memory_order_acq_rel);
     const RadioStation chosen = radio_player_station(index);
-    if (remember) {
-        save_setting("station", static_cast<uint8_t>(index));
-        save_station_name(chosen.name);
-    }
+    if (remember) save_station(chosen);
     radio_ui_set_station(index, radio_player_station_count(), chosen);
     if (radio_player_is_playing()) {
         report_playback(RadioPlaybackState::Connecting, PASSPORT_TR("正在切换电台", "正在切換電台"));
@@ -1169,9 +1219,7 @@ bool radio_player_replace_stations(const RadioStation *stations, std::size_t cou
     std::size_t selected = 0;
     if (!install_stations(stations, count, nullptr, &selected)) return false;
 
-    save_setting("station", static_cast<uint8_t>(selected));
     const RadioStation chosen = radio_player_station(selected);
-    save_station_name(chosen.name);
     radio_ui_set_station(selected, radio_player_station_count(), chosen);
     ESP_LOGI(kTag, "Installed local catalog with %u stations",
              static_cast<unsigned>(radio_player_station_count()));
@@ -1180,21 +1228,20 @@ bool radio_player_replace_stations(const RadioStation *stations, std::size_t cou
 
 bool radio_player_replace_stations_resuming(const RadioStation *stations,
                                            std::size_t count) {
-    char remembered[sizeof(RadioStation::name)] = {};
-    const bool has_remembered = load_station_name(remembered, sizeof(remembered));
+    // Nothing is saved here: a station missing from this catalog must stay remembered.
+    RadioStation remembered;
+    const bool has_remembered = load_station(remembered);
 
     std::size_t selected = 0;
-    if (!install_stations(stations, count, has_remembered ? remembered : nullptr,
+    if (!install_stations(stations, count, has_remembered ? &remembered : nullptr,
                           &selected)) {
         return false;
     }
 
-    save_setting("station", static_cast<uint8_t>(selected));
     const RadioStation chosen = radio_player_station(selected);
-    save_station_name(chosen.name);
     radio_ui_set_station(selected, radio_player_station_count(), chosen);
-    if (has_remembered && selected > 0) {
-        ESP_LOGI(kTag, "Resumed remembered station '%s' at index %u",
+    if (has_remembered) {
+        ESP_LOGI(kTag, "Resumed station '%s' at index %u",
                  chosen.name, static_cast<unsigned>(selected));
     } else {
         ESP_LOGI(kTag, "Installed local catalog with %u stations",

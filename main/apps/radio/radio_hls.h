@@ -17,8 +17,10 @@ inline bool starts(const char *s, const char *prefix) {
 // QingTing's long-lived paced MP3 endpoint (lhttp.*/live/<id>/64k.mp3) stalls on
 // the device with doubling retransmission gaps; the same channel's 64 kbps AAC
 // HLS (short segment fetches, the path CNR uses) plays steadily. Rewrites to
-// http://ls.qingting.fm/live/<id>.m3u8?bitrate=64, or returns false.
-inline bool qingting_hls(const char *url, char *out, size_t cap) {
+// http://ls.qingting.fm/live/<id>.m3u8?bitrate=64, or returns false. Most county
+// channels answer 404 there and exist only as MPEG-TS: `ts` asks for that list,
+// http://ls.qingting.fm/live/<id>/64k.m3u8. TS needs more decoder memory, so AAC goes first.
+inline bool qingting_hls(const char *url, char *out, size_t cap, bool ts = false) {
     const char *p = url;
     if (starts(p, "http://")) p += 7;
     else if (starts(p, "https://")) p += 8;
@@ -30,8 +32,25 @@ inline bool qingting_hls(const char *url, char *out, size_t cap) {
     const char *end = id;
     while (*end >= '0' && *end <= '9') ++end;
     if (end == id || end - id > 12 || std::strcmp(end, "/64k.mp3") != 0) return false;
-    const int n = std::snprintf(out, cap, "http://ls.qingting.fm/live/%.*s.m3u8?bitrate=64", int(end - id), id);
+    const int n = std::snprintf(out, cap, ts ? "http://ls.qingting.fm/live/%.*s/64k.m3u8"
+                                            : "http://ls.qingting.fm/live/%.*s.m3u8?bitrate=64", int(end - id), id);
     return n > 0 && size_t(n) < cap;
+}
+// Where the last channel that lacked an address was found, so its reconnects go straight there.
+struct QingtingRoute { char channel[64]{}; uint8_t step{}; };
+// Opens a station: QingTing tries AAC HLS, TS HLS, then the original MP3 URL.
+// Only `gone()` (the server has no such list) moves on; a slow network retries in place.
+template<class Open, class Gone>
+bool open_station(const char *url, QingtingRoute &route, Open open, Gone gone) {
+    char channel[64], address[64];
+    if (!qingting_hls(url, channel, sizeof(channel))) return open(url);
+    for (uint8_t step = std::strcmp(route.channel, channel) ? 0 : route.step;; ++step) {
+        if (step < 2) qingting_hls(url, address, sizeof(address), step == 1);
+        if (open(step < 2 ? address : url)) return true;
+        if (step == 2 || !gone()) return false;
+        std::snprintf(route.channel, sizeof(route.channel), "%s", channel);
+        route.step = step + 1;
+    }
 }
 inline bool resolve(const char *base, const char *ref, char *out, size_t cap) {
     if (!ref[0] || std::strchr(ref, '\r') || std::strchr(ref, '\n')) return false;

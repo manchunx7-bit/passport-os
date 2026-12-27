@@ -1,6 +1,7 @@
 #include "apps/radio/radio_hls.h"
 #include <cassert>
 #include <string>
+#include <vector>
 #include <cstdio>
 using namespace radio_hls;
 void feed(Playlist &p, const std::string &s, const char *base = "https://radio.test/live/index.m3u8?token=x") {
@@ -55,6 +56,35 @@ int main() {
     assert(!qingting_hls("http://lhttp.qtfm.cn.evil.test/live/1/64k.mp3", q, sizeof q));
     assert(!qingting_hls("http://satellitepull.cnr.cn/live/wxzgzs/playlist.m3u8", q, sizeof q));
     assert(!qingting_hls("http://lhttp.qtfm.cn/live/1262/64k.mp3", q, 20));
+    assert(qingting_hls("http://lhttp.qtfm.cn/live/5022079/64k.mp3", q, sizeof q, true) &&
+           !std::strcmp(q, "http://ls.qingting.fm/live/5022079/64k.m3u8"));
+    // AAC list, then the TS list, then the MP3; a reconnect starts where the channel was found.
+    {
+        const std::string aac = "http://ls.qingting.fm/live/7.m3u8?bitrate=64", ts = "http://ls.qingting.fm/live/7/64k.m3u8",
+                          mp3 = "http://lhttp.qtfm.cn/live/7/64k.mp3", other = "http://lhttp.qtfm.cn/live/8/64k.mp3";
+        std::vector<std::string> tried;
+        std::string works = ts;
+        bool missing = true;
+        QingtingRoute route;
+        const auto open = [&](const char *address) { tried.push_back(address); return address == works; };
+        const auto gone = [&] { return missing; };
+        assert(open_station(mp3.c_str(), route, open, gone) && (tried == std::vector<std::string>{aac, ts}));
+        tried.clear();
+        assert(open_station(mp3.c_str(), route, open, gone) && (tried == std::vector<std::string>{ts}));
+        tried.clear();
+        works = mp3;
+        assert(open_station(mp3.c_str(), route, open, gone) && (tried == std::vector<std::string>{ts, mp3}));
+        tried.clear();
+        works = "http://ls.qingting.fm/live/8.m3u8?bitrate=64";
+        assert(open_station(other.c_str(), route, open, gone) && tried.size() == 1);
+        tried.clear();
+        works.clear();
+        missing = false;  // a timeout says nothing about the address
+        route = {};
+        assert(!open_station(mp3.c_str(), route, open, gone) && (tried == std::vector<std::string>{aac}) && !route.step);
+        tried.clear();
+        assert(!open_station("http://radio.test/a", route, open, gone) && tried.size() == 1);
+    }
     p.reset(0, true);
     feed(p, "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-ALLOW-CACHE:YES\n#EXT-X-MEDIA-SEQUENCE:11357129\n#EXT-X-TARGETDURATION:8\n"
             "#EXTINF:7.04, no desc\n//ls-hw-ot.qtfm.cn/live/1262/64k/20261207/20/1610-107-1588238.aac\n"

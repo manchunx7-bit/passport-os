@@ -159,6 +159,7 @@ python3 tests/test_bsp_audio_profiles.py
 python3 tests/test_memory_telemetry.py
 python3 tests/test_radio_lifecycle.py
 python3 tests/test_radio_recovery.py
+python3 tests/test_radio_page.py
 python3 tests/test_home_portrait_lifecycle.py
 python3 tests/test_voice_startup.py
 "${CC:-cc}" -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -g \

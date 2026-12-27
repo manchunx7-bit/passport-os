@@ -43,7 +43,7 @@ Passport OS is open-source firmware for **FoloToy AI Passport** (ESP32-C3, 8 MB 
 
 <div align="center">
 
-| 🏠 Home | 📱 16 apps | 🎨 7 themes | 🗣️ 28 voice tools | 💻 Windows and macOS companion |
+| 🏠 Home | 📱 17 apps | 🎨 7 themes | 🗣️ 28 voice tools | 💻 Windows and macOS companion |
 | :---: | :---: | :---: | :---: | :---: |
 | Clock · weather · portrait · cards | Voice · music · radio · productivity · games | Classic Green / Travel Instrument / Pixel White / Neon Dark / Obsidian Studio | Control the whole device by voice | Wireless mic · remote & sync · screen mirroring |
 
@@ -59,7 +59,7 @@ Passport OS is open-source firmware for **FoloToy AI Passport** (ESP32-C3, 8 MB 
 | --- | --- |
 | **Home & Personalization** | Clock, local weather & PM2.5, true-color portrait, up to 6 visiting cards/QR codes; 7 themes, including the soft Day and Night looks with a card-style home and a 3×3 app grid; offline phone-portal setup; hideable apps |
 | **AI & Voice** | **Xiaozhi AI** (global wake, chat and device control) · **AI Voice** (wireless PC mic / voice typing) · **Muse** (lightweight streaming chat with companion proxy sync) |
-| **Audio** | **QQ Music** (QR login, charts/playlists/new releases, live lyrics, continuous play) · **NetEase Music** (QR login, playlists, search) · **City Radio** (local stations nationwide + CNR) · **Podcasts** · **Audiobooks** (shelf with resume) |
+| **Audio** | **QQ Music** (QR login, charts/playlists/new releases, live lyrics, continuous play) · **NetEase Music** (QR login, playlists, search) · **City Radio** (local stations nationwide + CNR) · **Podcasts** · **Audiobooks** (shelf with resume) · **Phone listening** (scan a QR code and hear the device through your phone's Bluetooth earphones) |
 | **Productivity** | **Pomodoro** · **Stopwatch** · **Reminders** (recurring alarms) · **Lists** (two-way PC sync) · **Settings** |
 | **Games** | **Tetris** · **Why Barking** (fly by making noise) · **Sound Jump** (long sound = long jump) |
 
@@ -74,7 +74,7 @@ Passport OS is open-source firmware for **FoloToy AI Passport** (ESP32-C3, 8 MB 
 
 - **Home**: large pixel clock, date and city, live weather / humidity / wind / PM2.5, plus your portrait, nickname and signature.
 - **Visiting cards**: short-press **UP** to flip through up to 6 cards or QR codes.
-- **App drawer**: short-press **OK**, then UP/DOWN to browse the 16 apps; hide the ones you don't use from the phone page or the companion.
+- **App drawer**: short-press **OK**, then UP/DOWN to browse the 17 apps; hide the ones you don't use from the phone page or the companion.
 - **Phone setup**: on first boot join the `Passport-WiFi-XXXX` hotspot and finish Wi-Fi, avatar, cards and profile in a phone browser — no app needed. Long-press **DOWN** to reopen it anytime.
 
 </td>
@@ -127,7 +127,8 @@ Passport OS is open-source firmware for **FoloToy AI Passport** (ESP32-C3, 8 MB 
 <td>
 
 - **Local stations nationwide + CNR**: stations for your city are listed automatically, alongside national channels such as China Voice.
-- **Radio-style UI**: tuning dial, big frequency digits and a dancing spectrum; UP/DOWN to switch, OK to pause.
+- **Radio-style UI**: tuning dial, big frequency digits and a dancing spectrum; UP/DOWN to switch. OK pauses and opens the station picker; press OK again to resume.
+- **Station picker**: recently played, categories (100 built-in picks plus more stations online), 34 regions, local stations and phone listening.
 - **Stutter-resistant HLS streaming** with fast switching, plus a sleep timer ("stop in 30 minutes").
 
 </td>

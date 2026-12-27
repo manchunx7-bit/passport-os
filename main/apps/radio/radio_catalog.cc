@@ -51,9 +51,6 @@ constexpr CityTranslation kChineseCities[] = {
     {"Kaohsiung", "高雄", "台湾"},
 };
 struct Province { const char *english; const char *chinese; };
-constexpr const char *kGenres[] = {
-    "新闻", "音乐", "交通", "故事", "文艺", "戏曲", "经济", "生活", "体育", "综合",
-};
 constexpr Province kProvinces[] = {
     {"Beijing","北京"},{"Tianjin","天津"},{"Hebei","河北"},{"Shanxi","山西"},
     {"Inner Mongolia","内蒙古"},{"Liaoning","辽宁"},{"Jilin","吉林"},
@@ -326,6 +323,15 @@ uint16_t parse_frequency(const char *name) {
     return 0;
 }
 
+// The category page already shows its built-in channels above the online ones.
+bool in_group(const char *url, const char *group) {
+    const unsigned id = group ? radio_national::channel_id(url) : 0;
+    if (id)
+        for (const auto &channel : radio_national::kChannels)
+            if (channel.id == id) return channel.description == group;
+    return false;
+}
+
 bool enabled(cJSON *entry, const char *name, bool default_value) {
     cJSON *v = cJSON_GetObjectItemCaseSensitive(entry, name);
     if (cJSON_IsBool(v)) return cJSON_IsTrue(v);
@@ -333,7 +339,8 @@ bool enabled(cJSON *entry, const char *name, bool default_value) {
 }
 
 void append_station(const char *json, const char *description,
-                    RadioStation *stations, std::size_t capacity, std::size_t &count) {
+                    RadioStation *stations, std::size_t capacity, std::size_t &count,
+                    const char *listed_group = nullptr) {
     if (count >= capacity) return;
     cJSON *entry = cJSON_Parse(json);
     if (!entry || !cJSON_IsObject(entry)) { cJSON_Delete(entry); return; }
@@ -348,7 +355,7 @@ void append_station(const char *json, const char *description,
         RadioStation candidate = {};
         normalize_stream_url(url, candidate.url, sizeof(candidate.url));
         if ((starts_with(candidate.url, "http://") || starts_with(candidate.url, "https://")) &&
-            !duplicate_url(stations, count, candidate.url)) {
+            !duplicate_url(stations, count, candidate.url) && !in_group(candidate.url, listed_group)) {
             copy_text(candidate.name, sizeof(candidate.name), name);
             copy_text(candidate.description, sizeof(candidate.description), description);
             candidate.frequency_decihz = parse_frequency(name);
@@ -394,7 +401,10 @@ bool query_directory(const DirectoryServers &servers, const RadioLocation &locat
                      const char *field, const char *value, const char *description,
                      RadioStation *stations, std::size_t capacity, std::size_t &count,
                      RadioCatalogCancelled stop, const RadioQuery *page = nullptr,
-                     bool *more = nullptr) {
+                     RadioDirectoryPage *result = nullptr) {
+    // Rows asked for per page: enough to fill it after dead, duplicate and
+    // built-in entries drop out. Reading stops as soon as the page is full.
+    constexpr std::size_t kPageRows = 40;
     if (cancelled(stop) || count >= capacity || (!page && !value[0]) || !servers.count) return false;
     char encoded[160] = {}, country[16] = {};
     url_encode(value, encoded, sizeof(encoded));
@@ -407,15 +417,13 @@ bool query_directory(const DirectoryServers &servers, const RadioLocation &locat
         const std::size_t i = (start + step) % servers.count;
         char url[384];
         if (page) {
-            // Look ahead by one raw record. Filtering and CDN deduplication
-            // can leave a short page even when more stations follow.
             count = 0;
-            *more = false;
+            result->more = false;
             std::snprintf(url, sizeof(url),
                 "http://%s/json/stations/search?countrycode=%s%s%s%s%s&codec=MP3"
-                "&hidebroken=true&bitrateMax=96&order=name&limit=%zu&offset=%zu",
+                "&hidebroken=true&bitrateMax=96&order=clickcount&reverse=true&limit=%zu&offset=%zu",
                 servers.hosts[i], country, *value ? "&" : "", field, *value ? "=" : "", encoded,
-                capacity + 1, page->page * capacity);
+                kPageRows, page->offset);
         } else {
             std::snprintf(url, sizeof(url),
                 "http://%s/json/stations/search?countrycode=%s&%s=%s&codec=MP3"
@@ -436,19 +444,32 @@ bool query_directory(const DirectoryServers &servers, const RadioLocation &locat
             esp_http_client_fetch_headers(client);
             if (esp_http_client_get_status_code(client) == 200) {
                 RadioJsonStream parser(object, kObjectCapacity);
+                const char *listed = page && page->filter == RadioFilter::Genre
+                                         ? radio_national::kCategories[page->option].group : nullptr;
+                std::size_t filled = 0;  // the row that completed the page
                 char chunk[512];
                 while (!cancelled(stop)) {
                     int n = esp_http_client_read(client, chunk, sizeof(chunk));
                     if (n <= 0) {
                         success = n == 0 && parser.Complete() && esp_http_client_is_complete_data_received(client);
+                        if (page) {
+                            result->more = parser.Objects() >= kPageRows;
+                            result->next = page->offset + (filled ? filled : parser.Objects());
+                        }
                         break;
                     }
                     parser.Feed(chunk, n, [&](const char *json) {
-                        if (page && parser.Objects() > capacity) return;
-                        append_station(json, description, stations, capacity, count);
+                        if (count >= capacity) return;
+                        append_station(json, description, stations, capacity, count, listed);
+                        if (count >= capacity) filled = parser.Objects();
                     });
-                    if (page) *more = parser.Objects() > capacity;
-                    else if (count >= capacity) { success = true; break; }
+                    // One row beyond a full page proves that another page exists.
+                    if (page && filled && parser.Objects() > filled) {
+                        result->more = success = true;
+                        result->next = page->offset + filled;
+                        break;
+                    }
+                    if (!page && count >= capacity) { success = true; break; }
                 }
             }
         }
@@ -611,23 +632,29 @@ RTC_NOINIT_ATTR CatalogCache s_catalog_cache;
 } // namespace
 
 std::size_t radio_filter_count(RadioFilter filter) {
-    if (filter == RadioFilter::Region) return sizeof(kProvinces) / sizeof(kProvinces[0]);
-    if (filter == RadioFilter::Genre) return sizeof(kGenres) / sizeof(kGenres[0]);
-    return 1;
+    return filter == RadioFilter::Region ? sizeof(kProvinces) / sizeof(kProvinces[0])
+                                         : radio_national::kCategoryCount;
+}
+
+std::size_t radio_region_index(const char *region, const char *city) {
+    const Province *province = region && region[0] ? find_province(region) : nullptr;
+    if (!province && city && city[0]) {
+        const CityTranslation *known = find_city(city, "");
+        province = find_province(known ? known->province : city);
+    }
+    return province ? static_cast<std::size_t>(province - kProvinces) : radio_filter_count(RadioFilter::Region);
 }
 
 const char *radio_filter_name(RadioFilter filter, std::size_t index) {
     if (index >= radio_filter_count(filter)) return "";
-    if (filter == RadioFilter::Region) return kProvinces[index].chinese;
-    if (filter == RadioFilter::Genre) return kGenres[index];
-    return PASSPORT_TR("全国电台", "全國電台");
+    return filter == RadioFilter::Region ? kProvinces[index].chinese : radio_national::kCategories[index].name;
 }
 
 bool radio_catalog_page(const RadioQuery &query, RadioDirectoryPage &out, RadioCatalogCancelled stop) {
     out.count = 0;
     out.more = false;
-    if (cancelled(stop) || query.option >= radio_filter_count(query.filter) ||
-        query.page > SIZE_MAX / RadioDirectoryPage::kSize) return false;
+    out.next = 0;
+    if (cancelled(stop) || query.option >= radio_filter_count(query.filter)) return false;
     RadioLocation loc = {};
     const char *country = "CN", *field = "", *value = "";
     if (query.filter == RadioFilter::Region) {
@@ -641,14 +668,15 @@ bool radio_catalog_page(const RadioQuery &query, RadioDirectoryPage &out, RadioC
             if (!std::strcmp(value, "Inner Mongolia")) value = "Nei Mongol";
             if (!std::strcmp(value, "Tibet")) value = "Xizang";
         }
-    } else if (query.filter == RadioFilter::Genre) {
+    } else {
         field = "name";
-        value = kGenres[query.option];
+        value = radio_national::kCategories[query.option].keyword;
+        if (!value) return false;
     }
     copy_text(loc.country_code, sizeof(loc.country_code), country);
     const auto servers = directory_servers(stop);
     if (!query_directory(servers, loc, field, value, PASSPORT_TR("在线电台", "線上電台"), out.rows, RadioDirectoryPage::kSize,
-                         out.count, stop, &query, &out.more) || cancelled(stop)) {
+                         out.count, stop, &query, &out) || cancelled(stop)) {
         out.count = 0;
         out.more = false;
         return false;

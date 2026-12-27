@@ -19,11 +19,18 @@ struct RadioDirectoryPage {
     RadioStation rows[kSize];
     std::size_t count = 0;
     bool more = false;
+    std::size_t next = 0;  // directory offset of the following page
 };
 enum class RadioBank { Local, Featured, Online };
 std::size_t radio_player_local_count();
 RadioStation radio_player_local_station(std::size_t index);
-// Only a confirmed online choice transfers ownership of the page.
+// Stations heard for a while, latest first; null when there are none.
+std::unique_ptr<RadioDirectoryPage> radio_player_recent();
+// Adds the current station to that list once it has been heard long enough.
+// Call on the input task before a pause, a station change or the app's exit.
+void radio_player_remember_heard();
+// Online also plays from the recent list. Only a confirmed online choice
+// transfers ownership of the page.
 bool radio_player_choose(RadioBank bank, std::size_t index, std::unique_ptr<RadioDirectoryPage> &page);
 
 enum class RadioPlaybackState {
