@@ -396,6 +396,25 @@ constexpr IconGlyph kIconGlyphs[] = {
         ".................",
         ".................",
     }},
+    {APP_ID_PHONE_LISTEN, {  // phone sending sound
+        ".................",
+        ".########........",
+        ".#......#........",
+        ".#......#......#.",
+        ".#......#...#...#",
+        ".#......#....#..#",
+        ".#......#.#...#.#",
+        ".#......#..#..#.#",
+        ".#......#..#..#.#",
+        ".#......#.#...#.#",
+        ".#......#....#..#",
+        ".#......#...#...#",
+        ".########......#.",
+        ".#..##..#........",
+        ".########........",
+        ".................",
+        ".................",
+    }},
     {APP_ID_SOUND_JUMP, {  // Claude character
         ".................",
         ".................",
@@ -502,7 +521,7 @@ void update_card_content() {
     if (ui_theme_is_studio()) {
         switch (app->id) {
             case APP_ID_XIAOZHI: case APP_ID_MUSE: color = UI_ACCENT; break;
-            case APP_ID_RADIO: case APP_ID_VOICE: case APP_ID_TETRIS: color = UI_SECONDARY; break;
+            case APP_ID_RADIO: case APP_ID_VOICE: case APP_ID_TETRIS: case APP_ID_PHONE_LISTEN: color = UI_SECONDARY; break;
             case APP_ID_AUDIOBOOK: case APP_ID_GAME: color = UI_TERTIARY; break;
             case APP_ID_PODCAST: case APP_ID_REMINDERS: color = UI_WARNING; break;
             case APP_ID_NETEASE: case APP_ID_POMODORO: color = UI_DANGER; break;
@@ -512,7 +531,7 @@ void update_card_content() {
     } else if (ui_theme_is_multicolor()) {
         switch (app->id) {
             case APP_ID_RADIO: case APP_ID_GAME: case APP_ID_POMODORO: color = UI_TERTIARY; break;
-            case APP_ID_VOICE: case APP_ID_TETRIS: color = UI_SECONDARY; break;
+            case APP_ID_VOICE: case APP_ID_TETRIS: case APP_ID_PHONE_LISTEN: color = UI_SECONDARY; break;
             case APP_ID_XIAOZHI: case APP_ID_QQ_MUSIC: case APP_ID_STOPWATCH: case APP_ID_LISTS: color = UI_SUCCESS; break;
             case APP_ID_REMINDERS: case APP_ID_AUDIOBOOK: color = UI_WARNING; break;
             case APP_ID_NETEASE: color = UI_DANGER; break;

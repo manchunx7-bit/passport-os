@@ -705,7 +705,8 @@ void play_from(uint16_t index) {
                     Guard g;
                     model().session = true;
                 }
-                o = play({t.url, offset, total, t.song.duration_ms, interrupted}, model().tasks);
+                o = play({t.url, offset, total, t.song.duration_ms, interrupted, "https://music.163.com/",
+                          t.song.name, t.song.artist}, model().tasks);
                 Guard g;
                 model().session = false;
             }
@@ -1070,7 +1071,7 @@ void play_qq_session() {
             model().player_note[0] = 0;
         }
         const PlayOutcome outcome = play({model().qq_url, offset, total, song.duration_ms,
-                                          interrupted, nullptr}, model().tasks);
+                                          interrupted, nullptr, song.name, song.artist}, model().tasks);
         {
             Guard g;
             model().session = false;

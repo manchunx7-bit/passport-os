@@ -4,7 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 
-static ui_theme_t s_ui_theme = UI_THEME_CLASSIC;
+static ui_theme_t s_ui_theme = UI_THEME_NIGHT;
 
 /* Palettes share fonts, images and layout; colour data adds no live UI tree. */
 static const uint32_t s_palettes[UI_THEME_COUNT][UI_COLOR_COUNT] = {
@@ -53,7 +53,7 @@ static const uint32_t s_playful_dark[UI_COLOR_COUNT] = {
 
 void ui_theme_set(ui_theme_t theme)
 {
-    s_ui_theme = (unsigned)theme < UI_THEME_COUNT ? theme : UI_THEME_CLASSIC;
+    s_ui_theme = (unsigned)theme < UI_THEME_COUNT ? theme : UI_THEME_NIGHT;
 }
 
 ui_theme_t ui_theme_get(void) { return s_ui_theme; }

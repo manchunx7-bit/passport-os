@@ -23,6 +23,7 @@ void radio_player_set_network(bool) {}
 bool radio_player_wait_idle(uint32_t) { return true; }
 std::string url;
 uint32_t requested;
+namespace phone_relay { void set_title(const char *) {} bool active() { return false; } bool connected() { return false; } }
 bool radio_player_play_episode(const char *next, uint32_t offset) {
     url = next; requested = offset; return true;
 }

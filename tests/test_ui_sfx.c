@@ -1,4 +1,7 @@
 #include "game_audio_mocks/platform.h"
+#include <stdbool.h>
+static bool phone_listening;
+static bool bsp_audio_has_sink(void) { return phone_listening; }
 #include "../main/ui_sfx.c"
 #include "../main/ui_sfx_tone.c"
 #include <stdio.h>
@@ -196,6 +199,10 @@ int main(void) {
     volume = 0; alarm_before = written_bytes; assert(!ui_sfx_alarm_tick(32)); finish();
     assert(written_bytes - alarm_before == 48000 + 256 && ui_sfx_alarm_tick(32)); volume = 80;
     ui_sfx_set_enabled(true);
+    // While a phone listens clicks stay silent; alarms still sound.
+    phone_listening = true; const unsigned requests = atomic_load(&s_requests);
+    ui_sfx_play(UI_SFX_NAV); assert(atomic_load(&s_requests) == requests && !s_running);
+    assert(!ui_sfx_alarm_tick(32)); finish(); assert(ui_sfx_alarm_tick(32)); phone_listening = false;
     assert(creates == deletes && s_lock == 0 && ui_sfx_prepare_stop());
     puts("UI feedback: clean harmonic PCM, smooth envelope, mute, burst coalescing, expired requests, ownership refusal, IO failures, cancellation and 30 sessions PASS");
 }

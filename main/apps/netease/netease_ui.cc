@@ -1,4 +1,5 @@
 // NetEase music screens: message, QR login, playlist/track lists, player.
+#include "phone_relay/phone_relay.h"
 #include "apps/netease/netease_ui.h"
 #include "src/misc/cache/instance/lv_image_cache.h"
 
@@ -197,7 +198,8 @@ void snapshot(Model &m, Snapshot &v, uint32_t now) {
         if (m.volume_notice && static_cast<int32_t>(now - m.volume_until_ms) > 0) m.volume_notice = false;
         if (m.volume_notice) std::snprintf(v.status, sizeof(v.status), "音量 %u%%", unsigned(bsp_audio_get_master_volume()));
         else std::snprintf(v.status, sizeof(v.status), "%s", m.ended ? PASSPORT_TR("已播完", "已播完") :
-            m.session ? (player_buffering() ? PASSPORT_TR("缓冲中", "緩衝中") : "播放中") : m.paused ? PASSPORT_TR("已暂停", "已暫停") : PASSPORT_TR("准备中", "準備中"));
+            m.session ? (phone_relay::active() && !phone_relay::connected() ? PASSPORT_TR("等待手机", "等待手機")
+                         : player_buffering() ? PASSPORT_TR("缓冲中", "緩衝中") : "播放中") : m.paused ? PASSPORT_TR("已暂停", "已暫停") : PASSPORT_TR("准备中", "準備中"));
         std::snprintf(v.note, sizeof(v.note), "%s", m.player_note);
         if (m.lyrics_ready && s_lyrics->count()) {
             const int cur = s_lyrics->line_at(v.elapsed + 300);

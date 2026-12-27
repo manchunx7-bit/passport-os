@@ -6,6 +6,7 @@
 #include "bsp_memory.h"
 #include "lwip/sockets.h"
 #include "launcher/launcher.h"
+#include "phone_relay/phone_relay.h"
 #include "launcher/wifi_setup.h"
 #include "launcher/wake_gate.h"
 #include "bsp_display.h"
@@ -55,6 +56,7 @@ extern const passport_app_t g_netease_app;
 extern const passport_app_t g_qq_music_app;
 extern const passport_app_t g_reminders_app;
 extern const passport_app_t g_lists_app;
+extern const passport_app_t g_phone_listen_app;
 
 namespace {
 
@@ -66,6 +68,7 @@ const passport_app_t *s_apps[] = {
     &g_qq_music_app,
     &g_podcast_app,
     &g_audiobook_app,
+    &g_phone_listen_app,
     &g_voice_app,
     &g_muse_app,
     &g_pomodoro_app,
@@ -639,7 +642,8 @@ void app_registry_switch_to(passport_app_id_t id) {
     s_drawer_pressed = -1;
     s_active_id = id;
     // manager 未初始化时只记忆档位,StartStation 后自动生效(见 wifi_manager)
-    WifiManager::GetInstance().SetPowerSaveLevel(power_save_level_for(id));
+    WifiManager::GetInstance().SetPowerSaveLevel(
+        phone_relay::active() ? WifiPowerSaveLevel::BALANCED : power_save_level_for(id));
 
     // 3. 启动新目标
     if (id == APP_ID_LAUNCHER) {

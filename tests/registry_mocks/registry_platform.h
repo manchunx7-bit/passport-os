@@ -33,7 +33,7 @@ inline void esp_pm_lock_acquire(esp_pm_lock_handle_t p){++*p;}
 inline void esp_pm_lock_release(esp_pm_lock_handle_t p){--*p;assert(*p>=0);}
 enum class WifiPowerSaveLevel{LOW_POWER,BALANCED};
 class WifiManager{public: static WifiManager& GetInstance(){static WifiManager w;return w;}
- void SetPowerSaveLevel(WifiPowerSaveLevel){} };
+ void SetPowerSaveLevel(WifiPowerSaveLevel level){last_level=level;} static inline WifiPowerSaveLevel last_level{}; };
 struct lv_obj_t{};
 struct lv_timer_t{bool paused=false;};
 struct lv_display_t{};

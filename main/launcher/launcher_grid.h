@@ -30,6 +30,7 @@ constexpr Look kLooks[] = {
     {APP_ID_QQ_MUSIC, "\uE2A6", 0x7FD97A, 0x3BAA4E, PASSPORT_TR("QQ音乐", "QQ音樂")},
     {APP_ID_PODCAST, "\uE0F2", 0xC79BF5, 0x8F63DD, PASSPORT_TR("播客", "Podcast")},
     {APP_ID_AUDIOBOOK, "\uE0E6", 0xF7C95C, 0xE79E2B, PASSPORT_TR("听书", "聽書")},
+    {APP_ID_PHONE_LISTEN, "\uE1E4", 0x7DD3FC, 0x0E93D6, PASSPORT_TR("耳机播放", "耳機播放")},
     {APP_ID_VOICE, "\uE326", 0x73B7FF, 0x2F7DF0, PASSPORT_TR("语音", "語音")},
     {APP_ID_MUSE, "\uE16C", 0xF79BD0, 0xDB5CA5, "Muse"},
     {APP_ID_POMODORO, "\uE492", 0xFF9C85, 0xEE5F47, PASSPORT_TR("番茄钟", "番茄鐘")},

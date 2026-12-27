@@ -5,6 +5,7 @@
 #include "launcher/app_registry.h"
 
 #include "apps/radio/radio_source.h"
+#include "phone_relay/phone_relay.h"
 #include "apps/radio/mp3_trailer.h"
 #include "apps/radio/radio_stream_buffer.h"
 #include "audio_workspace.h"
@@ -122,7 +123,9 @@ void player_audio_levels(uint8_t (&levels)[kMeterBars]) {
 }
 bool player_buffering() { return s_buffering.load(std::memory_order_relaxed); }
 
-PlayOutcome play(const PlayRequest &req, PlayerTasks &tasks) {
+namespace {
+// `moved`: the phone went away or came back mid-song; go on from out.position.
+PlayOutcome play_once(const PlayRequest &req, PlayerTasks &tasks, bool &moved) {
     clear_levels();
     PlayOutcome out{PlayEnd::Failed, req.offset, req.total_bytes, false};
     const auto base_ms = [&](uint32_t offset, uint32_t total) -> uint32_t {
@@ -130,6 +133,16 @@ PlayOutcome play(const PlayRequest &req, PlayerTasks &tasks) {
     };
     s_elapsed_ms.store(base_ms(req.offset, req.total_bytes), std::memory_order_relaxed);
     s_buffering.store(true, std::memory_order_relaxed);
+
+    if (phone_relay::active()) {
+        out.end = PlayEnd::Interrupted;
+        moved = !phone_relay::wait_phone([](void *c) { return static_cast<const PlayRequest *>(c)->interrupted(); },
+                                         const_cast<PlayRequest *>(&req)) && !req.interrupted();
+        if (moved || req.interrupted()) {
+            s_buffering.store(false, std::memory_order_relaxed);
+            return out;
+        }
+    }
 
     struct Cancel { std::atomic<bool> stop{false}; bool (*interrupted)(); } cancel;
     cancel.interrupted = req.interrupted;
@@ -168,6 +181,38 @@ PlayOutcome play(const PlayRequest &req, PlayerTasks &tasks) {
     }
     const uint32_t start_ms = base_ms(offset, out.total_bytes);
     out.position = offset;
+
+    if (phone_relay::active()) {
+        // The phone gets the file as it is: no decoder, FIFO or codec DMA.
+        bsp_audio_deinit();
+        phone_relay::set_title(req.title, req.artist);
+        struct Feed { RadioSource &source; const PlayRequest &req; uint32_t start_ms; } feed{source, req, start_ms};
+        const auto played = phone_relay::play({
+            [](void *c, uint8_t *data, std::size_t bytes) { return static_cast<Feed *>(c)->source.read(data, bytes); },
+            [](void *c) { return static_cast<Feed *>(c)->source.complete(); },
+            [](void *c) { return static_cast<Feed *>(c)->req.interrupted(); },
+            [](void *c, uint32_t ms, uint32_t, bool playing) {
+                s_elapsed_ms.store(static_cast<Feed *>(c)->start_ms + ms, std::memory_order_relaxed);
+                s_buffering.store(!playing, std::memory_order_relaxed);
+            },
+            &feed, true}, audio_workspace::storage + kMusicStackBytes);
+        using End = phone_relay::End;
+        moved = played.end == End::Left;
+        out.position = offset + played.bytes;
+        out.played = played.heard;
+        out.end = played.end == End::Finished ? PlayEnd::Finished
+                  : played.end == End::Cancelled || moved ? PlayEnd::Interrupted
+                  : played.end == End::NotAudio ? PlayEnd::Failed : source_error();
+        ESP_LOGI(kTag, "Phone session: end=%d ms=%u free=%u largest=%u", int(played.end), unsigned(played.ms),
+                 unsigned(esp_get_free_heap_size()), unsigned(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)));
+        s_buffering.store(false, std::memory_order_relaxed);
+        return out;
+    }
+    if (bsp_audio_init_playback() != ESP_OK) {
+        out.end = PlayEnd::PlaybackError;
+        s_buffering.store(false, std::memory_order_relaxed);
+        return out;
+    }
 
     esp_audio_simple_dec_cfg_t cfg{source.type(), nullptr, 0, false};
     const bool mp3 = source.type() == ESP_AUDIO_SIMPLE_DEC_TYPE_MP3;
@@ -347,6 +392,23 @@ PlayOutcome play(const PlayRequest &req, PlayerTasks &tasks) {
     if (out.end == PlayEnd::Finished) out.position = offset + fed;
     s_buffering.store(false, std::memory_order_relaxed);
     return out;
+}
+
+}  // namespace
+
+PlayOutcome play(const PlayRequest &request, PlayerTasks &tasks) {
+    PlayRequest req = request;
+    bool played = false;
+    for (;;) {
+        bool moved = false;
+        PlayOutcome out = play_once(req, tasks, moved);
+        played |= out.played;
+        out.played = played;
+        if (!moved) return out;
+        req.offset = out.position;
+        req.total_bytes = out.total_bytes;
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
 }
 
 }  // namespace netease

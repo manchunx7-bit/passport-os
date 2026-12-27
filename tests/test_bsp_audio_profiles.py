@@ -113,6 +113,10 @@ static int bsp_audio_volume_apply(void*p,uint8_t a,uint8_t b){assert(p);(void)a;
 static int esp_codec_dev_write(void*p,void*d,size_t n){assert(p);(void)d;(void)n;writes++;return 0;}
 static int esp_codec_dev_read(void*p,void*d,size_t n){assert(p);(void)d;(void)n;reads++;return 0;}
 void bsp_audio_deinit(void);
+typedef void (*bsp_audio_sink_t)(const int16_t *samples, size_t count, uint32_t hz);
+void bsp_audio_set_sink(bsp_audio_sink_t sink);
+static size_t sunk;static uint32_t sunk_hz;
+static void sink_probe(const int16_t *s,size_t n,uint32_t hz){assert(s[0]==7);sunk+=n;sunk_hz=hz;}
 '''
 checks = r'''
 int main(void){
@@ -150,6 +154,13 @@ int main(void){
  bsp_audio_set_alert_volume(90);assert(output_volume()==90);
  bsp_audio_set_master_volume(0);assert(output_volume()==90);bsp_audio_set_master_volume(20);
  bsp_audio_deinit();assert(!s_alert_volume && output_volume()==60*20/100);bsp_audio_set_master_volume(80);
+ /* A listening phone gets the PCM while the codec keeps the pace, muted; alarms stay audible. */
+ const int16_t pcm[4]={7};bsp_audio_set_sink(sink_probe);assert(bsp_audio_has_sink()&&output_volume()==0);
+ assert(bsp_audio_init_feedback()==ESP_OK&&bsp_audio_set_format(24000,16,1)==ESP_OK);
+ bsp_audio_set_alert_volume(90);assert(output_volume()==90);bsp_audio_set_volume(100);assert(output_volume()==0);
+ int before=writes;assert(bsp_audio_write(pcm,sizeof(pcm))==ESP_OK&&writes==before+1&&sunk==4&&sunk_hz==24000);
+ before=volume;bsp_audio_set_sink(NULL);assert(volume==before+1&&output_volume()==80&&!bsp_audio_has_sink());
+ assert(bsp_audio_write(pcm,sizeof(pcm))==ESP_OK&&sunk==4);bsp_audio_deinit();
  puts("BSP capture/playback/duplex/feedback directions, profile conflict, init failure rollback and retry, alert volume: PASS");
 }
 '''

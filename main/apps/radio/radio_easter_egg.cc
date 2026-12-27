@@ -378,6 +378,7 @@ void easter_task(void *) {
                             ESP_AUDIO_ERR_OK ||
                         info.bits_per_sample != 16 || info.channel != 1 ||
                         info.sample_rate < 8000 || info.sample_rate > 48000 ||
+                        bsp_audio_init_playback() != ESP_OK ||  // released while a phone listens
                         bsp_audio_set_format(info.sample_rate, 16, 1) != ESP_OK) {
                         s_video_failed.store(true);
                         s_stop_requested.store(true);

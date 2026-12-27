@@ -3,6 +3,7 @@
 #include "apps/radio/radio_player.h"
 #include "apps/radio/radio_catalog.h"
 #include "apps/radio/radio_library.h"
+#include "phone_relay/phone_relay.h"
 #include "apps/home/home_profile.h"
 #include "voice_intent.h"
 #include "freertos/FreeRTOS.h"
@@ -65,6 +66,24 @@ void end_stop_timer() {
     if (!s_stop_running.load()) return;
     xTaskNotifyGive(s_stop_task);
     for (int waited = 0; s_stop_running.load() && waited < 500; waited += 10) vTaskDelay(pdMS_TO_TICKS(10));
+}
+
+// Input task only: the QR page is on screen.
+bool s_phone_page = false;
+
+void open_phone_page() {
+    const std::string ip = WifiManager::GetInstance().GetIpAddress();
+    if (!s_wifi_connected.load() && !WifiManager::GetInstance().IsConnected()) return;
+    if (ip.empty() || !phone_relay::start()) return;  // stays on in every app until switched off
+    s_phone_page = true;
+    radio_ui_show_phone(("http://" + ip + ":8080/").c_str());
+    radio_player_set_playing(true);
+}
+
+void close_phone_page(bool stop_relay) {
+    s_phone_page = false;
+    if (stop_relay) phone_relay::stop();
+    radio_ui_show_main();
 }
 
 bool catalog_cancelled() { return s_catalog_cancel.load() || !s_radio_active.load(); }
@@ -371,6 +390,7 @@ bool radio_app_prepare_stop(void) {
     s_catalog_cancel.store(true);
     if (s_radio_active.exchange(false) && s_player_ready.load())
         radio_player_set_playing(false);
+    s_phone_page = false;
     if (s_catalog_commit) xSemaphoreGive(s_catalog_commit);
     if (s_catalog_running.load()) return false;
     if (s_player_ready.load()) {
@@ -386,6 +406,7 @@ void radio_app_stop(void) {
     s_catalog_cancel.store(true);
     s_radio_active.store(false);
     if (s_catalog_commit) xSemaphoreGive(s_catalog_commit);
+    s_phone_page = false;
 
     // 1. 停止播放并等待拉流线程退出
     if (s_player_ready.load()) {
@@ -446,7 +467,7 @@ void radio_app_on_key(uint8_t btn, app_btn_event_t event, uint16_t mv) {
     xSemaphoreTake(s_catalog_commit, portMAX_DELAY);
     const bool browsing = s_library.visible();
     const bool busy = s_catalog_running.load();
-    const bool open = !busy && !browsing && event == BTN_EVT_CLICK &&
+    const bool open = !busy && !browsing && !s_phone_page && event == BTN_EVT_CLICK &&
                       btn == BSP_BTN_UP && !radio_player_is_playing();
     if (open) {
         s_library.open(radio_player_local_count());
@@ -454,6 +475,19 @@ void radio_app_on_key(uint8_t btn, app_btn_event_t event, uint16_t mv) {
     } else if (browsing && !busy) library_key(btn, event);
     xSemaphoreGive(s_catalog_commit);
     if (browsing || open || (busy && event == BTN_EVT_CLICK)) return;
+
+    if (s_phone_page) {
+        if (event == BTN_EVT_LONG && btn == BSP_BTN_UP) close_phone_page(true);
+        else if (event == BTN_EVT_CLICK && btn == BSP_BTN_OK) close_phone_page(false);
+        else if (event == BTN_EVT_CLICK) radio_player_select_relative(btn == BSP_BTN_UP ? 1 : -1);
+        return;
+    }
+    // Volume has no use while paused, so the same gesture opens phone listening.
+    if (event == BTN_EVT_LONG && btn == BSP_BTN_UP && !radio_player_is_playing() &&
+        !s_catalog_running.load()) {
+        open_phone_page();
+        return;
+    }
 
     if (event == BTN_EVT_CLICK) {
         if (btn == BSP_BTN_UP) {

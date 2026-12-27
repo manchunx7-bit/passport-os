@@ -6,6 +6,7 @@
 #include "radio_source.h"
 #include "mp3_trailer.h"
 #include "radio_hls.h"
+#include "phone_relay/phone_relay.h"
 
 #include "bsp_audio.h"
 #include "audio_workspace.h"
@@ -264,7 +265,8 @@ std::size_t downmix_to_mono(uint8_t *pcm, std::size_t bytes, uint8_t channels) {
 
 // Out of memory is not the station's fault: it must not count toward skipping
 // a healthy station, and retrying at the station back-off rate fragments the heap.
-enum class StreamResult { Played, Failed, OutOfMemory, Finished };
+// Moved: sound changes between phone and speaker, or the phone left; go on at once.
+enum class StreamResult { Played, Failed, OutOfMemory, Finished, Moved };
 
 esp_audio_simple_dec_handle_t open_decoder(esp_audio_simple_dec_type_t type, bool *out_of_memory) {
     esp_audio_simple_dec_cfg_t config = {
@@ -335,8 +337,66 @@ void stream_reader_task(void *arg) {
     vTaskSuspend(nullptr);
 }
 
+// Hands an opened source to the phone undecoded; the decoder, FIFO and codec stay unused.
+StreamResult stream_to_phone(RadioSource &source, std::size_t station, uint32_t generation,
+                             uint32_t offset, uint8_t *scratch) {
+    struct Feed {
+        RadioSource &source;
+        radio_stream::IcyFilter icy;
+        std::size_t station;
+        uint32_t generation, offset;
+        RadioPlaybackState shown;
+        void show(RadioPlaybackState state, const char *text) {
+            if (state == shown) return;
+            shown = state;
+            report_playback(state, text);
+        }
+    } feed{source, radio_stream::IcyFilter(source.icy_interval()), station, generation, offset, RadioPlaybackState::Connecting};
+    feed.show(RadioPlaybackState::Buffering, PASSPORT_TR("正在缓冲", "正在緩衝"));
+    static constexpr uint8_t kSilent[kLevelCount] = {};
+    if (!s_finite_stream) radio_ui_set_audio_levels(kSilent, kLevelCount);
+    const auto played = phone_relay::play({
+        [](void *context, uint8_t *data, std::size_t bytes) {
+            auto &feed = *static_cast<Feed *>(context);
+            for (;;) {
+                const int n = feed.source.read(data, bytes);
+                const auto kept = n > 0 ? feed.icy.filter(data, n) : 0;
+                if (n <= 0 || kept) return n > 0 ? static_cast<int>(kept) : n;
+            }
+        },
+        [](void *context) { return static_cast<Feed *>(context)->source.complete(); },
+        [](void *context) {
+            const auto &feed = *static_cast<Feed *>(context);
+            return !request_still_current(feed.generation, feed.station);
+        },
+        [](void *context, uint32_t, uint32_t bytes, bool playing) {
+            auto &feed = *static_cast<Feed *>(context);
+            if (s_finite_stream) s_episode_offset.store(feed.offset + bytes);
+            if (playing) feed.show(RadioPlaybackState::Playing, "正在播放");
+            else feed.show(RadioPlaybackState::Buffering, PASSPORT_TR("正在缓冲", "正在緩衝"));
+        },
+        &feed, s_finite_stream}, scratch);
+    ESP_LOGI(kTag, "Phone session: end=%d ms=%u bytes=%u heard=%d free=%u", int(played.end), unsigned(played.ms),
+             unsigned(played.bytes), played.heard, unsigned(esp_get_free_heap_size()));
+    if (played.end == phone_relay::End::Left) return StreamResult::Moved;
+    if (played.end == phone_relay::End::Finished && s_finite_stream) {
+        s_episode_offset.store(offset + played.bytes);
+        return StreamResult::Finished;
+    }
+    if (source.oom()) return StreamResult::OutOfMemory;
+    return played.heard ? StreamResult::Played : StreamResult::Failed;
+}
+
 StreamResult stream_station(std::size_t station, uint32_t generation, RadioSource::LiveCursor &live_cursor) {
     if (!request_still_current(generation, station)) return StreamResult::Failed;
+    if (phone_relay::active() && !phone_relay::connected()) {
+        report_playback(RadioPlaybackState::Connecting, PASSPORT_TR("等待手机连接", "等待手機連線"));
+        struct Wait { uint32_t generation; std::size_t station; } wait{generation, station};
+        if (!phone_relay::wait_phone([](void *context) {
+                const auto &w = *static_cast<Wait *>(context);
+                return !request_still_current(w.generation, w.station);
+            }, &wait)) return StreamResult::Moved;
+    }
     const RadioStation preset = s_finite_stream ? RadioStation{} : station_snapshot(station);
     const char *url = s_finite_stream ? episode_url() : preset.url;
     if (!url[0]) {
@@ -358,6 +418,8 @@ StreamResult stream_station(std::size_t station, uint32_t generation, RadioSourc
 
     bool played_audio = false;
     bool reached_end = false;
+    bool moved = false;
+    StreamResult phone_result = StreamResult::Moved;
     uint32_t stream_offset = s_finite_stream ? s_episode_offset.load() : 0;
     bool out_of_memory = false;
     esp_audio_simple_dec_handle_t decoder = nullptr;
@@ -395,6 +457,14 @@ StreamResult stream_station(std::size_t station, uint32_t generation, RadioSourc
             s_episode_total.store(source.episode_total());
             if (!source.resume_episode(stream_offset, input, kInputSize)) break;
         }
+        if (phone_relay::active()) {
+            bsp_audio_deinit();  // its DMA buffers are better spent on the network
+            if (!s_finite_stream) phone_relay::set_title(preset.name);
+            phone_result = stream_to_phone(source, station, generation, stream_offset, output);
+            moved = true;
+            break;
+        }
+        if (bsp_audio_init_playback() != ESP_OK) break;
         const esp_audio_simple_dec_type_t dec_type = s_finite_stream ? ESP_AUDIO_SIMPLE_DEC_TYPE_MP3 : source.type();
         decoder = open_decoder(dec_type, &out_of_memory);
         if (!decoder) break;
@@ -450,6 +520,7 @@ StreamResult stream_station(std::size_t station, uint32_t generation, RadioSourc
         int64_t buffer_started = stats_at;
         int64_t decoding_since = 0;
         while (request_still_current(generation, station)) {
+            if (phone_relay::active()) { moved = true; break; }
             const bool finished = reader.finished.load(std::memory_order_acquire);
             const auto available = reader.buffer.available();
             if (finished && !available && !pending_input) {
@@ -655,6 +726,7 @@ StreamResult stream_station(std::size_t station, uint32_t generation, RadioSourc
     if (extension == audio_workspace::network_buffer::storage)
         audio_workspace::network_buffer::release(audio_workspace::network_buffer::Use::RadioFifo);
     else heap_caps_free(extension);
+    if (moved) return phone_result;
     out_of_memory |= source.oom();
     if (s_finite_stream && reached_end && played_audio) return StreamResult::Finished;
     if (played_audio) return StreamResult::Played;
@@ -730,6 +802,11 @@ void player_task(void *) {
         s_stream_active.store(true, std::memory_order_release);
         const int64_t stream_began_us = esp_timer_get_time();
         const StreamResult result = stream_station(station, generation, live_cursor);
+        if (result == StreamResult::Moved) {
+            s_stream_active.store(false, std::memory_order_release);
+            vTaskDelay(pdMS_TO_TICKS(100));
+            continue;
+        }
         if (s_finite_stream) {
             if (request_still_current(generation, station)) {
                 s_wanted_playing.store(false);

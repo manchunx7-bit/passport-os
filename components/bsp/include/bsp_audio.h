@@ -3,6 +3,7 @@
 #pragma once
 
 #include "esp_err.h"
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -39,6 +40,12 @@ esp_err_t bsp_audio_set_format(uint32_t hz, uint8_t bits, uint8_t ch);
 // 播放 / 录音。bytes 为字节数(16bit 单声道时 = 采样数 x 2)。
 esp_err_t bsp_audio_write(const void *pcm, size_t bytes);
 esp_err_t bsp_audio_read(void *pcm, size_t bytes);
+
+// 手机听声：设置后每段 16bit 单声道 PCM 先交给 sink，扬声器静音（提醒除外），
+// codec 照常走时钟以保持节奏。sink 在播放任务里执行，可以短暂阻塞。NULL 恢复扬声器。
+typedef void (*bsp_audio_sink_t)(const int16_t *samples, size_t count, uint32_t hz);
+void bsp_audio_set_sink(bsp_audio_sink_t sink);
+bool bsp_audio_has_sink(void);
 
 // 输出音量 0..100(%)。
 void bsp_audio_set_volume(uint8_t percent);

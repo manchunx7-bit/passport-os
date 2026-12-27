@@ -52,7 +52,7 @@ std::atomic<int64_t> s_volume_dirty_us{0};
 uint8_t s_volume = 80;
 uint8_t s_brightness = 80;
 uint16_t s_timeout = 60;
-ui_theme_t s_theme = UI_THEME_CLASSIC;
+ui_theme_t s_theme = UI_THEME_NIGHT;
 size_t s_selected = 0;
 bool s_volume_editing = false;
 lv_obj_t *s_screen;
@@ -617,7 +617,7 @@ void settings_on_key(uint8_t btn, app_btn_event_t event, uint16_t) {
                 s_volume = 80;
                 s_brightness = 80;
                 s_timeout = 60;
-                s_theme = UI_THEME_CLASSIC;
+                s_theme = UI_THEME_NIGHT;
                 ui_sfx_set_enabled(true);
                 settings_save_voice_tap(false);
                 if (!companion_auth::clear_all() && !companion_auth::clear_all()) {
@@ -677,7 +677,7 @@ void settings_bootstrap(void) {
         }
         nvs_get_u8(handle, "brightness", &s_brightness);
         nvs_get_u16(handle, "timeout", &s_timeout);
-        uint8_t theme = static_cast<uint8_t>(UI_THEME_CLASSIC);
+        uint8_t theme = static_cast<uint8_t>(UI_THEME_NIGHT);
         uint8_t tap = 0;
         s_voice_tap = nvs_get_u8(handle, "voice_tap", &tap) == ESP_OK && tap == 1;
         uint8_t key_sound = 1;

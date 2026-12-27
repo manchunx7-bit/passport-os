@@ -27,6 +27,7 @@
 #include <new>
 #include <string>
 #include "app_locale.h"
+#include "phone_relay/phone_relay.h"
 
 namespace podcast {
 namespace {
@@ -489,7 +490,8 @@ bool finish_fetch(Session &v) {
 const char *status_text(RadioPlaybackState state) {
     switch (state) {
         case RadioPlaybackState::Stopped: return PASSPORT_TR("已暂停", "已暫停");
-        case RadioPlaybackState::Connecting: return PASSPORT_TR("连接中", "連線中");
+        case RadioPlaybackState::Connecting:
+            return phone_relay::active() && !phone_relay::connected() ? PASSPORT_TR("等待手机", "等待手機") : PASSPORT_TR("连接中", "連線中");
         case RadioPlaybackState::Buffering: return PASSPORT_TR("缓冲中", "緩衝中");
         case RadioPlaybackState::Playing: return "播放中";
         case RadioPlaybackState::Reconnecting: return PASSPORT_TR("重连中", "重連中");
@@ -1048,6 +1050,7 @@ void play(Session &v) {
     const bool resume_episode = !v.latest && v.bookmark.episode == ep.id &&
                                 v.bookmark.offset != kFinishedBookmark;
     const auto resume = EpisodeResume::from_bookmark(resume_episode ? v.bookmark.offset : 0, ep);
+    phone_relay::set_title(ep.title);
     if (resume.start(ep)) {
         v.resume = resume;
         v.urls_refreshed = false;

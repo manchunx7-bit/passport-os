@@ -126,6 +126,13 @@ python3 tests/test_no_audio_label.py
 "${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror -pthread \
     -fsanitize=address,undefined -g -Imain tests/test_radio_stream_buffer.cc -o "$test_dir/radio-buffer"
 "$test_dir/radio-buffer"
+"${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror -pthread -fsanitize=address,undefined -g \
+    -DPHONE_RELAY_PORT=18099 -Itests/phone_relay_mocks -Imain \
+    tests/test_phone_relay.cc main/phone_relay/phone_relay.cc -o "$test_dir/phone-relay"
+"$test_dir/phone-relay"
+"${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -g -Imain \
+    tests/test_phone_frames.cc -o "$test_dir/phone-frames"
+"$test_dir/phone-frames"
 python3 tests/test_xiaozhi.py
 python3 tests/test_reminders.py
 python3 tests/test_device_control.py

@@ -34,6 +34,7 @@ static uint8_t s_before_feedback_volume;
 // Timer/reminder alerts use a fixed level, even when master volume is 0.
 static bool s_alert_volume;
 static atomic_uchar s_master_volume = 80;
+static _Atomic(bsp_audio_sink_t) s_sink;
 
 // Settings can change volume while short feedback opens/closes the codec.
 // Serialize control operations; capture and playback remain full duplex.
@@ -221,6 +222,7 @@ esp_err_t bsp_audio_init_feedback(void) {
 
 static uint8_t output_volume(void) {
     if (s_alert_volume) return s_requested_volume;
+    if (atomic_load(&s_sink)) return 0;
     return bsp_audio_volume_effective(s_requested_volume, s_master_volume);
 }
 
@@ -369,6 +371,8 @@ esp_err_t bsp_audio_set_format(uint32_t hz, uint8_t bits, uint8_t ch) {
 
 esp_err_t bsp_audio_write(const void *pcm, size_t bytes) {
     if (!s_dev || !s_opened || !s_tx) return ESP_ERR_INVALID_STATE;
+    const bsp_audio_sink_t sink = atomic_load(&s_sink);
+    if (sink && s_bits == 16 && s_ch == 1) sink((const int16_t *)pcm, bytes / sizeof(int16_t), s_hz);
     return esp_codec_dev_write(s_dev, (void *)pcm, bytes) == 0 ? ESP_OK : ESP_FAIL;
 }
 
@@ -383,6 +387,15 @@ esp_err_t bsp_audio_read(void *pcm, size_t bytes) {
     if (!s_dev || !s_opened || !s_rx) return ESP_ERR_INVALID_STATE;
     return esp_codec_dev_read(s_dev, pcm, bytes) == 0 ? ESP_OK : ESP_FAIL;
 }
+
+void bsp_audio_set_sink(bsp_audio_sink_t sink) {
+    control_lock();
+    atomic_store(&s_sink, sink);
+    if (s_opened && s_tx && apply_volume() != 0) ESP_LOGW(TAG, "切换输出音量失败");
+    control_unlock();
+}
+
+bool bsp_audio_has_sink(void) { return atomic_load(&s_sink) != NULL; }
 
 void bsp_audio_set_volume(uint8_t percent) {
     control_lock();

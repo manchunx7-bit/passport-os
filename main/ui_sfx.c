@@ -186,6 +186,8 @@ static void request_sound(ui_sfx_kind_t kind, uint8_t level) {
 
 void ui_sfx_play(ui_sfx_kind_t kind) {
     if (kind < UI_SFX_NAV || kind > UI_SFX_BACK || !ui_sfx_enabled() || !bsp_audio_get_master_volume()) return;
+    // Phone listening: the speaker stays quiet, and a click heard late is worse than none.
+    if (bsp_audio_has_sink()) return;
     request_sound(kind, 0);
 }
 

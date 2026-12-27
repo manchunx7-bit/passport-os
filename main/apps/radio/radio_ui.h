@@ -30,6 +30,8 @@ namespace radio_library { struct View; }
 void radio_ui_show_library(const radio_library::View &view);
 void radio_ui_show_main();
 void radio_ui_hide();
+// QR page for listening on a phone. radio_ui_show_main() leaves it.
+void radio_ui_show_phone(const char *url);
 void radio_ui_deinit();
 void radio_ui_show_config(const char *ssid, const char *url);
 void radio_ui_show_wifi_list(const WifiNetworkView *networks, std::size_t count,

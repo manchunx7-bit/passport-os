@@ -5,6 +5,7 @@
 
 #include "radio_display_settings.h"
 #include "radio_sleep_timer.h"
+#include "phone_relay/phone_relay.h"
 #include "bsp_battery.h"
 #include "bsp_display.h"
 #include "esp_log.h"
@@ -73,6 +74,7 @@ enum class Page {
     WifiKeyboard,
     WifiConnecting,
     EasterEgg,
+    Phone,
 };
 
 lv_obj_t *s_screen;
@@ -115,6 +117,8 @@ lv_obj_t *s_wifi_keyboard_status;
 lv_obj_t *s_easter_message;
 WifiKeyboardPage s_wifi_drawn_page;
 std::size_t s_wifi_drawn_key = kWifiMaxKeys; // kWifiMaxKeys: nothing drawn yet
+lv_obj_t *s_phone_status;
+lv_obj_t *s_phone_station;
 lv_obj_t *s_wifi_key_label[kWifiMaxKeys];
 uint8_t *s_jpeg_work;
 uint16_t *s_video_stripe;
@@ -664,7 +668,7 @@ void apply_playback() {
     if (s_main_hint) ui_pixel_label_set_text(s_main_hint, !s_network_connected ? PASSPORT_TR("先用手机完成配网", "先用手機完成配網") : playing
         ? PASSPORT_TR("上下换台 · 确定暂停", "上下換台 · 確定暫停")
         : s_playback_state == RadioPlaybackState::Error
-            ? PASSPORT_TR("上下换台 · 确定重试", "上下換台 · 確定重試") : PASSPORT_TR("上键目录 · 确定播放", "上鍵目錄 · 確定播放"));
+            ? PASSPORT_TR("上下换台 · 确定重试", "上下換台 · 確定重試") : PASSPORT_TR("确定播放 · 长按上用耳机", "確定播放 · 長按上用耳機"));
     apply_location();
     ui_pixel_label_set_text(s_play_icon, playing ? "II" : ">");
     ui_pixel_text_color(s_play_icon,
@@ -757,7 +761,7 @@ void build_soft_main() {
 
     s_meter = soft_part(s_main_group, 26, 241, 188, 18, draw_soft_meter);
     s_main_hint = ui_soft_footer(s_main_group, PASSPORT_TR("上键目录 · 确定播放", "上鍵目錄 · 確定播放"),
-                                 PASSPORT_TR("暂停后选台 · 长按调音量", "暫停後選台 · 長按調音量"));
+                                 PASSPORT_TR("暂停按上选台 · 长按调音", "暫停按上選台 · 長按調音"));
 }
 
 void forget_soft_parts() {
@@ -771,6 +775,8 @@ void build_main() {
     lv_obj_clean(s_screen);
     forget_soft_parts();
     s_page = Page::Main;
+    s_phone_status = nullptr;
+    s_phone_station = nullptr;
     s_station_number = nullptr;
     s_station_name = nullptr;
     s_station_description = nullptr;
@@ -845,7 +851,7 @@ void build_main() {
     std::memset(s_drawn_levels, 0, sizeof(s_drawn_levels));
     lv_obj_add_event_cb(s_meter, draw_meter, LV_EVENT_DRAW_MAIN, nullptr);
     s_play_icon=make_label(s_main_group,"",0,0,1,kAmber);lv_obj_add_flag(s_play_icon,LV_OBJ_FLAG_HIDDEN);
-    s_main_hint=ui_pixel_footer(s_main_group,PASSPORT_TR("上键目录 · 确定播放", "上鍵目錄 · 確定播放"),PASSPORT_TR("暂停后选台 · 长按调音量", "暫停後選台 · 長按調音量"),&buddy_font_16);
+    s_main_hint=ui_pixel_footer(s_main_group,PASSPORT_TR("上键目录 · 确定播放", "上鍵目錄 · 確定播放"),PASSPORT_TR("暂停按上选台 · 长按调音", "暫停按上選台 · 長按調音"),&buddy_font_16);
 
     apply_network();
     apply_station();
@@ -930,6 +936,8 @@ void reset_transient_objects(Page page) {
     s_wifi_password_mask = nullptr;
     s_wifi_keyboard_status = nullptr;
     s_easter_message = nullptr;
+    s_phone_status = nullptr;
+    s_phone_station = nullptr;
     for (auto &bar : s_wifi_bars) bar = nullptr;
     s_meter = nullptr;
     for (auto &row : s_settings_rows) row = nullptr;
@@ -1393,6 +1401,42 @@ void build_wifi_connecting(const char *ssid, const char *detail, bool success = 
     set_centered(message);
 }
 
+void apply_phone() {
+    if (!s_phone_status || !s_phone_station) return;
+    ui_pixel_label_set_text(s_phone_station, s_station_name_text);
+    const bool on = phone_relay::connected();
+    ui_pixel_label_set_text(s_phone_status, on ? PASSPORT_TR("手机已连接", "手機已連線")
+                                               : PASSPORT_TR("等待手机连接", "等待手機連線"));
+    ui_pixel_text_color(s_phone_status, on ? kGreen : UI_TEXT_DIM);
+}
+
+void build_phone(const char *url) {
+    reset_transient_objects(Page::Phone);
+    s_main_group = make_box(s_screen, 0, 0, 240, 320, kBackground);
+    ui_pixel_top_bar(s_main_group);
+    make_label(s_main_group, PASSPORT_TR("手机耳机播放", "手機耳機播放"), 42, 3, 156, UI_TEXT, &buddy_font_16);
+    s_phone_station = make_label(s_main_group, "", 12, 34, 216, kText);
+    lv_obj_set_height(s_phone_station, 20);
+    set_centered(s_phone_station);
+    lv_obj_t *qr = lv_qrcode_create(s_main_group);
+    lv_qrcode_set_size(qr, 136);
+    // Black on white for any theme: scanners need the contrast.
+    lv_qrcode_set_dark_color(qr, lv_color_hex(0x000000));
+    lv_qrcode_set_light_color(qr, lv_color_hex(0xFFFFFF));
+    lv_qrcode_set_quiet_zone(qr, true);
+    lv_obj_set_pos(qr, (240 - 136) / 2, 62);
+    lv_qrcode_update(qr, url, std::strlen(url));
+    lv_obj_t *address = make_label(s_main_group, url, 12, 204, 216, kText, &lv_font_montserrat_14);
+    set_centered(address);
+    lv_obj_t *hint = make_label(s_main_group, PASSPORT_TR("手机连同一网络后扫码", "手機連同一網路後掃碼"), 12, 224, 216, UI_TEXT_DIM);
+    set_centered(hint);
+    s_phone_status = make_label(s_main_group, "", 12, 246, 216, UI_TEXT_DIM);
+    set_centered(s_phone_status);
+    ui_pixel_footer(s_main_group, PASSPORT_TR("上下换台 · 确定返回", "上下換台 · 確定返回"),
+                    PASSPORT_TR("长按上关闭耳机播放", "長按上關閉耳機播放"), &buddy_font_16);
+    apply_phone();
+}
+
 void timer_callback(lv_timer_t *timer) {
     // Audio and the sleep timer run independently of this visual timer.
     const bool visible = app_registry_screen_is_on();
@@ -1403,6 +1447,14 @@ void timer_callback(lv_timer_t *timer) {
         if (s_pair_dot) {
             const uint8_t triangle = s_animation < 128 ? s_animation : 255 - s_animation;
             lv_obj_set_style_opa(s_pair_dot, 70 + triangle, 0);
+        }
+        return;
+    }
+
+    if (s_page == Page::Phone) {
+        if (lv_tick_get() - s_clock_tick >= 500) {
+            s_clock_tick = lv_tick_get();
+            apply_phone();
         }
         return;
     }
@@ -1492,6 +1544,14 @@ void radio_ui_show_library(const radio_library::View &view) {
 void radio_ui_show_main() {
     if (!s_screen || !bsp_lvgl_lock(500)) return;
     build_main();
+    lv_screen_load(s_screen);
+    if (s_ui_timer) lv_timer_resume(s_ui_timer);
+    bsp_lvgl_unlock();
+}
+
+void radio_ui_show_phone(const char *url) {
+    if (!s_screen || !url || !bsp_lvgl_lock(500)) return;
+    build_phone(url);
     lv_screen_load(s_screen);
     if (s_ui_timer) lv_timer_resume(s_ui_timer);
     bsp_lvgl_unlock();

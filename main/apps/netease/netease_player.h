@@ -29,6 +29,7 @@ struct PlayRequest {
     uint32_t duration_ms;  // from song detail; drives elapsed time
     bool (*interrupted)();
     const char *referer = "https://music.163.com/";
+    const char *title = nullptr, *artist = nullptr;  // shown on a listening phone
 };
 
 struct PlayOutcome {

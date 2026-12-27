@@ -41,7 +41,7 @@ fixture = r'''
 #define ESP_LOGI(...) ((void)0)
 #define pdMS_TO_TICKS(ms) (ms)
 struct RadioSource { struct LiveCursor {}; };
-enum class StreamResult { Played, Failed, OutOfMemory, Finished };
+enum class StreamResult { Played, Failed, OutOfMemory, Finished, Moved };
 void *s_player_stopped = nullptr;
 void xSemaphoreGive(void *) {}
 void vTaskSuspend(void *) {}

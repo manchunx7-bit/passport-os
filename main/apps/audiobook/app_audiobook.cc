@@ -31,6 +31,7 @@
 #include <string>
 #include <strings.h>
 #include "app_locale.h"
+#include "phone_relay/phone_relay.h"
 
 namespace audiobook {
 namespace {
@@ -598,7 +599,8 @@ void bedtime(Session &v) {
 const char *status_text(RadioPlaybackState state) {
     switch (state) {
         case RadioPlaybackState::Stopped: return PASSPORT_TR("已暂停", "已暫停");
-        case RadioPlaybackState::Connecting: return PASSPORT_TR("连接中", "連線中");
+        case RadioPlaybackState::Connecting:
+            return phone_relay::active() && !phone_relay::connected() ? PASSPORT_TR("等待手机", "等待手機") : PASSPORT_TR("连接中", "連線中");
         case RadioPlaybackState::Buffering: return PASSPORT_TR("缓冲中", "緩衝中");
         case RadioPlaybackState::Playing: return "播放中";
         case RadioPlaybackState::Reconnecting: return PASSPORT_TR("重连中", "重連中");
@@ -1095,6 +1097,7 @@ void play(Session &v) {
     const bool same_chapter = v.book.episode == ep.id;
     const uint32_t stored = same_chapter && v.book.offset != kFinished ? v.book.offset : 0;
     const auto resume = podcast::EpisodeResume::from_bookmark(stored, ep);
+    phone_relay::set_title(ep.title);
     if (resume.start(ep)) {
         v.resume = resume;
         v.urls_refreshed = false;

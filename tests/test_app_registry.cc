@@ -58,6 +58,7 @@ static const char *key_for(passport_app_id_t id){
   case APP_ID_TETRIS:return"tetris";case APP_ID_GAME:return"game";case APP_ID_SOUND_JUMP:return"sound_jump";
   case APP_ID_SETTINGS:return"settings";case APP_ID_HOME:return"home";case APP_ID_WIFI:return"wifi";
   case APP_ID_PODCAST:return"podcast";case APP_ID_AUDIOBOOK:return"audiobook";
+  case APP_ID_PHONE_LISTEN:return"phone_listen";
   default:return"";
  }
 }
@@ -78,8 +79,10 @@ static passport_app_t app(passport_app_id_t id){
 const passport_app_t g_radio_app=app(APP_ID_RADIO),g_voice_app=app(APP_ID_VOICE),g_xiaozhi_app=app(APP_ID_XIAOZHI),
  g_wifi_app=app(APP_ID_WIFI),g_settings_app=app(APP_ID_SETTINGS),g_home_app=app(APP_ID_HOME),g_game_app=app(APP_ID_GAME),
  g_tetris_app=app(APP_ID_TETRIS),g_stopwatch_app=app(APP_ID_STOPWATCH),g_sound_jump_app=app(APP_ID_SOUND_JUMP),g_muse_app=app(APP_ID_MUSE),g_pomodoro_app=app(APP_ID_POMODORO),
- g_netease_app=app(APP_ID_NETEASE),g_qq_music_app=app(APP_ID_QQ_MUSIC),g_reminders_app=app(APP_ID_REMINDERS),g_lists_app=app(APP_ID_LISTS),g_podcast_app=app(APP_ID_PODCAST),g_audiobook_app=app(APP_ID_AUDIOBOOK);
+ g_netease_app=app(APP_ID_NETEASE),g_qq_music_app=app(APP_ID_QQ_MUSIC),g_reminders_app=app(APP_ID_REMINDERS),g_lists_app=app(APP_ID_LISTS),g_podcast_app=app(APP_ID_PODCAST),g_audiobook_app=app(APP_ID_AUDIOBOOK),g_phone_listen_app=app(APP_ID_PHONE_LISTEN);
 static bool mock_reminder_active=false;
+static bool mock_phone_relay=false;
+namespace phone_relay { bool active(){return mock_phone_relay;} }
 namespace reminders {
  bool alarm_active(){return mock_reminder_active;}
  bool intercept_key(uint8_t,int){return mock_reminder_active;}
@@ -136,16 +139,16 @@ int main(){
  // Every launcher app except Settings can be toggled, all default on, and the
  // choice persists through NVS. System screens and Settings stay permanent.
  assert(app_registry_enabled(APP_ID_VOICE)&&app_registry_enabled(APP_ID_MUSE));
- assert(app_registry_get_count()==16&&app_registry_toggle_count()==15);
+ assert(app_registry_get_count()==17&&app_registry_toggle_count()==16);
  assert(app_registry_set_enabled(APP_ID_HOME,false));
  assert(app_registry_set_enabled(APP_ID_SETTINGS,false));
  assert(!app_registry_set_enabled(APP_ID_RADIO,false));
- assert(!app_registry_enabled(APP_ID_RADIO)&&app_registry_get_count()==15);
+ assert(!app_registry_enabled(APP_ID_RADIO)&&app_registry_get_count()==16);
  s_disabled=0;load_app_preferences();
  assert(!app_registry_enabled(APP_ID_RADIO));
  assert(!app_registry_set_enabled(APP_ID_RADIO,true));
  assert(app_registry_enabled(APP_ID_VOICE)&&app_registry_enabled(APP_ID_MUSE));
- assert(app_registry_openable_count()==17);
+ assert(app_registry_openable_count()==18);
  assert(!std::strcmp(app_registry_key(APP_ID_NETEASE),"netease"));
  assert(!std::strcmp(app_registry_key(APP_ID_LAUNCHER),"launcher"));
  assert(app_registry_set_enabled(APP_ID_COUNT,true));
@@ -531,6 +534,12 @@ int main(){
  const int before_bg_stops=bg_mic_stops;
  app_registry_switch_to(APP_ID_RADIO);
  assert(bg_mic_stops==before_bg_stops+1&&!mock_bg_mic);
+
+ // Phone listening needs a responsive network in every app, not only streaming ones.
+ app_registry_switch_to(APP_ID_SOUND_JUMP);assert(WifiManager::last_level==WifiPowerSaveLevel::LOW_POWER);
+ mock_phone_relay=true;
+ app_registry_switch_to(APP_ID_HOME);assert(WifiManager::last_level==WifiPowerSaveLevel::BALANCED);
+ mock_phone_relay=false;
 
  // Disable a running game, preserve orderly shutdown, then restore its original slot.
  app_registry_switch_to(APP_ID_SOUND_JUMP);

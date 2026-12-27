@@ -71,6 +71,8 @@ idf_component_register(
         "apps/radio/radio_catalog.cc"
         "apps/radio/radio_display_settings.cc"
         "apps/radio/radio_player.cc"
+        "phone_relay/phone_relay.cc"
+        "apps/phone_listen/app_phone_listen.cc"
         "apps/radio/radio_source.cc"
         "apps/radio/radio_sleep_timer.cc"
         "apps/radio/radio_ui.cc"
