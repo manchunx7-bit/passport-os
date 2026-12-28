@@ -20,6 +20,7 @@ extern "C" {
 
 esp_err_t time_sync_init(void);                // 读 NVS 时区(缺省 +8);校时状态=未校时
 void time_sync_set_epoch(int64_t epoch_sec);   // 校时(UTC 秒);置 valid + 同步系统时间
+void time_sync_periodic_save(void);            // 每秒 tick 调用:定期把当前时间写入 NVS
 bool time_sync_valid(void);                    // 是否已校时(UI "--:--" 判定)
 int64_t time_sync_last_epoch(void);
 int time_sync_tz_hour(void);                   // 当前时区偏移小时(默认 8)

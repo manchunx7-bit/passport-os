@@ -88,7 +88,12 @@ static void chime_task(void *arg) {
     vTaskDelete(NULL);
 }
 
+// 开机音开关(用户要求 2026-12-08 关闭)。设为 true 可恢复 E5-G5-B5-E6 琶音。
+// 关掉后 boot_chime_busy() 恒为 false,各处"开机音期间不打断"的检查自然放行。
+static const bool kBootChimeEnabled = false;
+
 void boot_chime_start(void) {
+    if (!kBootChimeEnabled) return;
     if (atomic_exchange(&s_busy, true)) return;
     if (xTaskCreate(chime_task, "boot_chime", 4096, NULL, 3, NULL) != pdPASS) {
         atomic_store(&s_busy, false);

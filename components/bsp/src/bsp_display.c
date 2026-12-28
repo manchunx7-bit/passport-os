@@ -200,6 +200,10 @@ void bsp_display_backlight(uint8_t percent) {
     ledc_update_duty(BSP_BL_LEDC_MODE, BSP_BL_LEDC_CHANNEL);
 }
 
+uint8_t bsp_display_get_backlight(void) {
+    return s_requested_brightness;
+}
+
 void bsp_display_set_master_brightness(uint8_t percent) {
     if (percent > 100) percent = 100;
     s_master_brightness = percent;
